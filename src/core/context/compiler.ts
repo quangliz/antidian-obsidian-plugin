@@ -20,6 +20,9 @@ export interface ForkedTurn {
 const FORK_BLOCK_START = '[Forked Conversation Context:\n';
 const FORK_BLOCK_END = '\n</forked-context>]';
 const MAX_FORK_CONTEXT_CHARS = 24_000;
+/** Open tabs described per turn, and headings listed for each. */
+export const MAX_OPEN_NOTES = 8;
+const MAX_OPEN_NOTE_HEADINGS = 6;
 
 /**
  * Names the context sent with a prompt. No such file exists: the CLI inlines
@@ -40,6 +43,8 @@ export class ContextCompiler {
 	private vaultService?: Pick<VaultService, 'getNoteOutline'>;
 	private lastActiveFile: string | undefined;
 	private lastSelection: string | undefined;
+	/** Open tabs last described, as a key; undefined when none were. */
+	private lastOpenFiles: string | undefined;
 	private pendingForkTurns: ForkedTurn[] | null = null;
 
 	constructor(options: ContextCompilerOptions = {}) {
@@ -49,6 +54,7 @@ export class ContextCompiler {
 	reset(): void {
 		this.lastActiveFile = undefined;
 		this.lastSelection = undefined;
+		this.lastOpenFiles = undefined;
 		this.pendingForkTurns = null;
 	}
 
@@ -74,6 +80,7 @@ export class ContextCompiler {
 			// Summarizing needs no context, and may drop what was sent: re-send it next turn.
 			this.lastActiveFile = undefined;
 			this.lastSelection = undefined;
+			this.lastOpenFiles = undefined;
 			return { contextRefs: [] };
 		}
 
@@ -143,6 +150,19 @@ export class ContextCompiler {
 		this.lastActiveFile = activeFile;
 		this.lastSelection = selection;
 
+		// 4. Other open tabs, as outlines only, when they changed since last described
+		const openFiles = [...new Set(context?.openFiles ?? [])]
+			.filter((path) => path && path !== activeFile)
+			.slice(0, MAX_OPEN_NOTES);
+		// Switching between tabs that are already open sends nothing new.
+		const openKey =
+			openFiles.length > 0 ? [...openFiles, activeFile ?? ''].sort().join('\n') : undefined;
+		if (openKey && openKey !== this.lastOpenFiles) {
+			blocks.push(await this.formatOpenNotes(openFiles));
+			for (const path of openFiles) contextRefs.push({ path, reason: 'Open tab' });
+		}
+		this.lastOpenFiles = openKey;
+
 		return {
 			context: blocks.length > 0 ? blocks.join('\n\n') : undefined,
 			contextRefs,
@@ -167,6 +187,32 @@ export class ContextCompiler {
 		}
 		segments.reverse();
 		return segments.join('\n\n').slice(-MAX_FORK_CONTEXT_CHARS);
+	}
+
+	private async formatOpenNotes(paths: string[]): Promise<string> {
+		const lines: string[] = [];
+		for (const path of paths) {
+			const name = path.replace(/\.md$/, '').split('/').pop();
+			let line = `- [[${name}]] (path: ${path})`;
+			try {
+				const outline = await this.vaultService?.getNoteOutline?.(path);
+				const parts: string[] = [];
+				if (outline?.tags.length) parts.push(`tags: ${outline.tags.slice(0, 5).join(', ')}`);
+				if (outline?.headings.length) {
+					parts.push(
+						`headings: ${outline.headings
+							.slice(0, MAX_OPEN_NOTE_HEADINGS)
+							.map((h) => h.heading)
+							.join(' | ')}`,
+					);
+				}
+				if (parts.length > 0) line += ` — ${parts.join('; ')}`;
+			} catch {
+				// Ignore outline fetch errors
+			}
+			lines.push(line);
+		}
+		return `[Other Notes Open in Tabs (outlines only; read one with read_note if it matters):\n${lines.join('\n')}\n]`;
 	}
 
 	private formatOutlineHint(outline: NoteOutline): string {

@@ -86,7 +86,7 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 
 ## Turn Context
 
-`ContextCompiler` builds the active note, selection, Plan Mode notice, and forked history as one text. `AntigravityAcpClient` sends it beside the user's text as an embedded `resource` block named by `CONTEXT_RESOURCE_URI`:
+`ContextCompiler` builds the active note, selection, Plan Mode notice, forked history, and (with **Include open tabs** on, off by default) other open tabs as one text. Open tabs come from `ObsidianWorkspaceAdapter` (main-area Markdown leaves, including ones not loaded since startup) and are sent as outlines only: at most 8, each with its tags and first headings. Like the active note, they are sent again only when the set of open notes changes; switching between tabs already open sends nothing new. `AntigravityAcpClient` sends it beside the user's text as an embedded `resource` block named by `CONTEXT_RESOURCE_URI`:
 
 - The URI is a `file:` one that names no real file. `agy` inlines resources with other schemes into the user's text, but keeps a `file:` resource apart: replay shows it as a `resource_link`, which Antidian ignores.
 - `agy` transcripts mark it as `@[...]` mentions in the request text (removed by `transcript.ts`) and store its body in the metadata that follows, where forked history is read from.

@@ -68,7 +68,9 @@ export default class AntidianPlugin extends Plugin {
 	async onload(): Promise<void> {
 		await this.loadSettings();
 
-		this.workspaceAdapter = new ObsidianWorkspaceAdapter(this.app);
+		this.workspaceAdapter = new ObsidianWorkspaceAdapter(this.app, {
+			includeOpenTabs: () => this.settings.includeOpenTabs === true,
+		});
 		this.vaultAdapter = new ObsidianVaultAdapter(this.app);
 		this.stagingManager = new ChangeStagingManager();
 		this.vaultOverlay = new StagedVaultOverlay(

@@ -44,6 +44,8 @@ export interface AntidianSettings {
 	caCertificates?: string;
 	/** Highlight pending write approvals inline in open Markdown editors. */
 	enableInlineDiff?: boolean;
+	/** Send the outlines (not the text) of other notes open in tabs with each prompt. */
+	includeOpenTabs?: boolean;
 	/** Show raw tool arguments and output in the thinking trace (for debugging). */
 	showRawToolData?: boolean;
 	/** Persisted models/tier/quota snapshot for instant startup rendering. */
@@ -71,6 +73,7 @@ export const DEFAULT_SETTINGS: AntidianSettings = {
 	cliPath: '',
 	caCertificates: '',
 	enableInlineDiff: true,
+	includeOpenTabs: false,
 	showRawToolData: false,
 };
 
@@ -174,6 +177,11 @@ export class AntidianSettingTab extends PluginSettingTab {
 						name: 'Inline editor diff',
 						desc: 'Show pending write approvals directly inside open notes with accept and reject actions.',
 						render: (setting) => this.renderInlineDiff(setting),
+					},
+					{
+						name: 'Include open tabs',
+						desc: 'Also send the names, headings, and tags (not the text) of other notes open in tabs, so the agent knows what you are working on.',
+						render: (setting) => this.renderIncludeOpenTabs(setting),
 					},
 					{
 						name: 'Vault instructions',
@@ -327,6 +335,15 @@ export class AntidianSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				});
 		});
+	}
+
+	private renderIncludeOpenTabs(setting: Setting): void {
+		setting.addToggle((toggle) =>
+			toggle.setValue(this.plugin.settings.includeOpenTabs === true).onChange(async (value) => {
+				this.plugin.settings.includeOpenTabs = value;
+				await this.plugin.saveSettings();
+			}),
+		);
 	}
 
 	private renderVaultInstructions(setting: Setting): void {
