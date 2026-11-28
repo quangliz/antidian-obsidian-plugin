@@ -22,6 +22,12 @@ import {
 } from '../../core/types/changes';
 import { MAX_BINARY_READ_BYTES, binaryMimeForPath } from '../../core/files';
 import { applyOperationToContent } from '../../core/transactions/overlay';
+import {
+	filteredProperties,
+	isEmptyNoteFilter,
+	matchesNoteFilter,
+	type NoteFilter,
+} from '../../core/note-filter';
 import { ObsidianMetadataAdapter } from './metadata';
 
 export class ObsidianVaultAdapter implements VaultService, MutationService {
@@ -401,6 +407,13 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			: '';
 		const sortBy = params?.sortBy ?? 'mtime';
 		const limit = Math.min(Math.max(params?.limit ?? 50, 1), 200);
+		const filter: NoteFilter = {
+			where: params?.where,
+			hasProperties: params?.hasProperties,
+			modifiedAfter: params?.modifiedAfter,
+			modifiedBefore: params?.modifiedBefore,
+		};
+		const filtering = !isEmptyNoteFilter(filter);
 
 		const files = this.app.vault.getMarkdownFiles();
 		const items: NoteListItem[] = [];
@@ -446,11 +459,17 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 				if (!matchesTag) continue;
 			}
 
+			const frontmatter: Record<string, unknown> | undefined = cache?.frontmatter;
+			if (filtering && !matchesNoteFilter({ frontmatter, mtime: file.stat.mtime }, filter)) {
+				continue;
+			}
+
 			items.push({
 				path: file.path,
 				basename: file.basename,
 				mtime: file.stat.mtime,
 				tags: tags.length > 0 ? tags : undefined,
+				properties: filtering ? filteredProperties(frontmatter, filter) : undefined,
 			});
 		}
 

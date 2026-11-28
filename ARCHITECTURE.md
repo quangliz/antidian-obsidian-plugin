@@ -50,6 +50,8 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 | **File Operations** | `move_note` (move or rename; Obsidian updates links per the user's settings), `delete_note` (text files only, to the trash) |
 | **Progress Tracking** | `update_focus` (intercepted into live focus UI; hidden from trace rows) |
 
+`list_notes` filters by folder, tag, frontmatter properties (`where`: wanted values, compared as text ignoring case, matching one item of a list and the target of a `[[link]]`; `hasProperties`: non-empty keys), and modification dates (`modifiedAfter` inclusive, `modifiedBefore` exclusive, `YYYY-MM-DD` as local midnight). The matching is pure (`src/core/note-filter.ts`); each listed note carries the values of the properties it was filtered on.
+
 `read_note` reads any vault file. Non-text files (`src/core/files.ts`) return a `FileToolResult`, which `McpToolServer` sends as an MCP image/resource block; the bytes never reach the UI or traces. `agy` passes small files straight to the model and offloads larger ones to its own session folder, where the model opens them with the built-in `read_file` (no permission request, no vault access). `agy` has no Office reader (its CLI falls back to shell scripts, which Antidian rejects), so `read_note` returns the text of Office documents itself (`src/core/office.ts`). `ChangeSetValidator` rejects text edits to these files.
 
 `McpToolServer` binds a per-turn `ToolContext` (active context, `permissionMode`, read `mtime` tracking, and `reviewMutation` callback) and blocks mutating tools (`tool.mutates === true`) at the MCP boundary when in `plan` mode.

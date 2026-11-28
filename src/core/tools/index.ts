@@ -1,4 +1,5 @@
 import { extractOfficeText, isOfficeMime } from '../office';
+import { parseNoteFilter, type NoteFilter, type NoteFilterInput } from '../note-filter';
 import type {
 	VaultService,
 	SearchResult,
@@ -101,13 +102,16 @@ export class ToolRegistry {
 	}
 }
 
+/** `list_notes` arguments as the model sends them (dates as strings). */
+export type ListNotesInput = Omit<ListNotesParams, keyof NoteFilter> & NoteFilterInput;
+
 export function createListNotesTool(
 	vaultService: VaultService,
-): Tool<ListNotesParams, NoteListItem[]> {
+): Tool<ListNotesInput, NoteListItem[]> {
 	return {
 		name: 'list_notes',
 		description:
-			'List markdown notes in the vault with optional folder prefix, tag filter, and sort order (mtime or name). Use this to explore vault organization before reading specific notes.',
+			'List markdown notes in the vault with optional folder prefix, tag filter, property filters, modification date range, and sort order (mtime or name). Use this to explore vault organization, or to find notes by their properties (e.g. status, type, due) without reading them.',
 		schema: {
 			type: 'object',
 			properties: {
@@ -121,6 +125,24 @@ export function createListNotesTool(
 					description:
 						'Optional tag filter without or with # (e.g. "research" or "#project")',
 				},
+				where: {
+					type: 'object',
+					description:
+						'Optional property filters: each key is a frontmatter property, each value the wanted value (string, number, or boolean). Compared as text ignoring case; a list property matches when one item does, and "[[Note]]" matches "Note". Example: {"status": "draft", "type": "meeting"}',
+				},
+				hasProperties: {
+					type: 'array',
+					items: { type: 'string' },
+					description: 'Optional property names that must be present with a non-empty value (e.g. ["due"])',
+				},
+				modifiedAfter: {
+					type: 'string',
+					description: 'Optional: only notes modified on or after this date (YYYY-MM-DD) or ISO date-time',
+				},
+				modifiedBefore: {
+					type: 'string',
+					description: 'Optional: only notes modified before this date (YYYY-MM-DD) or ISO date-time',
+				},
 				sortBy: {
 					type: 'string',
 					enum: ['mtime', 'name'],
@@ -133,11 +155,12 @@ export function createListNotesTool(
 				},
 			},
 		},
-		execute: async (input: ListNotesParams): Promise<NoteListItem[]> => {
+		execute: async (input: ListNotesInput): Promise<NoteListItem[]> => {
 			if (!vaultService.listNotes) {
 				return [];
 			}
 			return await vaultService.listNotes({
+				...parseNoteFilter(input ?? {}),
 				folder:
 					typeof input?.folder === 'string' ? input.folder : undefined,
 				tag: typeof input?.tag === 'string' ? input.tag : undefined,

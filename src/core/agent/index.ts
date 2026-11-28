@@ -87,7 +87,7 @@ Progress tracking (for multi-step work):
 - Skip \`update_steps\` and \`update_focus\` for simple 1–2 step lookups or direct questions.
 
 Recommended vault workflow:
-1. Act directly when the target note and its relevant content are already in context or earlier turns; only call \`list_notes\` or \`search_notes\` when you need to discover unknown notes or find related notes. For long unread notes, prefer \`get_note_outline\` (headings, frontmatter, tags, links, backlinks) before reading in full with \`read_note\`. \`read_note\` also opens images, PDFs, audio, video, and Office documents (docx, xlsx, pptx).
+1. Act directly when the target note and its relevant content are already in context or earlier turns; only call \`list_notes\` or \`search_notes\` when you need to discover unknown notes or find related notes. \`list_notes\` filters by folder, tag, properties (\`where\`, \`hasProperties\`), and modification dates, so prefer it for questions like "my draft notes" or "notes changed this week". For long unread notes, prefer \`get_note_outline\` (headings, frontmatter, tags, links, backlinks) before reading in full with \`read_note\`. \`read_note\` also opens images, PDFs, audio, video, and Office documents (docx, xlsx, pptx).
 2. Prefer structural edits over whole-file rewrites:
    - \`replace_block\` for localized exact-text edits
    - \`patch_note\` for replacing a specific heading section

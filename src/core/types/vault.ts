@@ -1,3 +1,5 @@
+import type { NoteFilter } from '../note-filter';
+
 export type SearchMatchType =
 	| 'title'
 	| 'text'
@@ -41,7 +43,7 @@ export interface BinaryContent {
 	mtime: number;
 }
 
-export interface ListNotesParams {
+export interface ListNotesParams extends NoteFilter {
 	folder?: string;
 	tag?: string;
 	sortBy?: 'mtime' | 'name';
@@ -53,6 +55,8 @@ export interface NoteListItem {
 	basename: string;
 	mtime: number;
 	tags?: string[];
+	/** Values of the properties the listing filtered on. */
+	properties?: Record<string, unknown>;
 }
 
 export interface NoteHeading {

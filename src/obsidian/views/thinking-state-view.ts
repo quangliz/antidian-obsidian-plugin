@@ -701,14 +701,22 @@ export class ThinkingStateView {
 			case 'web_search':
 			case 'search_web':
 				return { primary: 'Web search', secondary: quoted(args.query) };
-			case 'list_notes':
+			case 'list_notes': {
+				const where = isRecord(args.where)
+					? Object.entries(args.where)
+							.filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
+							.map(([k, v]) => `${k}: ${v as string | number | boolean}`)
+					: [];
+				const filters = [
+					typeof args.folder === 'string' ? args.folder : '',
+					typeof args.tag === 'string' && args.tag ? `#${args.tag.replace(/^#/, '')}` : '',
+					...where,
+				].filter(Boolean);
 				return {
 					primary: 'List notes',
-					secondary:
-						typeof args.folder === 'string' && args.folder
-							? args.folder
-							: quoted(args.query),
+					secondary: filters.length > 0 ? filters.join(' · ') : quoted(args.query),
 				};
+			}
 			case 'read_note':
 				return file('Read');
 			case 'get_note_outline':
