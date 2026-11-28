@@ -111,6 +111,8 @@ export interface CachedProviderMetadata {
 		groups: QuotaGroupInfo[];
 		fetchedAt: number;
 	};
+	/** Last advertised slash commands and skills, so they are known before a session starts. */
+	commands?: AvailableCommand[];
 }
 
 export interface CachedQuotaSnapshot {
@@ -411,6 +413,7 @@ export class AntigravityAcpClient {
 	private startPromise: Promise<void> | null = null;
 	private sessionTitle: string | null = null;
 	private sessionInfoListeners = new Set<() => void>();
+	private commandListeners = new Set<(commands: AvailableCommand[]) => void>();
 	private connection: BackendConnection = { status: 'checking' };
 	private connectionListeners = new Set<() => void>();
 	/** Collects `session/load` history replay; null outside a load. */
@@ -455,6 +458,9 @@ export class AntigravityAcpClient {
 		if (cache.accountTier) {
 			this.cachedTier = cache.accountTier;
 		}
+		if (Array.isArray(cache.commands)) {
+			this.availableCommands = parseAvailableCommands(cache.commands);
+		}
 		if (
 			cache.quota &&
 			Array.isArray(cache.quota.groups) &&
@@ -482,6 +488,7 @@ export class AntigravityAcpClient {
 						fetchedAt: this.cachedQuota.fetchedAt,
 					}
 				: undefined,
+			commands: this.availableCommands.length > 0 ? this.availableCommands : undefined,
 		};
 		try {
 			this.onCacheUpdate(snapshot);
@@ -519,9 +526,18 @@ export class AntigravityAcpClient {
 		return this.contextUsage;
 	}
 
-	/** Slash commands and skills usable in the current session. */
+	/**
+	 * Slash commands and skills usable in the current session (before one starts,
+	 * the last ones advertised).
+	 */
 	getAvailableCommands(): AvailableCommand[] {
 		return this.availableCommands;
+	}
+
+	/** Called with the new list whenever the backend advertises commands. */
+	onCommandsChange(listener: (commands: AvailableCommand[]) => void): () => void {
+		this.commandListeners.add(listener);
+		return () => this.commandListeners.delete(listener);
 	}
 
 	getModelConfig(): ModelConfig | null {
@@ -1905,6 +1921,14 @@ export class AntigravityAcpClient {
 
 		if (update.sessionUpdate === 'available_commands_update') {
 			this.availableCommands = parseAvailableCommands(update.availableCommands);
+			this.emitCacheUpdate();
+			for (const listener of this.commandListeners) {
+				try {
+					listener(this.availableCommands);
+				} catch {
+					// A broken listener must not break the transport.
+				}
+			}
 			return;
 		}
 

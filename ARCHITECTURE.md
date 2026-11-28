@@ -62,6 +62,7 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 
 - `agy acp` advertises commands and skills with `available_commands_update` after a session starts. `AntigravityAcpClient` keeps the list for the prompt bar's `/` menu, minus `HIDDEN_COMMANDS` (built-ins that spawn subagents, run on timers, or write files directly). `/clear` is Antidian's own.
 - The CLI runs a command or skill that starts the prompt; attached context (below) does not get in its way.
+- **Obsidian commands**: `SlashCommandRegistry` (`src/obsidian/commands/slash-commands.ts`) keeps one `Run /<name>` command per advertised command or skill, so each can get a hotkey. `planSlashCommandSync` (pure) adds and removes commands as the list changes; names whose command ids collide keep the first. The list is saved in `cachedMetadata.commands` (and validated again on load), so the commands exist, and the `/` menu is filled, before a session starts. Running one opens the sidebar and sends `/<name>`, followed by the editor's selection as a quoted block (`slashCommandPrompt`), since the CLI only runs a command that starts the prompt. While an answer is coming, it shows a notice instead.
 - `/compact` is sent without context, and the active note is re-sent on the next turn. The CLI completes it without a reply, so replay inserts one to keep it apart from the next prompt.
 
 ## Tool Permissions

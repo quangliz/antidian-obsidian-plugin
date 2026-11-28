@@ -2,7 +2,7 @@
  * Pure helpers for showing a sent user message (no Obsidian imports, so they are unit-testable).
  *
  * The prompt bar sends each attached selection as a quoted block ahead of the
- * typed text (see `PromptBarView.formatSelectionBlock`):
+ * typed text (see `formatSelectionBlock`):
  *
  *     From [[note]] (L12-14):
  *     > selected line
@@ -27,6 +27,49 @@ export interface ParsedUserMessage {
 	selections: SentSelection[];
 	/** What the user typed, after the selection blocks (always a suffix of the text). */
 	body: string;
+}
+
+/** A selection as the prompt bar attaches it. */
+export interface SelectionBlockInput {
+	text: string;
+	filePath?: string;
+	startLine?: number;
+	endLine?: number;
+}
+
+/** Quotes a selection under a header naming its note and lines (read back by `parseUserMessage`). */
+export function formatSelectionBlock(snippet: SelectionBlockInput): string {
+	const noteName = snippet.filePath?.replace(/\.md$/, '').split('/').pop();
+	const lineRange =
+		snippet.startLine !== undefined
+			? snippet.endLine !== undefined && snippet.endLine !== snippet.startLine
+				? ` (L${snippet.startLine}-${snippet.endLine})`
+				: ` (L${snippet.startLine})`
+			: '';
+	const header = noteName
+		? `From [[${noteName}]]${lineRange}:`
+		: `Selected text${lineRange}:`;
+	const quoted = snippet.text
+		.split('\n')
+		.map((line) => `> ${line}`)
+		.join('\n');
+	return `${header}\n${quoted}`;
+}
+
+/**
+ * A prompt that runs a slash command or skill: the CLI only runs one that
+ * starts the prompt, so a selection goes after it, as its input.
+ */
+export function slashCommandPrompt(
+	name: string,
+	selection?: SelectionBlockInput,
+): { text: string; chips: PromptChip[] } {
+	const command = `/${name}`;
+	const text =
+		selection && selection.text.trim()
+			? `${command}\n\n${formatSelectionBlock({ ...selection, text: selection.text.trim() })}`
+			: command;
+	return { text, chips: [{ start: 0, end: command.length, kind: 'command' }] };
 }
 
 const HEADER_RE = /^(?:From \[\[([^\]\n]+)\]\]|Selected text)(?: \(L(\d+)(?:-(\d+))?\))?:$/;

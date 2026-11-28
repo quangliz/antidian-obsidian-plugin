@@ -23,7 +23,7 @@ Chat with your notes, and let the agent read, write, and edit them with you. It 
 
 Antidian runs `agy` in the background and talks to it over the **Agent Client Protocol (ACP)**:
 
-- **From `agy`**: the agent itself, along with its models, conversations, slash commands, and skills.
+- **From `agy`**: the agent itself, along with its models, conversations, slash commands, and skills. Each slash command and skill also shows up in the command palette as `Antidian: Run /<name>`, so you can give it a hotkey; it runs on the selected text, if any.
 - **From Antidian**: its own **MCP server**, which gives the agent tools to search, read, edit, move, and delete notes in your vault through Obsidian (moves update links; deletions follow your trash setting and can be undone), plus the chat interface, file attachments, inline edit review (`Ask`, `Plan`, or `Auto` modes), a history of agent changes you can undo, and saving a conversation as a note.
 
 ## MCP Servers & Companion Plugins

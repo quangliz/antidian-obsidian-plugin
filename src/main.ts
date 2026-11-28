@@ -43,6 +43,7 @@ import {
 } from './core/tools';
 import { Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
+import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
@@ -174,6 +175,13 @@ export default class AntidianPlugin extends Plugin {
 
 		registerCommands(this);
 
+		// One "Run /name" command per slash command or skill, known from the cache before a session starts.
+		const slashCommands = new SlashCommandRegistry(this);
+		slashCommands.sync(this.antigravityProvider.getAvailableCommands());
+		this.register(
+			this.antigravityProvider.onCommandsChange((commands) => slashCommands.sync(commands)),
+		);
+
 		this.addSettingTab(new AntidianSettingTab(this.app, this));
 
 		this.antigravityProvider.warmup();
@@ -211,6 +219,12 @@ export default class AntidianPlugin extends Plugin {
 			return leaf.view instanceof AntidianView ? leaf.view : null;
 		}
 		return null;
+	}
+
+	/** Sends `/name` in the sidebar, with an editor selection as its input. */
+	async runSlashCommand(name: string, selection?: SelectionSnippet): Promise<void> {
+		const view = await this.activateView();
+		await view?.runSlashCommand(name, selection);
 	}
 
 	async addSelectionToChat(snippet: SelectionSnippet): Promise<void> {

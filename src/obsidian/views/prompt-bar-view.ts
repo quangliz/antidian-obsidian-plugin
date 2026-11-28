@@ -35,6 +35,7 @@ import {
 	rebaseChips,
 	segmentPrompt,
 } from './prompt-chips';
+import { formatSelectionBlock } from './user-message-format';
 
 export interface SelectionSnippet {
 	text: string;
@@ -895,7 +896,7 @@ export class PromptBarView {
 
 		const text =
 			selections.length > 0
-				? [...selections.map((s) => this.formatSelectionBlock(s)), typedText]
+				? [...selections.map((s) => formatSelectionBlock(s)), typedText]
 						.filter(Boolean)
 						.join('\n\n')
 				: typedText;
@@ -937,24 +938,6 @@ export class PromptBarView {
 			icon: 'square-slash',
 			type: 'command',
 		}));
-	}
-
-	private formatSelectionBlock(snippet: SelectionSnippet): string {
-		const noteName = snippet.filePath?.replace(/\.md$/, '').split('/').pop();
-		const lineRange =
-			snippet.startLine !== undefined
-				? snippet.endLine !== undefined && snippet.endLine !== snippet.startLine
-					? ` (L${snippet.startLine}-${snippet.endLine})`
-					: ` (L${snippet.startLine})`
-				: '';
-		const header = noteName
-			? `From [[${noteName}]]${lineRange}:`
-			: `Selected text${lineRange}:`;
-		const quoted = snippet.text
-			.split('\n')
-			.map((line) => `> ${line}`)
-			.join('\n');
-		return `${header}\n${quoted}`;
 	}
 
 	private toggleActiveNote(): void {

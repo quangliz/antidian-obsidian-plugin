@@ -33,6 +33,7 @@ import {
 	detectSentChips,
 	parseUserMessage,
 	selectionChipLabel,
+	slashCommandPrompt,
 	type SentSelection,
 } from './user-message-format';
 import { segmentPrompt, type PromptChip } from './prompt-chips';
@@ -163,6 +164,16 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	getIcon(): string {
 		return ANTIDIAN_ICON;
+	}
+
+	/** Runs a slash command or skill now, unless an answer is still coming. */
+	public async runSlashCommand(name: string, selection?: SelectionSnippet): Promise<void> {
+		if (this.isRunning) {
+			new Notice(`Wait for the current answer to finish, then run /${name}.`);
+			return;
+		}
+		const { text, chips } = slashCommandPrompt(name, selection);
+		await this.handleSend(text, [], chips);
 	}
 
 	public addSelectionToPrompt(snippet: SelectionSnippet): void {

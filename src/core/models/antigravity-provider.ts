@@ -63,6 +63,10 @@ export class AntigravityProvider {
 		return this.client.getAvailableCommands();
 	}
 
+	onCommandsChange(listener: (commands: AvailableCommand[]) => void): () => void {
+		return this.client.onCommandsChange(listener);
+	}
+
 	getModelConfig(): ModelConfig | null {
 		return this.client.getModelConfig();
 	}
