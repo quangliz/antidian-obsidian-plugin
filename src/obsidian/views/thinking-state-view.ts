@@ -109,6 +109,19 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const quoted = (value: unknown): string | undefined =>
 	typeof value === 'string' && value ? `"${value}"` : undefined;
 
+/** Vault tools whose `path` (for a move, `newPath`) names a file the turn used. */
+const NOTE_PATH_TOOLS = new Set([
+	'read_note',
+	'get_note_outline',
+	'create_note',
+	'edit_note',
+	'patch_note',
+	'replace_block',
+	'append_note',
+	'update_frontmatter',
+	'move_note',
+]);
+
 export class ThinkingStateView {
 	private app: App;
 	private component: Component;
@@ -559,6 +572,21 @@ export class ThinkingStateView {
 		);
 		this.ambient = { path: active.path, selection: selection?.snippet };
 		this.renderSteps();
+	}
+
+	/**
+	 * Vault files this turn used: the active note, files it read, and files it
+	 * created, edited, or moved (where they ended up). Rejected and deleted ones are left out.
+	 */
+	public notePaths(): string[] {
+		const paths = new Set<string>();
+		if (this.ambient) paths.add(this.ambient.path);
+		for (const step of this.steps) {
+			if (step.approval?.state === 'rejected' || step.approval?.state === 'undone') continue;
+			const path = step.toolName === 'move_note' ? step.args?.newPath : step.args?.path;
+			if (NOTE_PATH_TOOLS.has(step.toolName) && typeof path === 'string' && path) paths.add(path);
+		}
+		return [...paths];
 	}
 
 	/**

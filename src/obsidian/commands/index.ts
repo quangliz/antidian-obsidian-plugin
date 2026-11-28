@@ -3,6 +3,7 @@ import type AntidianPlugin from '../../main';
 import { mediaMimeForName } from '../../core/files';
 import { ANTIDIAN_ICON } from '../icon';
 import { ChangeHistoryModal } from '../views/change-history-modal';
+import { saveConversationNote } from '../conversation-note';
 
 export function registerCommands(plugin: AntidianPlugin): void {
 	plugin.addCommand({
@@ -138,6 +139,17 @@ export function registerCommands(plugin: AntidianPlugin): void {
 		id: 'reject-all-pending',
 		name: 'Reject all pending changes',
 		checkCallback: bulkDecision('reject', 'Rejected'),
+	});
+
+	plugin.addCommand({
+		id: 'save-conversation-to-note',
+		name: 'Save conversation to note',
+		checkCallback: (checking) => {
+			const view = plugin.findView();
+			if (!view?.getConversationExport()) return false;
+			if (!checking) void saveConversationNote(plugin.app, view);
+			return true;
+		},
 	});
 
 	plugin.addCommand({

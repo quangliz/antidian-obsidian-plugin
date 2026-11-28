@@ -18,6 +18,8 @@ import { Agent, AgentStepEvent } from '../../core/agent';
 import { Message, MediaInput } from '../../core/types/model';
 import { ChangeSetValidator, type ApprovalDecision } from '../../core/transactions';
 import { ChangeHistoryModal } from './change-history-modal';
+import type { ConversationNoteInput } from '../../core/sessions/export';
+import { saveConversationNote } from '../conversation-note';
 import {
 	formatTokens,
 	AcpSessionSummary,
@@ -315,6 +317,14 @@ export class AntidianView extends ItemView implements HoverParent {
 			cls: 'antidian-nav-right',
 		});
 
+		const saveBtn = rightGroup.createEl('button', { cls: 'antidian-nav-btn' });
+		setIcon(saveBtn, 'file-down');
+		setTooltip(saveBtn, 'Save conversation to note');
+		saveBtn.onclick = () => {
+			this.sessionMenu?.close();
+			void saveConversationNote(this.app, this);
+		};
+
 		const historyBtn = rightGroup.createEl('button', { cls: 'antidian-nav-btn' });
 		setIcon(historyBtn, 'history');
 		setTooltip(historyBtn, 'Agent changes');
@@ -332,6 +342,26 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.sessionMenu?.close();
 			this.startNewSession();
 		};
+	}
+
+	/** The conversation as a note's content, or null before anything was said. */
+	getConversationExport(): { title?: string; input: ConversationNoteInput } | null {
+		const turns = this.renderedTurns
+			.filter((t) => t.userText.trim() || t.agentText?.trim())
+			.map((t) => ({
+				userText: t.userText,
+				agentText: t.agentText,
+				notes: t.thinkingState?.notePaths(),
+			}));
+		if (turns.length === 0) return null;
+		const provider = this.plugin.antigravityProvider;
+		const sessionId = provider.getSessionId() ?? undefined;
+		const title =
+			(sessionId ? this.plugin.settings.sessionTitles?.[sessionId]?.trim() : undefined) ||
+			provider.getSessionTitle() ||
+			this.resumedTitle ||
+			undefined;
+		return { title, input: { sessionId, savedAt: new Date(), turns } };
 	}
 
 	private updateSessionTitle(): void {
@@ -565,7 +595,8 @@ export class AntidianView extends ItemView implements HoverParent {
 					lastTurn.agentText = message.text;
 				}
 				if (message.events && message.events.length > 0) {
-					this.renderReplayedTrace(agentMsg, message.events, message.durationMs);
+					const trace = this.renderReplayedTrace(agentMsg, message.events, message.durationMs);
+					if (lastTurn && !lastTurn.thinkingState) lastTurn.thinkingState = trace;
 				}
 				const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
 				await MarkdownRenderer.render(this.app, message.text, answerEl, '', this);
@@ -587,7 +618,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		agentMsg: HTMLElement,
 		events: ReplayedAgentEvent[],
 		durationMs?: number,
-	): void {
+	): ThinkingStateView {
 		const trace = new ThinkingStateView(agentMsg, this.app, this, {
 			hoverParent: this,
 			getShowRawToolData: () => this.plugin.settings.showRawToolData ?? false,
@@ -613,6 +644,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			}
 		}
 		trace.settle({ replayed: true, durationMs });
+		return trace;
 	}
 
 	private clearMessages(): void {
