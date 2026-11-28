@@ -83,6 +83,7 @@ export class ChangeStagingManager {
 		const files = new Set<string>();
 		for (const op of changeSet.operations) {
 			files.add(op.path);
+			if (op.type === 'move') files.add(op.newPath);
 		}
 		return Array.from(files);
 	}

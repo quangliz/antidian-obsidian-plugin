@@ -39,6 +39,19 @@ export type ChangeOperation = (
 			remove?: string[];
 			baseMtime?: number;
 	  }
+	| {
+			/** Move or rename a file; Obsidian updates links to it per the user's settings. */
+			type: 'move';
+			path: string;
+			newPath: string;
+			baseMtime?: number;
+	  }
+	| {
+			/** Move a text file to the trash (per the user's Obsidian trash setting). */
+			type: 'delete';
+			path: string;
+			baseMtime?: number;
+	  }
 ) & {
 	/** Assigned by ChangeStagingManager.stage; identifies the op across UI and review. */
 	id?: string;
@@ -100,6 +113,10 @@ export interface FileDiff {
 	hunks: DiffHunk[];
 	additions: number;
 	deletions: number;
+	/** `move`: where the file goes. */
+	newPath?: string;
+	/** `move` / `delete`: how many notes link to the file. */
+	linkingNotes?: number;
 }
 
 export interface ChangeSetDiff {
@@ -127,10 +144,17 @@ export interface FileSnapshot {
 	existed: boolean;
 }
 
+/** A file moved by the change set; rollback moves it back before restoring `files`. */
+export interface MoveSnapshot {
+	from: string;
+	to: string;
+}
+
 export interface ChangeSetSnapshot {
 	changeSetId: string;
 	createdAt: number;
 	files: FileSnapshot[];
+	moves?: MoveSnapshot[];
 }
 
 export interface RollbackResult {

@@ -94,6 +94,8 @@ Recommended vault workflow:
    - \`append_note\` for adding content to the end of a note or under a heading
    - \`update_frontmatter\` for setting or removing YAML properties
    - \`create_note\` for new notes, and \`edit_note\` only when a full-file rewrite is truly needed.
+   - \`move_note\` to rename or move a file (Obsidian updates links to it), never a copy plus a delete.
+   - \`delete_note\` only when the user asks to delete; it moves the file to the trash.
 3. Each write tool call is reviewed on its own. In Auto mode it is applied before the tool returns (\`applied: true\`). In Ask mode the tool returns at once with \`pendingApproval: true\`: the user is shown the change, and it is not in the vault until they approve it. Don't retry it or edit that file again until it is decided (such edits are refused); continue other work or finish your answer, saying the change awaits the user's approval. Decisions arrive later in a tool result or with the user's next message; if a change was rejected, don't retry it — ask the user instead. \`read_note\` and \`get_note_outline\` reflect applied edits only.
 4. Use a skill only when it matches the request or the user invokes it with \`/name\`. Skills cannot run scripts or shell commands here, and their vault edits still go through the \`antidian-vault\` tools.
 5. In Plan Mode (read-only), do not call write tools; present your analysis and proposed edits in markdown.

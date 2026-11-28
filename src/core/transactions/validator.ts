@@ -22,6 +22,8 @@ export class ChangeSetValidator {
 		const seenCreatedPaths = new Set<string>();
 		const virtualContents = new Map<string, string | null>();
 		const diskMtimeChecked = new Set<string>();
+		/** Destination → source of a move earlier in this change set (still on disk at the source). */
+		const movedFrom = new Map<string, string>();
 
 		const loadCurrentContent = async (
 			normPath: string,
@@ -29,16 +31,24 @@ export class ChangeSetValidator {
 			if (virtualContents.has(normPath)) {
 				return virtualContents.get(normPath) ?? null;
 			}
+			const readPath = movedFrom.get(normPath) ?? normPath;
 			if (this.inspector.readNote) {
-				const note = await this.inspector.readNote({ path: normPath });
+				const note = await this.inspector.readNote({ path: readPath });
 				const content = note ? note.content : null;
 				virtualContents.set(normPath, content);
 				return content;
 			}
-			const exists = await this.inspector.fileExists(normPath);
+			const exists = await this.inspector.fileExists(readPath);
 			const content = exists ? '' : null;
 			virtualContents.set(normPath, content);
 			return content;
+		};
+
+		/** Existence without reading the file (a move may target a large attachment). */
+		const isPresent = async (normPath: string): Promise<boolean> => {
+			if (virtualContents.has(normPath)) return virtualContents.get(normPath) !== null;
+			if (movedFrom.has(normPath)) return true;
+			return await this.inspector.fileExists(normPath);
 		};
 
 		for (let i = 0; i < changeSet.operations.length; i++) {
@@ -91,17 +101,49 @@ export class ChangeSetValidator {
 				}
 			}
 
-			// 4. Validate against running virtual content state
+			// 4. Moves check where the file is and where it goes, without reading it
+			if (op.type === 'move') {
+				const error = await this.checkMove(op.newPath, normPath, isPresent);
+				if (error) {
+					errors.push({ operationIndex: i, ...error });
+					continue;
+				}
+				const newNorm = this.inspector.normalizePath(op.newPath);
+				if (virtualContents.has(normPath)) {
+					virtualContents.set(newNorm, virtualContents.get(normPath) ?? null);
+				} else {
+					movedFrom.set(newNorm, movedFrom.get(normPath) ?? normPath);
+				}
+				virtualContents.set(normPath, null);
+				continue;
+			}
+
+			// 5. Validate against running virtual content state
 			const currentContent = await loadCurrentContent(normPath);
 
-			// Edits are text: writing one into an image, PDF, zip, etc. would corrupt it
+			// Edits are text: writing one into an image, PDF, zip, etc. would corrupt it.
+			// A deleted file is restored on undo from a text copy, so only text files are deleted.
 			if (binaryMimeForPath(normPath) || currentContent?.includes('\0')) {
 				errors.push({
 					operationIndex: i,
 					path: normPath,
 					code: 'binary_file',
-					message: `"${normPath}" is not a text file and cannot be edited.`,
+					message: `"${normPath}" is not a text file and cannot be ${op.type === 'delete' ? 'deleted' : 'edited'}.`,
 				});
+				continue;
+			}
+
+			if (op.type === 'delete') {
+				if (currentContent === null) {
+					errors.push({
+						operationIndex: i,
+						path: normPath,
+						code: 'file_not_found',
+						message: `Target file does not exist for delete: "${normPath}"`,
+					});
+					continue;
+				}
+				virtualContents.set(normPath, null);
 				continue;
 			}
 
@@ -144,5 +186,45 @@ export class ChangeSetValidator {
 			valid: errors.length === 0,
 			errors,
 		};
+	}
+
+	private async checkMove(
+		newPath: string,
+		normPath: string,
+		isPresent: (normPath: string) => Promise<boolean>,
+	): Promise<Omit<ValidationError, 'operationIndex'> | null> {
+		if (typeof newPath !== 'string' || !newPath.trim()) {
+			return { path: normPath, code: 'invalid_content', message: 'A move needs a new path.' };
+		}
+		if (!this.inspector.isPathWithinVault(newPath)) {
+			return {
+				path: newPath,
+				code: 'path_traversal',
+				message: `Path escapes vault boundary: "${newPath}"`,
+			};
+		}
+		const newNorm = this.inspector.normalizePath(newPath);
+		if (newNorm === normPath) {
+			return {
+				path: normPath,
+				code: 'invalid_content',
+				message: `"${normPath}" is already at that path.`,
+			};
+		}
+		if (!(await isPresent(normPath))) {
+			return {
+				path: normPath,
+				code: 'file_not_found',
+				message: `Target file does not exist for move: "${normPath}"`,
+			};
+		}
+		if (await isPresent(newNorm)) {
+			return {
+				path: newNorm,
+				code: 'file_already_exists',
+				message: `Cannot move to "${newNorm}": a file already exists there.`,
+			};
+		}
+		return null;
 	}
 }

@@ -775,6 +775,117 @@ export function createEditNoteTool(
 	};
 }
 
+export interface MoveNoteInput {
+	path: string;
+	newPath: string;
+}
+
+/**
+ * Completes a move target: a folder ("Archive/") keeps the file's name, and an
+ * extensionless name gets the source's extension, so moving "Board.canvas" to
+ * "Archive/Board" keeps it a canvas instead of a note.
+ */
+export function withSourceExtension(newPath: string, sourcePath: string): string {
+	const sourceBase = sourcePath.trim().split('/').pop() ?? '';
+	let target = newPath.trim();
+	if (target.endsWith('/') && sourceBase) target = `${target.replace(/\/+$/, '')}/${sourceBase}`;
+	const targetBase = target.split('/').pop() ?? '';
+	if (!targetBase || targetBase.includes('.')) return target;
+	const dot = sourceBase.lastIndexOf('.');
+	return dot > 0 ? `${target}${sourceBase.slice(dot)}` : target;
+}
+
+export function createMoveNoteTool(
+	staging: ChangeStagingManager,
+): Tool<MoveNoteInput, Record<string, unknown>> {
+	return {
+		name: 'move_note',
+		mutates: true,
+		description:
+			'Stage moving or renaming a vault file (note, canvas, attachment). Obsidian updates links to it in other notes, following the user\'s link settings. Use this instead of creating a copy and deleting the original. Does NOT modify the vault immediately; the move is reviewed like other writes.',
+		schema: {
+			type: 'object',
+			properties: {
+				path: {
+					type: 'string',
+					description: 'Current vault path of the file (e.g. "Inbox/Idea.md")',
+				},
+				newPath: {
+					type: 'string',
+					description:
+						'New vault path including the file name (e.g. "Projects/Idea.md"), or a folder ending in "/" to keep the name. Missing folders are created. Without an extension, the current one is kept.',
+				},
+			},
+			required: ['path', 'newPath'],
+		},
+		execute: async (
+			input: MoveNoteInput,
+			ctx?: ToolContext,
+		): Promise<Record<string, unknown>> => {
+			const path = typeof input?.path === 'string' ? input.path : '';
+			const newPath = withSourceExtension(
+				typeof input?.newPath === 'string' ? input.newPath : '',
+				path,
+			);
+			const baseMtime = ctx?.getReadMtime?.(path);
+
+			const changeSet = staging.stage({ type: 'move', path, newPath, baseMtime });
+
+			ctx?.recordContext?.({ path, reason: 'Staged move' });
+
+			return {
+				staged: true,
+				changeSetId: changeSet.id,
+				// Identifies the staged op so it can be reviewed on its own.
+				operationId: changeSet.operations[changeSet.operations.length - 1]?.id,
+				operation: { type: 'move', path, newPath },
+				message: `Staged move of "${path}" to "${newPath}". Operation is queued for user review and approval.`,
+			};
+		},
+	};
+}
+
+export function createDeleteNoteTool(
+	staging: ChangeStagingManager,
+): Tool<{ path: string }, Record<string, unknown>> {
+	return {
+		name: 'delete_note',
+		mutates: true,
+		description:
+			'Stage moving a text file (note, canvas, …) to the trash, following the user\'s Obsidian trash setting. Links to it become unresolved. Only use when the user asks to delete; prefer move_note to archive. Does NOT modify the vault immediately; the deletion is reviewed like other writes and can be undone.',
+		schema: {
+			type: 'object',
+			properties: {
+				path: {
+					type: 'string',
+					description: 'Vault path of the file to delete (e.g. "Inbox/Old idea.md")',
+				},
+			},
+			required: ['path'],
+		},
+		execute: async (
+			input: { path: string },
+			ctx?: ToolContext,
+		): Promise<Record<string, unknown>> => {
+			const path = typeof input?.path === 'string' ? input.path : '';
+			const baseMtime = ctx?.getReadMtime?.(path);
+
+			const changeSet = staging.stage({ type: 'delete', path, baseMtime });
+
+			ctx?.recordContext?.({ path, reason: 'Staged delete' });
+
+			return {
+				staged: true,
+				changeSetId: changeSet.id,
+				// Identifies the staged op so it can be reviewed on its own.
+				operationId: changeSet.operations[changeSet.operations.length - 1]?.id,
+				operation: { type: 'delete', path },
+				message: `Staged deletion of "${path}". Operation is queued for user review and approval.`,
+			};
+		},
+	};
+}
+
 export function createUpdateFocusTool(): Tool<{ focus: string }, string> {
 	return {
 		name: 'update_focus',

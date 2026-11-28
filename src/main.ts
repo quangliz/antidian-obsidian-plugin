@@ -35,6 +35,8 @@ import {
 	createReplaceBlockTool,
 	createAppendNoteTool,
 	createUpdateFrontmatterTool,
+	createMoveNoteTool,
+	createDeleteNoteTool,
 	createUpdateFocusTool,
 } from './core/tools';
 import { Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
@@ -97,6 +99,8 @@ export default class AntidianPlugin extends Plugin {
 			createUpdateFrontmatterTool(this.stagingManager),
 		);
 		this.toolRegistry.register(createEditNoteTool(this.stagingManager));
+		this.toolRegistry.register(createMoveNoteTool(this.stagingManager));
+		this.toolRegistry.register(createDeleteNoteTool(this.stagingManager));
 		this.toolRegistry.register(createUpdateFocusTool());
 
 		this.mcpToolServer = new McpToolServer(this.toolRegistry);

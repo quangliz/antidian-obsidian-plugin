@@ -611,6 +611,20 @@ export class ThinkingStateView {
 				),
 			],
 		);
+		const appliedPaths = (name: string) => [
+			...new Set(
+				this.steps
+					.filter(
+						(s) =>
+							s.toolName === name &&
+							(s.approval === undefined || s.approval.state === 'applied'),
+					)
+					.map((s) => (typeof s.args?.path === 'string' ? s.args.path : ''))
+					.filter(Boolean),
+			),
+		];
+		fileClause('moved', appliedPaths('move_note'));
+		fileClause('deleted', appliedPaths('delete_note'));
 		const rejected = this.steps.filter((s) => s.approval?.state === 'rejected').length;
 		const skills = this.steps
 			.map((s) => loadedSkillName(s.toolName, s.args))
@@ -630,7 +644,7 @@ export class ThinkingStateView {
 		const known = new Set([
 			'search_notes', 'web_search', 'search_web', 'list_notes', 'read_note', 'get_note_outline',
 			'create_note', 'edit_note', 'patch_note', 'replace_block', 'append_note', 'update_frontmatter',
-			'load_skill', 'list_skills', 'ask_question', 'update_steps', 'update_focus',
+			'move_note', 'delete_note', 'load_skill', 'list_skills', 'ask_question', 'update_steps', 'update_focus',
 		]);
 		const other = this.steps.filter(
 			(s) => !known.has(s.toolName) && !loadedSkillName(s.toolName, s.args),
@@ -710,6 +724,16 @@ export class ThinkingStateView {
 				return file('Append');
 			case 'update_frontmatter':
 				return file('Update properties');
+			case 'move_note': {
+				const target = basename(args.newPath);
+				return {
+					primary: 'Move',
+					secondary: target ? `${basename(args.path) ?? ''} → ${target}` : basename(args.path),
+					isFile: !target,
+				};
+			}
+			case 'delete_note':
+				return file('Delete');
 			case 'list_skills':
 				return { primary: 'List skills' };
 			case 'ask_question': {

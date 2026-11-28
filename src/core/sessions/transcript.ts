@@ -248,6 +248,30 @@ function reconstructDiffFromToolArgs(
 			if (content === undefined) return undefined;
 			return buildDiffFromTexts(notePath, 'edit', '', content);
 		}
+		case 'move_note': {
+			const newPath = typeof args.newPath === 'string' ? args.newPath : '';
+			if (!newPath) return undefined;
+			return {
+				path: notePath,
+				operationType: 'move',
+				newPath,
+				oldContent: '',
+				newContent: '',
+				hunks: [],
+				additions: 0,
+				deletions: 0,
+			};
+		}
+		case 'delete_note':
+			return {
+				path: notePath,
+				operationType: 'delete',
+				oldContent: '',
+				newContent: '',
+				hunks: [],
+				additions: 0,
+				deletions: 0,
+			};
 		case 'update_frontmatter': {
 			const setObj = isRecord(args.set) ? args.set : {};
 			const removeList = Array.isArray(args.remove)

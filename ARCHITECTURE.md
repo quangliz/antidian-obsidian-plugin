@@ -14,7 +14,7 @@ AntidianView (Obsidian Sidebar UI)
       → ContextCompiler (active note outline/selection, mode notice)
       → AntigravityProvider / AntigravityAcpClient (spawns `agy acp`)
       → McpToolServer (127.0.0.1 HTTP MCP server `antidian-vault`)
-          → ToolRegistry (10 vault tools + `update_focus`)
+          → ToolRegistry (12 vault tools + `update_focus`)
               → ObsidianVaultAdapter / StagedVaultOverlay / ChangeStagingManager
 ```
 
@@ -47,6 +47,7 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 | --- | --- |
 | **Read & Explore** | `list_notes`, `get_note_outline`, `search_notes`, `read_note` |
 | **Structural Mutations** | `replace_block`, `patch_note`, `append_note`, `update_frontmatter`, `create_note`, `edit_note` |
+| **File Operations** | `move_note` (move or rename; Obsidian updates links per the user's settings), `delete_note` (text files only, to the trash) |
 | **Progress Tracking** | `update_focus` (intercepted into live focus UI; hidden from trace rows) |
 
 `read_note` reads any vault file. Non-text files (`src/core/files.ts`) return a `FileToolResult`, which `McpToolServer` sends as an MCP image/resource block; the bytes never reach the UI or traces. `agy` passes small files straight to the model and offloads larger ones to its own session folder, where the model opens them with the built-in `read_file` (no permission request, no vault access). `agy` has no Office reader (its CLI falls back to shell scripts, which Antidian rejects), so `read_note` returns the text of Office documents itself (`src/core/office.ts`). `ChangeSetValidator` rejects text edits to these files.
@@ -136,6 +137,11 @@ In Ask mode the gate does not hold the MCP request open while the user decides: 
 - **Lifetime**: an approval can outlast its turn. Leaving the session (new, load, fork, rewind) or closing the view rejects every pending approval, and `forgetDecisions()` drops unreported decisions. Stop rejects only the running turn's approvals.
 
 Applied operations retain before-state snapshots in memory so they can be reverted individually or via `Undo last agent change`.
+
+Moves and deletes follow the same pipeline:
+
+- **Move** (`move_note`): validation checks both paths without reading the file, since it may be a large attachment. The diff names both paths and how many notes link to the file. The snapshot records the move plus the notes linking to it (`ChangeSetSnapshot.moves`); undo moves the file back first, then restores those notes, and stops if the file cannot be moved back. A `newPath` ending in `/` keeps the file's name, and an extensionless one keeps the source's extension (`withSourceExtension`).
+- **Delete** (`delete_note`): goes through `FileManager.trashFile`, which follows the user's trash setting. Only text files can be deleted, because undo recreates the file from its text snapshot.
 
 ## Sessions, Traces & Forking
 

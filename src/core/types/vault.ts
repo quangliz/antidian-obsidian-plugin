@@ -95,4 +95,6 @@ export interface VaultService
 	readBinary?(path: string): Promise<BinaryContent | null>;
 	listNotes?(params?: ListNotesParams): Promise<NoteListItem[]>;
 	getNoteOutline?(path: string): Promise<NoteOutline | null>;
+	/** Paths of the notes that link to this file (resolved links only). */
+	getBacklinks?(path: string): Promise<string[]>;
 }
