@@ -4,6 +4,7 @@ import { mediaMimeForName } from '../../core/files';
 import { ANTIDIAN_ICON } from '../icon';
 import { ChangeHistoryModal } from '../views/change-history-modal';
 import { saveConversationNote } from '../conversation-note';
+import { openVaultInstructions } from '../vault-instructions';
 
 export function registerCommands(plugin: AntidianPlugin): void {
 	plugin.addCommand({
@@ -150,6 +151,12 @@ export function registerCommands(plugin: AntidianPlugin): void {
 			if (!checking) void saveConversationNote(plugin.app, view);
 			return true;
 		},
+	});
+
+	plugin.addCommand({
+		id: 'edit-vault-instructions',
+		name: 'Edit vault instructions',
+		callback: () => void openVaultInstructions(plugin.app),
 	});
 
 	plugin.addCommand({

@@ -65,6 +65,10 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 - **Obsidian commands**: `SlashCommandRegistry` (`src/obsidian/commands/slash-commands.ts`) keeps one `Run /<name>` command per advertised command or skill, so each can get a hotkey. `planSlashCommandSync` (pure) adds and removes commands as the list changes; names whose command ids collide keep the first. The list is saved in `cachedMetadata.commands` (and validated again on load), so the commands exist, and the `/` menu is filled, before a session starts. Running one opens the sidebar and sends `/<name>`, followed by the editor's selection as a quoted block (`slashCommandPrompt`), since the CLI only runs a command that starts the prompt. While an answer is coming, it shows a notice instead.
 - `/compact` is sent without context, and the active note is re-sent on the next turn. The CLI completes it without a reply, so replay inserts one to keep it apart from the next prompt.
 
+## Vault Instructions
+
+`agy` loads always-on rules from its working directory, the vault: `AGENTS.md` and `GEMINI.md` at the root and rules in `.agents/rules/`, each cut to 24,000 bytes. Antidian never sends these files itself, which would duplicate them. It only helps the user find and edit them (`src/core/vault-instructions.ts`, `src/obsidian/vault-instructions.ts`): the `Edit vault instructions` command and the **Vault instructions** settings row open `AGENTS.md` (else `GEMINI.md`), or create `AGENTS.md` from a template whose guidance sits in an HTML comment. The settings row warns when a file is over the size limit.
+
 ## Tool Permissions
 
 `agy` sends `session/request_permission` before a built-in tool or MCP call runs, and **ends the turn when one is refused**. `classifyToolPermission` (`src/core/models/tool-permissions.ts`, pure) decides each request from the tool name (`toolCall.name`, else the raw name its `tool_call` update gave, else the title) and its arguments:

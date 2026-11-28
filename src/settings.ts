@@ -29,6 +29,8 @@ import {
 } from './core/models/mcp-config';
 import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
 import { McpServerModal } from './obsidian/views/mcp-server-modal';
+import { findInstructionFiles, openVaultInstructions } from './obsidian/vault-instructions';
+import { describeInstructionFiles } from './core/vault-instructions';
 
 export type PermissionMode = 'ask' | 'plan' | 'auto';
 
@@ -172,6 +174,11 @@ export class AntidianSettingTab extends PluginSettingTab {
 						name: 'Inline editor diff',
 						desc: 'Show pending write approvals directly inside open notes with accept and reject actions.',
 						render: (setting) => this.renderInlineDiff(setting),
+					},
+					{
+						name: 'Vault instructions',
+						desc: 'The agent reads AGENTS.md or GEMINI.md at the vault root, and rules in .agents/rules/, at the start of every conversation.',
+						render: (setting) => this.renderVaultInstructions(setting),
 					},
 					{
 						name: 'Vault skills',
@@ -320,6 +327,18 @@ export class AntidianSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				});
 		});
+	}
+
+	private renderVaultInstructions(setting: Setting): void {
+		const files = findInstructionFiles(this.app);
+		setting.setDesc(
+			describeInstructionFiles(files.map((f) => ({ path: f.path, bytes: f.stat.size }))),
+		);
+		setting.addButton((button) =>
+			button
+				.setButtonText(files.length > 0 ? `Open ${files[0]?.name ?? ''}` : 'Create AGENTS.md')
+				.onClick(() => void openVaultInstructions(this.app)),
+		);
 	}
 
 	private renderVaultSkills(setting: Setting): void {

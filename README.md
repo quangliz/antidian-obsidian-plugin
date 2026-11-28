@@ -26,6 +26,10 @@ Antidian runs `agy` in the background and talks to it over the **Agent Client Pr
 - **From `agy`**: the agent itself, along with its models, conversations, slash commands, and skills. Each slash command and skill also shows up in the command palette as `Antidian: Run /<name>`, so you can give it a hotkey; it runs on the selected text, if any.
 - **From Antidian**: its own **MCP server**, which gives the agent tools to search, read, edit, move, and delete notes in your vault through Obsidian (moves update links; deletions follow your trash setting and can be undone), plus the chat interface, file attachments, inline edit review (`Ask`, `Plan`, or `Auto` modes), a history of agent changes you can undo, and saving a conversation as a note.
 
+## Vault Instructions
+
+To tell the agent how to work in your vault (how it is organized, naming and linking conventions, the language of your notes), write them in `AGENTS.md` at the vault root. Run `Antidian: Edit vault instructions` to create or open it. The agent reads it, or `GEMINI.md` and rules in `.agents/rules/`, at the start of every conversation. Each file is cut off after 24 KB.
+
 ## MCP Servers & Companion Plugins
 
 Extend Antidian with additional tools in **Settings → Antidian → MCP servers**:
