@@ -17,6 +17,7 @@ import {
 import { Agent, AgentStepEvent } from '../../core/agent';
 import { Message, MediaInput } from '../../core/types/model';
 import { ChangeSetValidator, type ApprovalDecision } from '../../core/transactions';
+import { ChangeHistoryModal } from './change-history-modal';
 import {
 	formatTokens,
 	AcpSessionSummary,
@@ -313,6 +314,14 @@ export class AntidianView extends ItemView implements HoverParent {
 		const rightGroup = this.topNavEl.createDiv({
 			cls: 'antidian-nav-right',
 		});
+
+		const historyBtn = rightGroup.createEl('button', { cls: 'antidian-nav-btn' });
+		setIcon(historyBtn, 'history');
+		setTooltip(historyBtn, 'Agent changes');
+		historyBtn.onclick = () => {
+			this.sessionMenu?.close();
+			new ChangeHistoryModal(this.app, this.plugin.applicator).open();
+		};
 
 		const newSessionBtn = rightGroup.createEl('button', {
 			cls: 'antidian-nav-btn',

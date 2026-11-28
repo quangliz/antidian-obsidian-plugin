@@ -21,7 +21,9 @@ import {
 	ChangeSetApplicator,
 	StagedVaultOverlay,
 	MutationGate,
+	ChangeHistory,
 } from './core/transactions';
+import { ObsidianChangeHistoryStorage } from './obsidian/adapters/change-history';
 import { ContextCompiler } from './core/context/compiler';
 import {
 	ToolRegistry,
@@ -77,9 +79,16 @@ export default class AntidianPlugin extends Plugin {
 		});
 		this.validator = new ChangeSetValidator(this.vaultAdapter);
 		this.diffGenerator = new ChangeSetDiffGenerator(this.vaultAdapter);
+		const pluginDir =
+			this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+		const changeHistory = new ChangeHistory(
+			new ObsidianChangeHistoryStorage(this.app, `${pluginDir}/change-history.json`),
+		);
+		void changeHistory.load();
 		this.applicator = new ChangeSetApplicator(
 			this.vaultAdapter,
 			this.validator,
+			changeHistory,
 		);
 
 		this.toolRegistry = new ToolRegistry();

@@ -37,6 +37,7 @@ Extend Antidian with additional tools in **Settings → Antidian → MCP servers
 
 - **Google account & AI requests**: Antidian authenticates with your Google account and sends your prompts, attached media, and the notes and files accessed during a conversation to Google's Antigravity backend via the `agy` CLI. It never uploads your entire vault.
 - **Backend binary**: If `agy` is not already installed, Antidian downloads and verifies the official Antigravity CLI binary from Google's release endpoint (or you can provide a local binary path in **Settings → Antidian → Advanced**).
+- **Undo history**: so agent changes can be undone after a restart, copies of the notes as they were before each change are kept in the plugin's folder (`change-history.json`, at most about 5 MB). They stay on your computer, unless you sync your `.obsidian` folder. Clear them from the **Agent changes** window.
 - **No telemetry**: Antidian has no analytics of its own. The only server it runs is the MCP server, which listens on `127.0.0.1` and requires a bearer token.
 
 ### Coming from Anti-dian

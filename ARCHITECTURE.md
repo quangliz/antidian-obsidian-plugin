@@ -139,7 +139,11 @@ In Ask mode the gate does not hold the MCP request open while the user decides: 
 - **Reporting**: `MutationGate.takeReviewNotes()` reports each decision to the model once. `McpToolServer` appends it to the next tool result of the turn; otherwise `Agent.run` adds it, with the files still waiting, to the next turn's context.
 - **Lifetime**: an approval can outlast its turn. Leaving the session (new, load, fork, rewind) or closing the view rejects every pending approval, and `forgetDecisions()` drops unreported decisions. Stop rejects only the running turn's approvals.
 
-Applied operations retain before-state snapshots in memory so they can be reverted individually or via `Undo last agent change`.
+Applied operations keep before-state snapshots in `ChangeHistory` (`src/core/transactions/history.ts`), so they can be reverted individually, via `Undo last agent change`, or from the **Agent changes** window (history button in the sidebar, or `Show agent change history`):
+
+- **Persistence**: `ObsidianChangeHistoryStorage` writes the history to `change-history.json` in the plugin folder after every change, so undo works after Obsidian restarts. Entries recorded before the file finishes loading are kept. Stored entries are parsed as untrusted data; malformed entries or snapshots are skipped.
+- **Limits**: the newest 200 entries are kept. Past 5 million characters of snapshot content, the oldest entries lose their snapshot: they stay listed as too old to undo.
+- **Undo**: an undone entry stays listed but drops its snapshot, and undoing it again is refused.
 
 Moves and deletes follow the same pipeline:
 

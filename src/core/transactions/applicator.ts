@@ -5,20 +5,23 @@ import type {
 	MutationService,
 	RollbackResult,
 } from '../types/changes';
+import { ChangeHistory } from './history';
 import type { ChangeSetValidator } from './validator';
 
 export class ChangeSetApplicator {
 	private mutationService: MutationService;
 	private validator?: ChangeSetValidator;
-	private snapshots: Map<string, ChangeSetSnapshot> = new Map();
-	private appliedOrder: string[] = [];
+	/** Applied change sets and their before-state; kept between restarts when it has storage. */
+	readonly history: ChangeHistory;
 
 	constructor(
 		mutationService: MutationService,
 		validator?: ChangeSetValidator,
+		history: ChangeHistory = new ChangeHistory(),
 	) {
 		this.mutationService = mutationService;
 		this.validator = validator;
+		this.history = history;
 	}
 
 	async apply(changeSet: ChangeSet): Promise<AppliedChangeSet> {
@@ -34,35 +37,30 @@ export class ChangeSetApplicator {
 
 		// 1. Capture before-state snapshot before any file modification
 		const snapshot = await this.mutationService.captureSnapshot(changeSet);
-		this.snapshots.set(changeSet.id, snapshot);
 
 		// 2. Apply the operations to vault
 		const applied = await this.mutationService.apply(changeSet);
-		this.appliedOrder.push(changeSet.id);
+		this.history.record(changeSet, snapshot, applied.appliedAt);
 		return applied;
 	}
 
 	async rollback(changeSetId: string): Promise<RollbackResult> {
-		const snapshot = this.snapshots.get(changeSetId);
+		const entry = this.history.get(changeSetId);
+		if (entry?.status === 'undone') {
+			throw new Error('This change was already undone.');
+		}
+		const snapshot = entry?.snapshot;
 		if (!snapshot) {
 			throw new Error(`No before-state snapshot found for ChangeSet ${changeSetId}`);
 		}
 
 		const result = await this.mutationService.rollback(snapshot);
-		if (result.success) {
-			this.snapshots.delete(changeSetId);
-			const idx = this.appliedOrder.lastIndexOf(changeSetId);
-			if (idx !== -1) this.appliedOrder.splice(idx, 1);
-		}
+		if (result.success) this.history.markUndone(changeSetId);
 		return result;
 	}
 
 	getLastUndoableChangeSetId(): string | undefined {
-		for (let i = this.appliedOrder.length - 1; i >= 0; i--) {
-			const id = this.appliedOrder[i];
-			if (id && this.snapshots.has(id)) return id;
-		}
-		return undefined;
+		return this.history.lastUndoable();
 	}
 
 	async rollbackLast(): Promise<{
@@ -76,6 +74,6 @@ export class ChangeSetApplicator {
 	}
 
 	getSnapshot(changeSetId: string): ChangeSetSnapshot | undefined {
-		return this.snapshots.get(changeSetId);
+		return this.history.get(changeSetId)?.snapshot;
 	}
 }

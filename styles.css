@@ -3771,3 +3771,48 @@ button.antidian-blocked-notice-continue {
 .antidian-approval-bulk {
 	margin-top: 4px;
 }
+
+/* ── Agent change history ─────────────────────────────────────────────────── */
+
+.antidian-history-list {
+	display: flex;
+	flex-direction: column;
+	max-height: 60vh;
+	overflow-y: auto;
+}
+
+.antidian-history-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 8px 0;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.antidian-history-row.is-undone .antidian-history-op {
+	color: var(--text-muted);
+}
+
+.antidian-history-body {
+	flex: 1;
+	min-width: 0;
+}
+
+.antidian-history-op {
+	overflow-wrap: anywhere;
+}
+
+.antidian-history-path {
+	font-weight: var(--font-medium);
+}
+
+.antidian-history-meta,
+.antidian-history-status,
+.antidian-history-empty {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.antidian-history-actions {
+	flex-shrink: 0;
+}

@@ -2,6 +2,7 @@ import { Notice, TAbstractFile, TFile } from 'obsidian';
 import type AntidianPlugin from '../../main';
 import { mediaMimeForName } from '../../core/files';
 import { ANTIDIAN_ICON } from '../icon';
+import { ChangeHistoryModal } from '../views/change-history-modal';
 
 export function registerCommands(plugin: AntidianPlugin): void {
 	plugin.addCommand({
@@ -137,6 +138,12 @@ export function registerCommands(plugin: AntidianPlugin): void {
 		id: 'reject-all-pending',
 		name: 'Reject all pending changes',
 		checkCallback: bulkDecision('reject', 'Rejected'),
+	});
+
+	plugin.addCommand({
+		id: 'show-change-history',
+		name: 'Show agent change history',
+		callback: () => new ChangeHistoryModal(plugin.app, plugin.applicator).open(),
 	});
 
 	plugin.addCommand({

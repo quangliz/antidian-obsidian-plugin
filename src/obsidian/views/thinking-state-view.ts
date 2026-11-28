@@ -4,9 +4,7 @@ import {
 	HoverParent,
 	ButtonComponent,
 	MarkdownRenderer,
-	Modal,
 	Notice,
-	Setting,
 	TFile,
 	setIcon,
 	setTooltip,
@@ -16,6 +14,7 @@ import type { FileDiff } from '../../core/types/changes';
 import type { ApprovalDecision, ApprovalRequest } from '../../core/transactions';
 import { bindNoteLink, linkifyCodeWikilinks } from './note-link';
 import { buildToolDetail } from './tool-detail';
+import { confirmAction } from './confirm-action';
 import { originalTextSize } from '../../core/sessions/trace';
 import { loadedSkillName } from '../../core/skills';
 import { parseAskQuestionOutcome } from '../../core/models/elicitation';
@@ -1522,34 +1521,4 @@ export class ThinkingStateView {
 			this.updateClamp(phase);
 		}
 	}
-}
-
-interface ConfirmOptions {
-	title: string;
-	message: string;
-	cta: string;
-}
-
-/** Native confirmation dialog; resolves true only when the CTA is pressed. */
-function confirmAction(app: App, opts: ConfirmOptions): Promise<boolean> {
-	return new Promise((resolve) => {
-		let confirmed = false;
-		const modal = new Modal(app);
-		modal.setTitle(opts.title);
-		modal.contentEl.createEl('p', { text: opts.message });
-		new Setting(modal.contentEl)
-			.addButton((btn) => btn.setButtonText('Cancel').onClick(() => modal.close()))
-			.addButton((btn) =>
-				btn
-					.setButtonText(opts.cta)
-					// setWarning() is deprecated since 1.13; setDestructive() needs 1.13.
-					.setClass('mod-warning')
-					.onClick(() => {
-						confirmed = true;
-						modal.close();
-					}),
-			);
-		modal.onClose = () => resolve(confirmed);
-		modal.open();
-	});
 }
