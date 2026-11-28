@@ -16,7 +16,7 @@ import {
 } from '../../core/types/context';
 import { Agent, AgentStepEvent } from '../../core/agent';
 import { Message, MediaInput } from '../../core/types/model';
-import { ChangeSetValidator } from '../../core/transactions';
+import { ChangeSetValidator, type ApprovalDecision } from '../../core/transactions';
 import {
 	formatTokens,
 	AcpSessionSummary,
@@ -744,6 +744,22 @@ export class AntidianView extends ItemView implements HoverParent {
 	 * Ask-mode writes stay open after their turn ends; leaving the session (or
 	 * closing the view) rejects every one still waiting, in any turn.
 	 */
+	/** Writes still waiting for Approve / Reject, across every turn shown. */
+	pendingApprovalCount(): number {
+		return this.renderedTurns.reduce(
+			(sum, turn) => sum + (turn.thinkingState?.pendingApprovalCount() ?? 0),
+			0,
+		);
+	}
+
+	/** Approves or rejects every write still waiting; returns how many were decided. */
+	resolveAllPendingApprovals(decision: ApprovalDecision): number {
+		return this.renderedTurns.reduce(
+			(sum, turn) => sum + (turn.thinkingState?.resolveAllPending(decision) ?? 0),
+			0,
+		);
+	}
+
 	private rejectAllPendingApprovals(): void {
 		for (const turn of this.renderedTurns) turn.thinkingState?.cancelPendingApprovals();
 	}

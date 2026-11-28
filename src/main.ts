@@ -176,6 +176,12 @@ export default class AntidianPlugin extends Plugin {
 		void this.antigravityProvider?.destroy();
 	}
 
+	/** The open sidebar view, without opening one. */
+	findView(): AntidianView | null {
+		const view = this.app.workspace.getLeavesOfType(ANTIDIAN_VIEW_TYPE)[0]?.view;
+		return view instanceof AntidianView ? view : null;
+	}
+
 	async activateView(): Promise<AntidianView | null> {
 		const { workspace } = this.app;
 		let leaf = workspace.getLeavesOfType(ANTIDIAN_VIEW_TYPE)[0];

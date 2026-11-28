@@ -1223,6 +1223,25 @@ export class ThinkingStateView {
 
 		}
 		this.renderThoughtPhases(this.steps.length);
+		this.renderBulkApproval();
+	}
+
+	/** With several writes waiting, one bar decides them all. */
+	private renderBulkApproval(): void {
+		const count = this.pendingApprovalCount();
+		if (count < 2) return;
+		const bar = this.rowsContainerEl.createDiv({
+			cls: 'antidian-approval-bar is-pending antidian-approval-bulk',
+		});
+		bar.createSpan({ cls: 'antidian-approval-label', text: `${count} changes waiting` });
+		const actions = bar.createDiv({ cls: 'antidian-approval-actions' });
+		new ButtonComponent(actions)
+			.setButtonText('Reject all')
+			.onClick(() => this.resolveAllPending('reject'));
+		new ButtonComponent(actions)
+			.setCta()
+			.setButtonText('Approve all')
+			.onClick(() => this.resolveAllPending('approve'));
 	}
 
 	private renderAmbientRow(): void {
@@ -1384,11 +1403,21 @@ export class ThinkingStateView {
 		return reverted;
 	}
 
+	/** Writes from this turn still waiting for Approve / Reject. */
+	public pendingApprovalCount(): number {
+		return this.steps.filter((s) => s.approval?.state === 'pending').length;
+	}
+
+	/** Decides every write still waiting, in the order the agent made them. */
+	public resolveAllPending(decision: ApprovalDecision): number {
+		const pending = this.steps.filter((s) => s.approval?.state === 'pending');
+		for (const step of pending) step.approval?.resolve?.(decision);
+		return pending.length;
+	}
+
 	/** Reject every write still waiting (view closed or session reset). */
 	public cancelPendingApprovals(): void {
-		for (const step of this.steps) {
-			if (step.approval?.state === 'pending') step.approval.resolve?.('reject');
-		}
+		this.resolveAllPending('reject');
 	}
 
 	/** Read the gate's outcome (applied / rejected) from the tool's final output. */

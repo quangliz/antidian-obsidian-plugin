@@ -259,3 +259,66 @@ test('without a reviewer in ask mode the write stays staged', async () => {
 	assert.deepEqual(result, output);
 	assert.equal(turn.operations.length, 1);
 });
+
+test('ask mode: approving several waiting changes at once applies each of them', async () => {
+	const vault = createVault({
+		'A.md': '# A\n\nold a\n',
+		'B.md': '# B\n\nold b\n',
+		'C.md': '# C\n\nold c\n',
+	});
+	const staging = new ChangeStagingManager();
+	const applicator = createApplicator(vault);
+	const gate = new MutationGate({
+		staging,
+		validator: new ChangeSetValidator(vault),
+		diffGenerator: new ChangeSetDiffGenerator(vault),
+		applicator,
+		vault,
+	});
+	staging.startTurn();
+
+	// Like the "Approve all" bar: every request waits, then all are decided together.
+	const waiting = [];
+	const finals = [];
+	const options = {
+		mode: 'ask',
+		requestApproval: () => new Promise((resolve) => waiting.push(resolve)),
+		onDecided: (callId, output) => finals.push({ callId, output }),
+	};
+	for (const [i, name] of ['A', 'B', 'C'].entries()) {
+		const cs = staging.stage({
+			type: 'replace-block',
+			path: `${name}.md`,
+			oldText: `old ${name.toLowerCase()}`,
+			newText: `new ${name.toLowerCase()}`,
+			baseMtime: 1000,
+		});
+		const pending = await gate.review(
+			{
+				callId: `c${i}`,
+				toolName: 'replace_block',
+				toolArgs: {},
+				output: { staged: true, changeSetId: cs.id, operationId: cs.operations.at(-1).id },
+			},
+			options,
+		);
+		assert.equal(pending.pendingApproval, true);
+	}
+	assert.equal(waiting.length, 3);
+
+	waiting.forEach((resolve, i) => resolve(i === 1 ? 'reject' : 'approve'));
+	// The gate decides on promises only: let them settle.
+	for (let i = 0; i < 1000 && finals.length < 3; i++) await Promise.resolve();
+
+	assert.deepEqual(
+		finals.map((f) => [f.callId, f.output.applied === true]).sort(),
+		[['c0', true], ['c1', false], ['c2', true]],
+	);
+	assert.match(vault.files.get('A.md'), /new a/);
+	assert.match(vault.files.get('B.md'), /old b/);
+	assert.match(vault.files.get('C.md'), /new c/);
+	const notes = gate.takeReviewNotes({ includeAwaiting: true });
+	assert.match(notes, /`A.md`: approved and applied/);
+	assert.match(notes, /`B.md`: rejected by the user/);
+	assert.doesNotMatch(notes, /Still waiting/);
+});

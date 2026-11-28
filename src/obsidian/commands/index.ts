@@ -116,6 +116,29 @@ export function registerCommands(plugin: AntidianPlugin): void {
 		},
 	});
 
+	const bulkDecision = (decision: 'approve' | 'reject', verb: string) =>
+		(checking: boolean): boolean => {
+			const view = plugin.findView();
+			if (!view || view.pendingApprovalCount() === 0) return false;
+			if (!checking) {
+				const count = view.resolveAllPendingApprovals(decision);
+				new Notice(`${verb} ${count} ${count === 1 ? 'change' : 'changes'}.`);
+			}
+			return true;
+		};
+
+	plugin.addCommand({
+		id: 'approve-all-pending',
+		name: 'Approve all pending changes',
+		checkCallback: bulkDecision('approve', 'Approved'),
+	});
+
+	plugin.addCommand({
+		id: 'reject-all-pending',
+		name: 'Reject all pending changes',
+		checkCallback: bulkDecision('reject', 'Rejected'),
+	});
+
 	plugin.addCommand({
 		id: 'undo-last-change',
 		name: 'Undo last agent change',

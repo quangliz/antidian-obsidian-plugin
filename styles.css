@@ -3767,3 +3767,7 @@ button.antidian-blocked-notice-continue {
 	font-size: var(--font-ui-smaller);
 	cursor: pointer;
 }
+
+.antidian-approval-bulk {
+	margin-top: 4px;
+}
