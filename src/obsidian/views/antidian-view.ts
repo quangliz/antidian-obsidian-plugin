@@ -1463,34 +1463,10 @@ export class AntidianView extends ItemView implements HoverParent {
 	}
 
 	/**
-	 * Forks a brand-new conversation starting right after `target`'s response,
-	 * preserving turns `0..idx` as context while leaving the parent session intact.
+	 * Starts a new session seeded with `keptTurns`, recorded as a fork of the
+	 * current one, so the agent still knows the turns left on screen.
 	 */
-	private async forkFromTurn(target: RenderedTurn): Promise<void> {
-		const idx = this.renderedTurns.indexOf(target);
-		if (idx === -1) return;
-
-		this.turnToken++;
-		if (this.isRunning) {
-			this.handleCancel();
-			this.isRunning = false;
-			this.promptBar?.setRunning(false);
-		}
-		this.rejectAllPendingApprovals();
-
-		const keptTurns = this.renderedTurns.slice(0, idx + 1);
-		const droppedTurns = this.renderedTurns.slice(idx + 1);
-		for (const turn of droppedTurns) {
-			turn.userGroupEl.remove();
-			turn.agentEl?.remove();
-		}
-		this.renderedTurns = keptTurns;
-
-		// Remove any previous fork dividers before placing the new branch marker
-		this.messagesEl
-			?.querySelectorAll('.antidian-fork-divider')
-			.forEach((el) => el.remove());
-
+	private async continueInForkedSession(keptTurns: RenderedTurn[]): Promise<void> {
 		const forkedHistory = keptTurns.map((t) => ({
 			userText: t.userText,
 			agentText: t.agentText ?? '',
@@ -1522,6 +1498,38 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.resumedTitle = forkTitle ?? null;
 
 		await this.agent.forkSession(forkedHistory);
+	}
+
+	/**
+	 * Forks a brand-new conversation starting right after `target`'s response,
+	 * preserving turns `0..idx` as context while leaving the parent session intact.
+	 */
+	private async forkFromTurn(target: RenderedTurn): Promise<void> {
+		const idx = this.renderedTurns.indexOf(target);
+		if (idx === -1) return;
+
+		this.turnToken++;
+		if (this.isRunning) {
+			this.handleCancel();
+			this.isRunning = false;
+			this.promptBar?.setRunning(false);
+		}
+		this.rejectAllPendingApprovals();
+
+		const keptTurns = this.renderedTurns.slice(0, idx + 1);
+		const droppedTurns = this.renderedTurns.slice(idx + 1);
+		for (const turn of droppedTurns) {
+			turn.userGroupEl.remove();
+			turn.agentEl?.remove();
+		}
+		this.renderedTurns = keptTurns;
+
+		// Remove any previous fork dividers before placing the new branch marker
+		this.messagesEl
+			?.querySelectorAll('.antidian-fork-divider')
+			.forEach((el) => el.remove());
+
+		await this.continueInForkedSession(keptTurns);
 		this.updateSessionTitle();
 
 		if (this.messagesEl) {
@@ -1578,7 +1586,13 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.resetEmptyState();
 		}
 
-		void this.agent.resetSession();
+		if (this.renderedTurns.length > 0) {
+			// Earlier turns stay on screen: the new session must know them too.
+			await this.continueInForkedSession(this.renderedTurns);
+			this.updateSessionTitle();
+		} else {
+			void this.agent.resetSession();
+		}
 		if (target.userText) {
 			this.promptBar.setText(target.userText);
 			this.promptBar.focus();
