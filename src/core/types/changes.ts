@@ -113,6 +113,12 @@ export interface FileDiff {
 	hunks: DiffHunk[];
 	additions: number;
 	deletions: number;
+	/**
+	 * 1-based line in the before-file where `oldContent` starts. Set for
+	 * snippet diffs (`replace-block`, `patch-section`), whose hunk line numbers
+	 * count from the snippet; omitted (= 1) for full-file diffs.
+	 */
+	oldStartLine?: number;
 	/** `move`: where the file goes. */
 	newPath?: string;
 	/** `move` / `delete`: how many notes link to the file. */
