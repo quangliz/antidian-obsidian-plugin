@@ -51,6 +51,7 @@
 			<nav class="outline" aria-label="On this page">
 				<p class="outline-title">Outline</p>
 				<ol>
+					<li><a href="#tour">In Obsidian</a></li>
 					<li><a href="#how">How it works</a></li>
 					<li><a href="#edits">Edits</a></li>
 					<li><a href="#privacy">Privacy</a></li>
@@ -100,6 +101,43 @@
 					</div>
 				</section>
 
+				<!-- ── Tour: real screenshots of the plugin ── -->
+				<section class="section" id="tour">
+					<div class="section-head">
+						<h2>Right next to your notes</h2>
+						<p>
+							Ask in the sidebar. The agent reads what it needs, and any edit it
+							proposes shows up inside the note, waiting for you.
+						</p>
+					</div>
+					<figure class="shot">
+						<picture>
+							<source media="(prefers-color-scheme: dark)" srcset="./assets/screenshot-dark.png" />
+							<img src="./assets/screenshot-light.png" width="2160" height="1350" loading="lazy"
+								alt="Antidian in Obsidian: the agent reads the Lease note, works out the renewal deadline, and proposes a new task in Weekly plan, shown inline with Accept and Reject buttons." />
+						</picture>
+						<figcaption>A real conversation: the agent checks the lease, then proposes a task under Friday.</figcaption>
+					</figure>
+					<div class="two-col tour-cols">
+						<div class="ledger">
+							<h3>In the sidebar</h3>
+							<ul>
+								<li><code>@</code> to mention notes, attach files or search the web</li>
+								<li><code>/</code> for slash commands and skills, also in the command palette</li>
+								<li>Pick the model and thinking level per conversation</li>
+								<li>Search past conversations, undo a turn, save one as a note</li>
+							</ul>
+						</div>
+						<figure class="shot shot-small">
+							<picture>
+								<source media="(prefers-color-scheme: dark)" srcset="./assets/mention-dark.png" />
+								<img src="./assets/mention-light.png" width="984" height="680" loading="lazy"
+									alt="The prompt bar with the @ menu open, listing attachments, web search, the active note, and matching notes." />
+							</picture>
+						</figure>
+					</div>
+				</section>
+
 				<!-- ── How it works ── -->
 				<section class="section" id="how">
 					<div class="section-head">
@@ -109,6 +147,10 @@
 							the Agent Client Protocol (ACP).
 						</p>
 					</div>
+					<figure class="shot diagram">
+						<img src="./assets/how-it-works.svg" width="920" height="300" loading="lazy"
+							alt="Your vault is reached only through Antidian. Antidian runs agy and talks to it over ACP; agy calls Antidian's local MCP server for vault tools and sends requests to Google's Antigravity backend." />
+					</figure>
 					<div class="two-col ledger">
 						<div>
 							<h3>From <code>agy</code></h3>

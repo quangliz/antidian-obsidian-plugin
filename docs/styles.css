@@ -928,3 +928,39 @@ dd code {
 		transition: none !important;
 	}
 }
+
+/* ── Screenshots ─────────────────────────────────────────────────────────── */
+
+.shot {
+	display: grid;
+	gap: 10px;
+	margin: 0;
+}
+
+.shot img {
+	display: block;
+	width: 100%;
+	height: auto;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--surface);
+}
+
+.shot figcaption {
+	color: var(--ink-2);
+	font-size: var(--t-small);
+}
+
+.shot-small {
+	align-self: start;
+	max-width: 492px;
+}
+
+.diagram img {
+	border: 0;
+	background: none;
+}
+
+.tour-cols > .ledger {
+	max-width: none;
+}
