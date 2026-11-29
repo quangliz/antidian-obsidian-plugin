@@ -862,8 +862,11 @@ button.antidian-promptbar-media-tile-remove:hover {
 	box-sizing: border-box;
 }
 
-/* Outranks Obsidian's own textarea states (textarea:hover, :focus, ...). */
-.antidian-promptbar-input-wrap textarea.antidian-promptbar-textarea {
+/* Outranks Obsidian's own textarea states (textarea:hover, :focus, ...) and
+   theme focus rings such as `.theme-dark:not(.x) textarea:focus`; the shell
+   shows focus instead. */
+.antidian-promptbar-input-wrap textarea.antidian-promptbar-textarea,
+.antidian-promptbar-shell .antidian-promptbar-input-wrap textarea.antidian-promptbar-textarea:is(:focus, :focus-visible, :active) {
 	border: none;
 	border-radius: 0;
 	background: transparent;
