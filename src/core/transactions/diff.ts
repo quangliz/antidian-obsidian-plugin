@@ -7,7 +7,7 @@ import type {
 } from '../types/changes';
 import type { VaultService } from '../types/vault';
 import { applyOperationToContent } from './overlay';
-import { extractSection } from './markdown';
+import { extractSection, findHeadingSpan } from './markdown';
 
 export const DEFAULT_DIFF_CONTEXT_LINES = 3;
 
@@ -121,6 +121,35 @@ export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
 	}
 
 	return result;
+}
+
+/** 1-based line number containing character `offset` of `content`. */
+export function lineNumberAtOffset(content: string, offset: number): number {
+	let line = 1;
+	const end = Math.max(0, Math.min(offset, content.length));
+	for (let i = 0; i < end; i++) {
+		if (content.charCodeAt(i) === 10) line++;
+	}
+	return line;
+}
+
+/**
+ * 1-based line in `beforeFull` where the section diffed for a patch-section
+ * starts (matching `extractSection`, which trims leading whitespace).
+ */
+function sectionStartLine(beforeFull: string, heading: string): number | undefined {
+	const span = findHeadingSpan(beforeFull, heading);
+	if (!span) return undefined;
+	const raw = beforeFull.slice(span.startOffset, span.endOffset);
+	const leading = raw.length - raw.trimStart().length;
+	return lineNumberAtOffset(beforeFull, span.startOffset + leading);
+}
+
+/** 1-based line in `beforeFull` where the (unique) `oldText` of a replace-block starts. */
+function blockStartLine(beforeFull: string, oldText: string): number | undefined {
+	if (!oldText) return undefined;
+	const idx = beforeFull.indexOf(oldText);
+	return idx === -1 ? undefined : lineNumberAtOffset(beforeFull, idx);
 }
 
 export interface GroupHunksOptions {
@@ -273,6 +302,7 @@ export class ChangeSetDiffGenerator {
 			let newDiffText = afterFull;
 			let headingHeader: string | undefined;
 			let headingValue: string | undefined;
+			let oldStartLine: number | undefined;
 
 			if (op.type === 'patch-section') {
 				oldDiffText = beforeFull
@@ -280,11 +310,17 @@ export class ChangeSetDiffGenerator {
 					: '';
 				newDiffText =
 					extractSection(afterFull, op.heading) ?? op.content;
+				oldStartLine = beforeFull
+					? sectionStartLine(beforeFull, op.heading)
+					: undefined;
 				headingHeader = `## ${op.heading}`;
 				headingValue = op.heading;
 			} else if (op.type === 'replace-block') {
 				oldDiffText = op.oldText;
 				newDiffText = op.newText;
+				oldStartLine = beforeFull
+					? blockStartLine(beforeFull, op.oldText)
+					: undefined;
 				headingHeader = 'Replace block';
 			} else if (op.type === 'append') {
 				headingHeader = op.heading
@@ -331,6 +367,7 @@ export class ChangeSetDiffGenerator {
 				hunks,
 				additions,
 				deletions,
+				...(oldStartLine !== undefined ? { oldStartLine } : {}),
 				...(op.type === 'delete'
 					? { linkingNotes: await countLinkingNotes(op.path) }
 					: {}),
