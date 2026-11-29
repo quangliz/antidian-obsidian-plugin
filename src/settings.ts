@@ -29,6 +29,8 @@ import {
 } from './core/models/mcp-config';
 import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
 import { McpServerModal } from './obsidian/views/mcp-server-modal';
+import { findInstructionFiles, openVaultInstructions } from './obsidian/vault-instructions';
+import { describeInstructionFiles } from './core/vault-instructions';
 
 export type PermissionMode = 'ask' | 'plan' | 'auto';
 
@@ -42,6 +44,8 @@ export interface AntidianSettings {
 	caCertificates?: string;
 	/** Highlight pending write approvals inline in open Markdown editors. */
 	enableInlineDiff?: boolean;
+	/** Send the outlines (not the text) of other notes open in tabs with each prompt. */
+	includeOpenTabs?: boolean;
 	/** Show raw tool arguments and output in the thinking trace (for debugging). */
 	showRawToolData?: boolean;
 	/** Persisted models/tier/quota snapshot for instant startup rendering. */
@@ -69,6 +73,7 @@ export const DEFAULT_SETTINGS: AntidianSettings = {
 	cliPath: '',
 	caCertificates: '',
 	enableInlineDiff: true,
+	includeOpenTabs: false,
 	showRawToolData: false,
 };
 
@@ -172,6 +177,16 @@ export class AntidianSettingTab extends PluginSettingTab {
 						name: 'Inline editor diff',
 						desc: 'Show pending write approvals directly inside open notes with accept and reject actions.',
 						render: (setting) => this.renderInlineDiff(setting),
+					},
+					{
+						name: 'Include open tabs',
+						desc: 'Also send the names, headings, and tags (not the text) of other notes open in tabs, so the agent knows what you are working on.',
+						render: (setting) => this.renderIncludeOpenTabs(setting),
+					},
+					{
+						name: 'Vault instructions',
+						desc: 'The agent reads AGENTS.md or GEMINI.md at the vault root, and rules in .agents/rules/, at the start of every conversation.',
+						render: (setting) => this.renderVaultInstructions(setting),
 					},
 					{
 						name: 'Vault skills',
@@ -320,6 +335,27 @@ export class AntidianSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				});
 		});
+	}
+
+	private renderIncludeOpenTabs(setting: Setting): void {
+		setting.addToggle((toggle) =>
+			toggle.setValue(this.plugin.settings.includeOpenTabs === true).onChange(async (value) => {
+				this.plugin.settings.includeOpenTabs = value;
+				await this.plugin.saveSettings();
+			}),
+		);
+	}
+
+	private renderVaultInstructions(setting: Setting): void {
+		const files = findInstructionFiles(this.app);
+		setting.setDesc(
+			describeInstructionFiles(files.map((f) => ({ path: f.path, bytes: f.stat.size }))),
+		);
+		setting.addButton((button) =>
+			button
+				.setButtonText(files.length > 0 ? `Open ${files[0]?.name ?? ''}` : 'Create AGENTS.md')
+				.onClick(() => void openVaultInstructions(this.app)),
+		);
 	}
 
 	private renderVaultSkills(setting: Setting): void {

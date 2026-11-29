@@ -36,6 +36,8 @@ const MUTATING_TOOLS = new Set([
 	'replace_block',
 	'append_note',
 	'update_frontmatter',
+	'move_note',
+	'delete_note',
 ]);
 
 /* ------------------------------------------------------------------ */

@@ -6,6 +6,7 @@ export * from './validator';
 export * from './diff';
 export * from './applicator';
 export * from './gate';
+export * from './history';
 
 export class ChangeStagingManager {
 	private changeSets: Map<string, ChangeSet> = new Map();
@@ -83,6 +84,7 @@ export class ChangeStagingManager {
 		const files = new Set<string>();
 		for (const op of changeSet.operations) {
 			files.add(op.path);
+			if (op.type === 'move') files.add(op.newPath);
 		}
 		return Array.from(files);
 	}

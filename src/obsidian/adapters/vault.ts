@@ -16,11 +16,18 @@ import {
 	ChangeSet,
 	ChangeSetSnapshot,
 	FileSnapshot,
+	MoveSnapshot,
 	MutationService,
 	RollbackResult,
 } from '../../core/types/changes';
 import { MAX_BINARY_READ_BYTES, binaryMimeForPath } from '../../core/files';
 import { applyOperationToContent } from '../../core/transactions/overlay';
+import {
+	filteredProperties,
+	isEmptyNoteFilter,
+	matchesNoteFilter,
+	type NoteFilter,
+} from '../../core/note-filter';
 import { ObsidianMetadataAdapter } from './metadata';
 
 export class ObsidianVaultAdapter implements VaultService, MutationService {
@@ -400,6 +407,13 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			: '';
 		const sortBy = params?.sortBy ?? 'mtime';
 		const limit = Math.min(Math.max(params?.limit ?? 50, 1), 200);
+		const filter: NoteFilter = {
+			where: params?.where,
+			hasProperties: params?.hasProperties,
+			modifiedAfter: params?.modifiedAfter,
+			modifiedBefore: params?.modifiedBefore,
+		};
+		const filtering = !isEmptyNoteFilter(filter);
 
 		const files = this.app.vault.getMarkdownFiles();
 		const items: NoteListItem[] = [];
@@ -445,11 +459,17 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 				if (!matchesTag) continue;
 			}
 
+			const frontmatter: Record<string, unknown> | undefined = cache?.frontmatter;
+			if (filtering && !matchesNoteFilter({ frontmatter, mtime: file.stat.mtime }, filter)) {
+				continue;
+			}
+
 			items.push({
 				path: file.path,
 				basename: file.basename,
 				mtime: file.stat.mtime,
 				tags: tags.length > 0 ? tags : undefined,
+				properties: filtering ? filteredProperties(frontmatter, filter) : undefined,
 			});
 		}
 
@@ -524,15 +544,31 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		};
 	}
 
+	async getBacklinks(path: string): Promise<string[]> {
+		const file = this.resolveFile(path);
+		return file ? this.metadataAdapter.getBacklinks(file.path) : [];
+	}
+
+	/** The file at a path, or the note a link to it resolves to. */
+	private resolveFile(path: string): TFile | null {
+		const file = this.app.vault.getAbstractFileByPath(this.normalizePath(path));
+		if (file instanceof TFile) return file;
+		const linked = this.metadataAdapter.getFirstLinkpathDest(path, '');
+		return linked instanceof TFile ? linked : null;
+	}
+
+	private async ensureParentFolder(normPath: string): Promise<void> {
+		const parts = normPath.split('/');
+		if (parts.length < 2) return;
+		const folderPath = parts.slice(0, -1).join('/');
+		if (!this.app.vault.getAbstractFileByPath(folderPath)) {
+			await this.app.vault.createFolder(folderPath);
+		}
+	}
+
 	async createNote(path: string, content: string): Promise<void> {
 		const norm = this.normalizePath(path);
-		const parts = norm.split('/');
-		if (parts.length > 1) {
-			const folderPath = parts.slice(0, -1).join('/');
-			if (!this.app.vault.getAbstractFileByPath(folderPath)) {
-				await this.app.vault.createFolder(folderPath);
-			}
-		}
+		await this.ensureParentFolder(norm);
 		await this.app.vault.create(norm, content);
 	}
 
@@ -679,6 +715,20 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 					appliedAt: Date.now(),
 					previousContent,
 				});
+			} else if (op.type === 'move') {
+				const file = this.resolveFile(op.path);
+				if (!file) throw new Error(`File not found to move: "${op.path}"`);
+				const target = this.normalizePath(op.newPath);
+				await this.ensureParentFolder(target);
+				// Updates links to the file, following the user's "Automatically update internal links" setting.
+				await this.app.fileManager.renameFile(file, target);
+				appliedOps.push({ operation: op, appliedAt: Date.now() });
+			} else if (op.type === 'delete') {
+				const file = this.resolveFile(op.path);
+				if (!file) throw new Error(`File not found to delete: "${op.path}"`);
+				previousContent = await this.app.vault.read(file);
+				await this.app.fileManager.trashFile(file);
+				appliedOps.push({ operation: op, appliedAt: Date.now(), previousContent });
 			}
 		}
 
@@ -693,9 +743,30 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 
 	async captureSnapshot(changeSet: ChangeSet): Promise<ChangeSetSnapshot> {
 		const files: FileSnapshot[] = [];
+		const moves: MoveSnapshot[] = [];
 		const seenPaths = new Set<string>();
 
 		for (const op of changeSet.operations) {
+			if (op.type === 'move') {
+				// The moved file itself is not copied (it may be an attachment): undo moves it
+				// back, then restores the notes whose links the move rewrote.
+				const file = this.resolveFile(op.path);
+				if (!file) continue;
+				moves.push({ from: file.path, to: this.normalizePath(op.newPath) });
+				for (const source of this.metadataAdapter.getBacklinks(file.path)) {
+					if (seenPaths.has(source)) continue;
+					const linking = this.app.vault.getAbstractFileByPath(source);
+					if (!(linking instanceof TFile)) continue;
+					seenPaths.add(source);
+					files.push({
+						path: source,
+						content: await this.app.vault.read(linking),
+						existed: true,
+					});
+				}
+				continue;
+			}
+
 			const norm = this.normalizePath(op.path);
 			if (seenPaths.has(norm)) continue;
 			seenPaths.add(norm);
@@ -725,12 +796,34 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			changeSetId: changeSet.id,
 			createdAt: Date.now(),
 			files,
+			...(moves.length > 0 ? { moves } : {}),
 		};
 	}
 
 	async rollback(snapshot: ChangeSetSnapshot): Promise<RollbackResult> {
 		const errors: string[] = [];
 		let restoredCount = 0;
+
+		for (const move of [...(snapshot.moves ?? [])].reverse()) {
+			try {
+				const file = this.app.vault.getAbstractFileByPath(move.to);
+				if (!(file instanceof TFile)) {
+					throw new Error(`"${move.to}" is no longer there`);
+				}
+				if (this.app.vault.getAbstractFileByPath(move.from)) {
+					throw new Error(`a file already exists at "${move.from}"`);
+				}
+				await this.ensureParentFolder(move.from);
+				await this.app.fileManager.renameFile(file, move.from);
+				restoredCount++;
+			} catch (err) {
+				errors.push(
+					`Failed to move ${move.to} back to ${move.from}: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+		}
+		// Restoring the linking notes would point their links at a file that wasn't moved back.
+		if (errors.length > 0) return { success: false, restoredCount, errors };
 
 		for (const fileSnap of snapshot.files) {
 			try {

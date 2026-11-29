@@ -16,7 +16,10 @@ import {
 } from '../../core/types/context';
 import { Agent, AgentStepEvent } from '../../core/agent';
 import { Message, MediaInput } from '../../core/types/model';
-import { ChangeSetValidator } from '../../core/transactions';
+import { ChangeSetValidator, type ApprovalDecision } from '../../core/transactions';
+import { ChangeHistoryModal } from './change-history-modal';
+import type { ConversationNoteInput } from '../../core/sessions/export';
+import { saveConversationNote } from '../conversation-note';
 import {
 	formatTokens,
 	AcpSessionSummary,
@@ -30,6 +33,7 @@ import {
 	detectSentChips,
 	parseUserMessage,
 	selectionChipLabel,
+	slashCommandPrompt,
 	type SentSelection,
 } from './user-message-format';
 import { segmentPrompt, type PromptChip } from './prompt-chips';
@@ -160,6 +164,16 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	getIcon(): string {
 		return ANTIDIAN_ICON;
+	}
+
+	/** Runs a slash command or skill now, unless an answer is still coming. */
+	public async runSlashCommand(name: string, selection?: SelectionSnippet): Promise<void> {
+		if (this.isRunning) {
+			new Notice(`Wait for the current answer to finish, then run /${name}.`);
+			return;
+		}
+		const { text, chips } = slashCommandPrompt(name, selection);
+		await this.handleSend(text, [], chips);
 	}
 
 	public addSelectionToPrompt(snippet: SelectionSnippet): void {
@@ -314,6 +328,22 @@ export class AntidianView extends ItemView implements HoverParent {
 			cls: 'antidian-nav-right',
 		});
 
+		const saveBtn = rightGroup.createEl('button', { cls: 'antidian-nav-btn' });
+		setIcon(saveBtn, 'file-down');
+		setTooltip(saveBtn, 'Save conversation to note');
+		saveBtn.onclick = () => {
+			this.sessionMenu?.close();
+			void saveConversationNote(this.app, this);
+		};
+
+		const historyBtn = rightGroup.createEl('button', { cls: 'antidian-nav-btn' });
+		setIcon(historyBtn, 'history');
+		setTooltip(historyBtn, 'Agent changes');
+		historyBtn.onclick = () => {
+			this.sessionMenu?.close();
+			new ChangeHistoryModal(this.app, this.plugin.applicator).open();
+		};
+
 		const newSessionBtn = rightGroup.createEl('button', {
 			cls: 'antidian-nav-btn',
 		});
@@ -323,6 +353,26 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.sessionMenu?.close();
 			this.startNewSession();
 		};
+	}
+
+	/** The conversation as a note's content, or null before anything was said. */
+	getConversationExport(): { title?: string; input: ConversationNoteInput } | null {
+		const turns = this.renderedTurns
+			.filter((t) => t.userText.trim() || t.agentText?.trim())
+			.map((t) => ({
+				userText: t.userText,
+				agentText: t.agentText,
+				notes: t.thinkingState?.notePaths(),
+			}));
+		if (turns.length === 0) return null;
+		const provider = this.plugin.antigravityProvider;
+		const sessionId = provider.getSessionId() ?? undefined;
+		const title =
+			(sessionId ? this.plugin.settings.sessionTitles?.[sessionId]?.trim() : undefined) ||
+			provider.getSessionTitle() ||
+			this.resumedTitle ||
+			undefined;
+		return { title, input: { sessionId, savedAt: new Date(), turns } };
 	}
 
 	private updateSessionTitle(): void {
@@ -556,7 +606,8 @@ export class AntidianView extends ItemView implements HoverParent {
 					lastTurn.agentText = message.text;
 				}
 				if (message.events && message.events.length > 0) {
-					this.renderReplayedTrace(agentMsg, message.events, message.durationMs);
+					const trace = this.renderReplayedTrace(agentMsg, message.events, message.durationMs);
+					if (lastTurn && !lastTurn.thinkingState) lastTurn.thinkingState = trace;
 				}
 				const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
 				await MarkdownRenderer.render(this.app, message.text, answerEl, '', this);
@@ -578,7 +629,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		agentMsg: HTMLElement,
 		events: ReplayedAgentEvent[],
 		durationMs?: number,
-	): void {
+	): ThinkingStateView {
 		const trace = new ThinkingStateView(agentMsg, this.app, this, {
 			hoverParent: this,
 			getShowRawToolData: () => this.plugin.settings.showRawToolData ?? false,
@@ -604,6 +655,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			}
 		}
 		trace.settle({ replayed: true, durationMs });
+		return trace;
 	}
 
 	private clearMessages(): void {
@@ -744,6 +796,22 @@ export class AntidianView extends ItemView implements HoverParent {
 	 * Ask-mode writes stay open after their turn ends; leaving the session (or
 	 * closing the view) rejects every one still waiting, in any turn.
 	 */
+	/** Writes still waiting for Approve / Reject, across every turn shown. */
+	pendingApprovalCount(): number {
+		return this.renderedTurns.reduce(
+			(sum, turn) => sum + (turn.thinkingState?.pendingApprovalCount() ?? 0),
+			0,
+		);
+	}
+
+	/** Approves or rejects every write still waiting; returns how many were decided. */
+	resolveAllPendingApprovals(decision: ApprovalDecision): number {
+		return this.renderedTurns.reduce(
+			(sum, turn) => sum + (turn.thinkingState?.resolveAllPending(decision) ?? 0),
+			0,
+		);
+	}
+
 	private rejectAllPendingApprovals(): void {
 		for (const turn of this.renderedTurns) turn.thinkingState?.cancelPendingApprovals();
 	}

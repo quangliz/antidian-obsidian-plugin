@@ -23,8 +23,12 @@ Chat with your notes, and let the agent read, write, and edit them with you. It 
 
 Antidian runs `agy` in the background and talks to it over the **Agent Client Protocol (ACP)**:
 
-- **From `agy`**: the agent itself, along with its models, conversations, slash commands, and skills.
-- **From Antidian**: its own **MCP server**, which gives the agent tools to search, read, and edit your vault through Obsidian, plus the chat interface, file attachments, and inline edit review (`Ask`, `Plan`, or `Auto` modes).
+- **From `agy`**: the agent itself, along with its models, conversations, slash commands, and skills. Each slash command and skill also shows up in the command palette as `Antidian: Run /<name>`, so you can give it a hotkey; it runs on the selected text, if any.
+- **From Antidian**: its own **MCP server**, which gives the agent tools to search, read, edit, move, and delete notes in your vault through Obsidian (moves update links; deletions follow your trash setting and can be undone), plus the chat interface, file attachments, inline edit review (`Ask`, `Plan`, or `Auto` modes), a history of agent changes you can undo, and saving a conversation as a note.
+
+## Vault Instructions
+
+To tell the agent how to work in your vault (how it is organized, naming and linking conventions, the language of your notes), write them in `AGENTS.md` at the vault root. Run `Antidian: Edit vault instructions` to create or open it. The agent reads it, or `GEMINI.md` and rules in `.agents/rules/`, at the start of every conversation. Each file is cut off after 24 KB.
 
 ## MCP Servers & Companion Plugins
 
@@ -35,8 +39,9 @@ Extend Antidian with additional tools in **Settings → Antidian → MCP servers
 
 ## Privacy & Network Use
 
-- **Google account & AI requests**: Antidian authenticates with your Google account and sends your prompts, attached media, and the notes and files accessed during a conversation to Google's Antigravity backend via the `agy` CLI. It never uploads your entire vault.
+- **Google account & AI requests**: Antidian authenticates with your Google account and sends your prompts, attached media, and the notes and files accessed during a conversation to Google's Antigravity backend via the `agy` CLI. It never uploads your entire vault. With **Include open tabs** turned on (off by default), the names, headings, and tags of your other open notes are sent too, not their text.
 - **Backend binary**: If `agy` is not already installed, Antidian downloads and verifies the official Antigravity CLI binary from Google's release endpoint (or you can provide a local binary path in **Settings → Antidian → Advanced**).
+- **Undo history**: so agent changes can be undone after a restart, copies of the notes as they were before each change are kept in the plugin's folder (`change-history.json`, at most about 5 MB). They stay on your computer, unless you sync your `.obsidian` folder. Clear them from the **Agent changes** window.
 - **No telemetry**: Antidian has no analytics of its own. The only server it runs is the MCP server, which listens on `127.0.0.1` and requires a bearer token.
 
 ### Coming from Anti-dian

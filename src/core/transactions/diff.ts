@@ -210,6 +210,8 @@ export class ChangeSetDiffGenerator {
 		let totalAdditions = 0;
 		let totalDeletions = 0;
 		const runningContents = new Map<string, string | null>();
+		/** Destination → source of a move earlier in this change set (still on disk at the source). */
+		const movedFrom = new Map<string, string>();
 
 		const getCurrentContent = async (
 			path: string,
@@ -218,14 +220,45 @@ export class ChangeSetDiffGenerator {
 			if (runningContents.has(norm)) {
 				return runningContents.get(norm) ?? null;
 			}
-			const existing = await this.vaultService.readNote({ path });
+			const existing = await this.vaultService.readNote({
+				path: movedFrom.get(norm) ?? path,
+			});
 			const content = existing?.content ?? null;
 			runningContents.set(norm, content);
 			return content;
 		};
 
+		const countLinkingNotes = async (path: string): Promise<number | undefined> =>
+			this.vaultService.getBacklinks
+				? (await this.vaultService.getBacklinks(path)).length
+				: undefined;
+
 		for (const op of changeSet.operations) {
 			const norm = this.vaultService.normalizePath(op.path);
+
+			// A move changes no text: the diff names both paths (the file may be a large attachment, so it isn't read).
+			if (op.type === 'move') {
+				const newNorm = this.vaultService.normalizePath(op.newPath);
+				if (runningContents.has(norm)) {
+					runningContents.set(newNorm, runningContents.get(norm) ?? null);
+				} else {
+					movedFrom.set(newNorm, movedFrom.get(norm) ?? op.path);
+				}
+				runningContents.set(norm, null);
+				files.push({
+					path: op.path,
+					operationType: 'move',
+					newPath: newNorm,
+					linkingNotes: await countLinkingNotes(op.path),
+					oldContent: '',
+					newContent: '',
+					hunks: [],
+					additions: 0,
+					deletions: 0,
+				});
+				continue;
+			}
+
 			const beforeFull = await getCurrentContent(op.path);
 			const applied = applyOperationToContent(beforeFull, op);
 			const afterFull = applied.ok
@@ -233,7 +266,7 @@ export class ChangeSetDiffGenerator {
 				: (beforeFull ?? '');
 
 			if (applied.ok) {
-				runningContents.set(norm, afterFull);
+				runningContents.set(norm, op.type === 'delete' ? null : afterFull);
 			}
 
 			let oldDiffText = beforeFull ?? '';
@@ -260,6 +293,8 @@ export class ChangeSetDiffGenerator {
 				headingValue = op.heading;
 			} else if (op.type === 'update-frontmatter') {
 				headingHeader = 'Frontmatter';
+			} else if (op.type === 'delete') {
+				headingHeader = 'Delete (moved to trash)';
 			}
 
 			const lines = computeLineDiff(oldDiffText, newDiffText);
@@ -278,7 +313,8 @@ export class ChangeSetDiffGenerator {
 				op.type === 'create' ||
 				op.type === 'edit' ||
 				op.type === 'append' ||
-				op.type === 'update-frontmatter';
+				op.type === 'update-frontmatter' ||
+				op.type === 'delete';
 
 			const hunks = groupDiffHunks(lines, {
 				contextLines: DEFAULT_DIFF_CONTEXT_LINES,
@@ -295,6 +331,9 @@ export class ChangeSetDiffGenerator {
 				hunks,
 				additions,
 				deletions,
+				...(op.type === 'delete'
+					? { linkingNotes: await countLinkingNotes(op.path) }
+					: {}),
 			});
 		}
 

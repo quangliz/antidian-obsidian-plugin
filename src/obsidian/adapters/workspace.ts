@@ -2,13 +2,20 @@ import { App, MarkdownView } from 'obsidian';
 import { ActiveContext, ContextService } from '../../core/types/context';
 import { ObsidianEditorAdapter } from './editor';
 
+export interface WorkspaceAdapterOptions {
+	/** Whether to list the other notes open in tabs (a user setting). */
+	includeOpenTabs?: () => boolean;
+}
+
 export class ObsidianWorkspaceAdapter implements ContextService {
 	private app: App;
+	private includeOpenTabs: () => boolean;
 	private listeners: Set<(context: ActiveContext) => void> = new Set();
 	private cleanups: (() => void)[] = [];
 
-	constructor(app: App) {
+	constructor(app: App, options: WorkspaceAdapterOptions = {}) {
 		this.app = app;
+		this.includeOpenTabs = options.includeOpenTabs ?? (() => false);
 		this.initListeners();
 	}
 
@@ -22,7 +29,21 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 			activeFile: activeFile ? activeFile.path : undefined,
 			selection: ObsidianEditorAdapter.getSelection(editor),
 			cursor: ObsidianEditorAdapter.getCursor(editor),
+			openFiles: this.includeOpenTabs() ? this.getOpenNotePaths(activeFile?.path) : undefined,
 		};
+	}
+
+	/** Notes open in the main area's tabs, including ones not loaded since startup. */
+	private getOpenNotePaths(activePath?: string): string[] {
+		const paths = new Set<string>();
+		this.app.workspace.iterateRootLeaves((leaf) => {
+			const state = leaf.getViewState();
+			const file: unknown = state.state?.file;
+			if (state.type === 'markdown' && typeof file === 'string' && file !== activePath) {
+				paths.add(file);
+			}
+		});
+		return [...paths];
 	}
 
 	onContextChange(callback: (context: ActiveContext) => void): () => void {

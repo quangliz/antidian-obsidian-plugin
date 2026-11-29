@@ -5,6 +5,8 @@ export interface ActiveContext {
 		line: number;
 		ch: number;
 	};
+	/** Other notes open in tabs (only when the user turned this on); their outlines are sent, not their text. */
+	openFiles?: string[];
 }
 
 export interface ContextReference {

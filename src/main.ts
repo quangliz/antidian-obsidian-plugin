@@ -21,7 +21,9 @@ import {
 	ChangeSetApplicator,
 	StagedVaultOverlay,
 	MutationGate,
+	ChangeHistory,
 } from './core/transactions';
+import { ObsidianChangeHistoryStorage } from './obsidian/adapters/change-history';
 import { ContextCompiler } from './core/context/compiler';
 import {
 	ToolRegistry,
@@ -35,10 +37,13 @@ import {
 	createReplaceBlockTool,
 	createAppendNoteTool,
 	createUpdateFrontmatterTool,
+	createMoveNoteTool,
+	createDeleteNoteTool,
 	createUpdateFocusTool,
 } from './core/tools';
 import { Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
+import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
@@ -63,7 +68,9 @@ export default class AntidianPlugin extends Plugin {
 	async onload(): Promise<void> {
 		await this.loadSettings();
 
-		this.workspaceAdapter = new ObsidianWorkspaceAdapter(this.app);
+		this.workspaceAdapter = new ObsidianWorkspaceAdapter(this.app, {
+			includeOpenTabs: () => this.settings.includeOpenTabs === true,
+		});
 		this.vaultAdapter = new ObsidianVaultAdapter(this.app);
 		this.stagingManager = new ChangeStagingManager();
 		this.vaultOverlay = new StagedVaultOverlay(
@@ -75,9 +82,16 @@ export default class AntidianPlugin extends Plugin {
 		});
 		this.validator = new ChangeSetValidator(this.vaultAdapter);
 		this.diffGenerator = new ChangeSetDiffGenerator(this.vaultAdapter);
+		const pluginDir =
+			this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+		const changeHistory = new ChangeHistory(
+			new ObsidianChangeHistoryStorage(this.app, `${pluginDir}/change-history.json`),
+		);
+		void changeHistory.load();
 		this.applicator = new ChangeSetApplicator(
 			this.vaultAdapter,
 			this.validator,
+			changeHistory,
 		);
 
 		this.toolRegistry = new ToolRegistry();
@@ -97,6 +111,8 @@ export default class AntidianPlugin extends Plugin {
 			createUpdateFrontmatterTool(this.stagingManager),
 		);
 		this.toolRegistry.register(createEditNoteTool(this.stagingManager));
+		this.toolRegistry.register(createMoveNoteTool(this.stagingManager));
+		this.toolRegistry.register(createDeleteNoteTool(this.stagingManager));
 		this.toolRegistry.register(createUpdateFocusTool());
 
 		this.mcpToolServer = new McpToolServer(this.toolRegistry);
@@ -161,6 +177,13 @@ export default class AntidianPlugin extends Plugin {
 
 		registerCommands(this);
 
+		// One "Run /name" command per slash command or skill, known from the cache before a session starts.
+		const slashCommands = new SlashCommandRegistry(this);
+		slashCommands.sync(this.antigravityProvider.getAvailableCommands());
+		this.register(
+			this.antigravityProvider.onCommandsChange((commands) => slashCommands.sync(commands)),
+		);
+
 		this.addSettingTab(new AntidianSettingTab(this.app, this));
 
 		this.antigravityProvider.warmup();
@@ -170,6 +193,12 @@ export default class AntidianPlugin extends Plugin {
 		this.inlineDiffController?.clearAll();
 		this.workspaceAdapter?.destroy();
 		void this.antigravityProvider?.destroy();
+	}
+
+	/** The open sidebar view, without opening one. */
+	findView(): AntidianView | null {
+		const view = this.app.workspace.getLeavesOfType(ANTIDIAN_VIEW_TYPE)[0]?.view;
+		return view instanceof AntidianView ? view : null;
 	}
 
 	async activateView(): Promise<AntidianView | null> {
@@ -192,6 +221,12 @@ export default class AntidianPlugin extends Plugin {
 			return leaf.view instanceof AntidianView ? leaf.view : null;
 		}
 		return null;
+	}
+
+	/** Sends `/name` in the sidebar, with an editor selection as its input. */
+	async runSlashCommand(name: string, selection?: SelectionSnippet): Promise<void> {
+		const view = await this.activateView();
+		await view?.runSlashCommand(name, selection);
 	}
 
 	async addSelectionToChat(snippet: SelectionSnippet): Promise<void> {

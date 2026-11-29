@@ -4,9 +4,7 @@ import {
 	HoverParent,
 	ButtonComponent,
 	MarkdownRenderer,
-	Modal,
 	Notice,
-	Setting,
 	TFile,
 	setIcon,
 	setTooltip,
@@ -16,6 +14,7 @@ import type { FileDiff } from '../../core/types/changes';
 import type { ApprovalDecision, ApprovalRequest } from '../../core/transactions';
 import { bindNoteLink, linkifyCodeWikilinks } from './note-link';
 import { buildToolDetail } from './tool-detail';
+import { confirmAction } from './confirm-action';
 import { originalTextSize } from '../../core/sessions/trace';
 import { loadedSkillName } from '../../core/skills';
 import { parseAskQuestionOutcome } from '../../core/models/elicitation';
@@ -109,6 +108,19 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 const quoted = (value: unknown): string | undefined =>
 	typeof value === 'string' && value ? `"${value}"` : undefined;
+
+/** Vault tools whose `path` (for a move, `newPath`) names a file the turn used. */
+const NOTE_PATH_TOOLS = new Set([
+	'read_note',
+	'get_note_outline',
+	'create_note',
+	'edit_note',
+	'patch_note',
+	'replace_block',
+	'append_note',
+	'update_frontmatter',
+	'move_note',
+]);
 
 export class ThinkingStateView {
 	private app: App;
@@ -563,6 +575,21 @@ export class ThinkingStateView {
 	}
 
 	/**
+	 * Vault files this turn used: the active note, files it read, and files it
+	 * created, edited, or moved (where they ended up). Rejected and deleted ones are left out.
+	 */
+	public notePaths(): string[] {
+		const paths = new Set<string>();
+		if (this.ambient) paths.add(this.ambient.path);
+		for (const step of this.steps) {
+			if (step.approval?.state === 'rejected' || step.approval?.state === 'undone') continue;
+			const path = step.toolName === 'move_note' ? step.args?.newPath : step.args?.path;
+			if (NOTE_PATH_TOOLS.has(step.toolName) && typeof path === 'string' && path) paths.add(path);
+		}
+		return [...paths];
+	}
+
+	/**
 	 * Agent-style summary, e.g. "Read 2 notes, edited roadmap": one clause per
 	 * kind of work, naming the note when there is exactly one.
 	 */
@@ -611,6 +638,20 @@ export class ThinkingStateView {
 				),
 			],
 		);
+		const appliedPaths = (name: string) => [
+			...new Set(
+				this.steps
+					.filter(
+						(s) =>
+							s.toolName === name &&
+							(s.approval === undefined || s.approval.state === 'applied'),
+					)
+					.map((s) => (typeof s.args?.path === 'string' ? s.args.path : ''))
+					.filter(Boolean),
+			),
+		];
+		fileClause('moved', appliedPaths('move_note'));
+		fileClause('deleted', appliedPaths('delete_note'));
 		const rejected = this.steps.filter((s) => s.approval?.state === 'rejected').length;
 		const skills = this.steps
 			.map((s) => loadedSkillName(s.toolName, s.args))
@@ -630,7 +671,7 @@ export class ThinkingStateView {
 		const known = new Set([
 			'search_notes', 'web_search', 'search_web', 'list_notes', 'read_note', 'get_note_outline',
 			'create_note', 'edit_note', 'patch_note', 'replace_block', 'append_note', 'update_frontmatter',
-			'load_skill', 'list_skills', 'ask_question', 'update_steps', 'update_focus',
+			'move_note', 'delete_note', 'load_skill', 'list_skills', 'ask_question', 'update_steps', 'update_focus',
 		]);
 		const other = this.steps.filter(
 			(s) => !known.has(s.toolName) && !loadedSkillName(s.toolName, s.args),
@@ -687,14 +728,22 @@ export class ThinkingStateView {
 			case 'web_search':
 			case 'search_web':
 				return { primary: 'Web search', secondary: quoted(args.query) };
-			case 'list_notes':
+			case 'list_notes': {
+				const where = isRecord(args.where)
+					? Object.entries(args.where)
+							.filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
+							.map(([k, v]) => `${k}: ${v as string | number | boolean}`)
+					: [];
+				const filters = [
+					typeof args.folder === 'string' ? args.folder : '',
+					typeof args.tag === 'string' && args.tag ? `#${args.tag.replace(/^#/, '')}` : '',
+					...where,
+				].filter(Boolean);
 				return {
 					primary: 'List notes',
-					secondary:
-						typeof args.folder === 'string' && args.folder
-							? args.folder
-							: quoted(args.query),
+					secondary: filters.length > 0 ? filters.join(' · ') : quoted(args.query),
 				};
+			}
 			case 'read_note':
 				return file('Read');
 			case 'get_note_outline':
@@ -710,6 +759,16 @@ export class ThinkingStateView {
 				return file('Append');
 			case 'update_frontmatter':
 				return file('Update properties');
+			case 'move_note': {
+				const target = basename(args.newPath);
+				return {
+					primary: 'Move',
+					secondary: target ? `${basename(args.path) ?? ''} → ${target}` : basename(args.path),
+					isFile: !target,
+				};
+			}
+			case 'delete_note':
+				return file('Delete');
 			case 'list_skills':
 				return { primary: 'List skills' };
 			case 'ask_question': {
@@ -1191,6 +1250,25 @@ export class ThinkingStateView {
 
 		}
 		this.renderThoughtPhases(this.steps.length);
+		this.renderBulkApproval();
+	}
+
+	/** With several writes waiting, one bar decides them all. */
+	private renderBulkApproval(): void {
+		const count = this.pendingApprovalCount();
+		if (count < 2) return;
+		const bar = this.rowsContainerEl.createDiv({
+			cls: 'antidian-approval-bar is-pending antidian-approval-bulk',
+		});
+		bar.createSpan({ cls: 'antidian-approval-label', text: `${count} changes waiting` });
+		const actions = bar.createDiv({ cls: 'antidian-approval-actions' });
+		new ButtonComponent(actions)
+			.setButtonText('Reject all')
+			.onClick(() => this.resolveAllPending('reject'));
+		new ButtonComponent(actions)
+			.setCta()
+			.setButtonText('Approve all')
+			.onClick(() => this.resolveAllPending('approve'));
 	}
 
 	private renderAmbientRow(): void {
@@ -1352,11 +1430,21 @@ export class ThinkingStateView {
 		return reverted;
 	}
 
+	/** Writes from this turn still waiting for Approve / Reject. */
+	public pendingApprovalCount(): number {
+		return this.steps.filter((s) => s.approval?.state === 'pending').length;
+	}
+
+	/** Decides every write still waiting, in the order the agent made them. */
+	public resolveAllPending(decision: ApprovalDecision): number {
+		const pending = this.steps.filter((s) => s.approval?.state === 'pending');
+		for (const step of pending) step.approval?.resolve?.(decision);
+		return pending.length;
+	}
+
 	/** Reject every write still waiting (view closed or session reset). */
 	public cancelPendingApprovals(): void {
-		for (const step of this.steps) {
-			if (step.approval?.state === 'pending') step.approval.resolve?.('reject');
-		}
+		this.resolveAllPending('reject');
 	}
 
 	/** Read the gate's outcome (applied / rejected) from the tool's final output. */
@@ -1461,34 +1549,4 @@ export class ThinkingStateView {
 			this.updateClamp(phase);
 		}
 	}
-}
-
-interface ConfirmOptions {
-	title: string;
-	message: string;
-	cta: string;
-}
-
-/** Native confirmation dialog; resolves true only when the CTA is pressed. */
-function confirmAction(app: App, opts: ConfirmOptions): Promise<boolean> {
-	return new Promise((resolve) => {
-		let confirmed = false;
-		const modal = new Modal(app);
-		modal.setTitle(opts.title);
-		modal.contentEl.createEl('p', { text: opts.message });
-		new Setting(modal.contentEl)
-			.addButton((btn) => btn.setButtonText('Cancel').onClick(() => modal.close()))
-			.addButton((btn) =>
-				btn
-					.setButtonText(opts.cta)
-					// setWarning() is deprecated since 1.13; setDestructive() needs 1.13.
-					.setClass('mod-warning')
-					.onClick(() => {
-						confirmed = true;
-						modal.close();
-					}),
-			);
-		modal.onClose = () => resolve(confirmed);
-		modal.open();
-	});
 }

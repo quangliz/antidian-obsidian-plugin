@@ -1,3 +1,5 @@
+import type { NoteFilter } from '../note-filter';
+
 export type SearchMatchType =
 	| 'title'
 	| 'text'
@@ -41,7 +43,7 @@ export interface BinaryContent {
 	mtime: number;
 }
 
-export interface ListNotesParams {
+export interface ListNotesParams extends NoteFilter {
 	folder?: string;
 	tag?: string;
 	sortBy?: 'mtime' | 'name';
@@ -53,6 +55,8 @@ export interface NoteListItem {
 	basename: string;
 	mtime: number;
 	tags?: string[];
+	/** Values of the properties the listing filtered on. */
+	properties?: Record<string, unknown>;
 }
 
 export interface NoteHeading {
@@ -95,4 +99,6 @@ export interface VaultService
 	readBinary?(path: string): Promise<BinaryContent | null>;
 	listNotes?(params?: ListNotesParams): Promise<NoteListItem[]>;
 	getNoteOutline?(path: string): Promise<NoteOutline | null>;
+	/** Paths of the notes that link to this file (resolved links only). */
+	getBacklinks?(path: string): Promise<string[]>;
 }

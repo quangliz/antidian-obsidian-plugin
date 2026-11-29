@@ -2,6 +2,9 @@ import { Notice, TAbstractFile, TFile } from 'obsidian';
 import type AntidianPlugin from '../../main';
 import { mediaMimeForName } from '../../core/files';
 import { ANTIDIAN_ICON } from '../icon';
+import { ChangeHistoryModal } from '../views/change-history-modal';
+import { saveConversationNote } from '../conversation-note';
+import { openVaultInstructions } from '../vault-instructions';
 
 export function registerCommands(plugin: AntidianPlugin): void {
 	plugin.addCommand({
@@ -114,6 +117,52 @@ export function registerCommands(plugin: AntidianPlugin): void {
 			}
 			return true;
 		},
+	});
+
+	const bulkDecision = (decision: 'approve' | 'reject', verb: string) =>
+		(checking: boolean): boolean => {
+			const view = plugin.findView();
+			if (!view || view.pendingApprovalCount() === 0) return false;
+			if (!checking) {
+				const count = view.resolveAllPendingApprovals(decision);
+				new Notice(`${verb} ${count} ${count === 1 ? 'change' : 'changes'}.`);
+			}
+			return true;
+		};
+
+	plugin.addCommand({
+		id: 'approve-all-pending',
+		name: 'Approve all pending changes',
+		checkCallback: bulkDecision('approve', 'Approved'),
+	});
+
+	plugin.addCommand({
+		id: 'reject-all-pending',
+		name: 'Reject all pending changes',
+		checkCallback: bulkDecision('reject', 'Rejected'),
+	});
+
+	plugin.addCommand({
+		id: 'save-conversation-to-note',
+		name: 'Save conversation to note',
+		checkCallback: (checking) => {
+			const view = plugin.findView();
+			if (!view?.getConversationExport()) return false;
+			if (!checking) void saveConversationNote(plugin.app, view);
+			return true;
+		},
+	});
+
+	plugin.addCommand({
+		id: 'edit-vault-instructions',
+		name: 'Edit vault instructions',
+		callback: () => void openVaultInstructions(plugin.app),
+	});
+
+	plugin.addCommand({
+		id: 'show-change-history',
+		name: 'Show agent change history',
+		callback: () => new ChangeHistoryModal(plugin.app, plugin.applicator).open(),
 	});
 
 	plugin.addCommand({

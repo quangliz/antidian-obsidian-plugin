@@ -173,6 +173,20 @@ export function applyOperationToContent(
 			return { ok: true, content: res.content };
 		}
 
+		case 'move':
+		case 'delete': {
+			// The content is unchanged; what changes is where (or whether) the file is.
+			// Callers that track files by path handle these before calling this.
+			if (currentContent === null) {
+				return {
+					ok: false,
+					code: 'file_not_found',
+					message: `Target file does not exist for ${op.type}: "${op.path}"`,
+				};
+			}
+			return { ok: true, content: op.type === 'delete' ? '' : currentContent };
+		}
+
 		case 'update-frontmatter': {
 			if (currentContent === null) {
 				return {
@@ -247,6 +261,11 @@ export class StagedVaultOverlay {
 
 		let virtualContent: string | null = diskNote?.content ?? null;
 		for (const op of pendingOps) {
+			// A staged move or delete takes the file away from this path.
+			if (op.type === 'move' || op.type === 'delete') {
+				virtualContent = null;
+				continue;
+			}
 			const applied = applyOperationToContent(virtualContent, op);
 			if (applied.ok) {
 				virtualContent = applied.content;

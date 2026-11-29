@@ -14,7 +14,7 @@ AntidianView (Obsidian Sidebar UI)
       → ContextCompiler (active note outline/selection, mode notice)
       → AntigravityProvider / AntigravityAcpClient (spawns `agy acp`)
       → McpToolServer (127.0.0.1 HTTP MCP server `antidian-vault`)
-          → ToolRegistry (10 vault tools + `update_focus`)
+          → ToolRegistry (12 vault tools + `update_focus`)
               → ObsidianVaultAdapter / StagedVaultOverlay / ChangeStagingManager
 ```
 
@@ -47,7 +47,10 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 | --- | --- |
 | **Read & Explore** | `list_notes`, `get_note_outline`, `search_notes`, `read_note` |
 | **Structural Mutations** | `replace_block`, `patch_note`, `append_note`, `update_frontmatter`, `create_note`, `edit_note` |
+| **File Operations** | `move_note` (move or rename; Obsidian updates links per the user's settings), `delete_note` (text files only, to the trash) |
 | **Progress Tracking** | `update_focus` (intercepted into live focus UI; hidden from trace rows) |
+
+`list_notes` filters by folder, tag, frontmatter properties (`where`: wanted values, compared as text ignoring case, matching one item of a list and the target of a `[[link]]`; `hasProperties`: non-empty keys), and modification dates (`modifiedAfter` inclusive, `modifiedBefore` exclusive, `YYYY-MM-DD` as local midnight). The matching is pure (`src/core/note-filter.ts`); each listed note carries the values of the properties it was filtered on.
 
 `read_note` reads any vault file. Non-text files (`src/core/files.ts`) return a `FileToolResult`, which `McpToolServer` sends as an MCP image/resource block; the bytes never reach the UI or traces. `agy` passes small files straight to the model and offloads larger ones to its own session folder, where the model opens them with the built-in `read_file` (no permission request, no vault access). `agy` has no Office reader (its CLI falls back to shell scripts, which Antidian rejects), so `read_note` returns the text of Office documents itself (`src/core/office.ts`). `ChangeSetValidator` rejects text edits to these files.
 
@@ -59,7 +62,12 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 
 - `agy acp` advertises commands and skills with `available_commands_update` after a session starts. `AntigravityAcpClient` keeps the list for the prompt bar's `/` menu, minus `HIDDEN_COMMANDS` (built-ins that spawn subagents, run on timers, or write files directly). `/clear` is Antidian's own.
 - The CLI runs a command or skill that starts the prompt; attached context (below) does not get in its way.
+- **Obsidian commands**: `SlashCommandRegistry` (`src/obsidian/commands/slash-commands.ts`) keeps one `Run /<name>` command per advertised command or skill, so each can get a hotkey. `planSlashCommandSync` (pure) adds and removes commands as the list changes; names whose command ids collide keep the first. The list is saved in `cachedMetadata.commands` (and validated again on load), so the commands exist, and the `/` menu is filled, before a session starts. Running one opens the sidebar and sends `/<name>`, followed by the editor's selection as a quoted block (`slashCommandPrompt`), since the CLI only runs a command that starts the prompt. While an answer is coming, it shows a notice instead.
 - `/compact` is sent without context, and the active note is re-sent on the next turn. The CLI completes it without a reply, so replay inserts one to keep it apart from the next prompt.
+
+## Vault Instructions
+
+`agy` loads always-on rules from its working directory, the vault: `AGENTS.md` and `GEMINI.md` at the root and rules in `.agents/rules/`, each cut to 24,000 bytes. Antidian never sends these files itself, which would duplicate them. It only helps the user find and edit them (`src/core/vault-instructions.ts`, `src/obsidian/vault-instructions.ts`): the `Edit vault instructions` command and the **Vault instructions** settings row open `AGENTS.md` (else `GEMINI.md`), or create `AGENTS.md` from a template whose guidance sits in an HTML comment. The settings row warns when a file is over the size limit.
 
 ## Tool Permissions
 
@@ -78,7 +86,7 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 
 ## Turn Context
 
-`ContextCompiler` builds the active note, selection, Plan Mode notice, and forked history as one text. `AntigravityAcpClient` sends it beside the user's text as an embedded `resource` block named by `CONTEXT_RESOURCE_URI`:
+`ContextCompiler` builds the active note, selection, Plan Mode notice, forked history, and (with **Include open tabs** on, off by default) other open tabs as one text. Open tabs come from `ObsidianWorkspaceAdapter` (main-area Markdown leaves, including ones not loaded since startup) and are sent as outlines only: at most 8, each with its tags and first headings. Like the active note, they are sent again only when the set of open notes changes; switching between tabs already open sends nothing new. `AntigravityAcpClient` sends it beside the user's text as an embedded `resource` block named by `CONTEXT_RESOURCE_URI`:
 
 - The URI is a `file:` one that names no real file. `agy` inlines resources with other schemes into the user's text, but keeps a `file:` resource apart: replay shows it as a `resource_link`, which Antidian ignores.
 - `agy` transcripts mark it as `@[...]` mentions in the request text (removed by `transcript.ts`) and store its body in the metadata that follows, where forked history is read from.
@@ -132,10 +140,20 @@ In Ask mode the gate does not hold the MCP request open while the user decides: 
 
 - **Lock**: until decided, the gate refuses further writes to that file, so two pending changes never build on each other.
 - **Decision**: on Approve, the gate validates again (the note may have changed meanwhile) and applies; on Reject it discards. `onDecided` sends the final output to the tool row as a second `tool_end`, which enables Undo.
+- **Deciding in bulk**: with two or more changes waiting in a turn, `ThinkingStateView` shows an **Approve all** / **Reject all** bar under its rows. The commands `Approve all pending changes` and `Reject all pending changes` decide every waiting change in the view (`AntidianView.resolveAllPendingApprovals`). Each change is still validated again and applied on its own.
 - **Reporting**: `MutationGate.takeReviewNotes()` reports each decision to the model once. `McpToolServer` appends it to the next tool result of the turn; otherwise `Agent.run` adds it, with the files still waiting, to the next turn's context.
 - **Lifetime**: an approval can outlast its turn. Leaving the session (new, load, fork, rewind) or closing the view rejects every pending approval, and `forgetDecisions()` drops unreported decisions. Stop rejects only the running turn's approvals.
 
-Applied operations retain before-state snapshots in memory so they can be reverted individually or via `Undo last agent change`.
+Applied operations keep before-state snapshots in `ChangeHistory` (`src/core/transactions/history.ts`), so they can be reverted individually, via `Undo last agent change`, or from the **Agent changes** window (history button in the sidebar, or `Show agent change history`):
+
+- **Persistence**: `ObsidianChangeHistoryStorage` writes the history to `change-history.json` in the plugin folder after every change, so undo works after Obsidian restarts. Entries recorded before the file finishes loading are kept. Stored entries are parsed as untrusted data; malformed entries or snapshots are skipped.
+- **Limits**: the newest 200 entries are kept. Past 5 million characters of snapshot content, the oldest entries lose their snapshot: they stay listed as too old to undo.
+- **Undo**: an undone entry stays listed but drops its snapshot, and undoing it again is refused.
+
+Moves and deletes follow the same pipeline:
+
+- **Move** (`move_note`): validation checks both paths without reading the file, since it may be a large attachment. The diff names both paths and how many notes link to the file. The snapshot records the move plus the notes linking to it (`ChangeSetSnapshot.moves`); undo moves the file back first, then restores those notes, and stops if the file cannot be moved back. A `newPath` ending in `/` keeps the file's name, and an extensionless one keeps the source's extension (`withSourceExtension`).
+- **Delete** (`delete_note`): goes through `FileManager.trashFile`, which follows the user's trash setting. Only text files can be deleted, because undo recreates the file from its text snapshot.
 
 ## Sessions, Traces & Forking
 
@@ -144,6 +162,7 @@ Applied operations retain before-state snapshots in memory so they can be revert
 - **Session discovery & replay**: The session drawer lists vault-scoped sessions via ACP `session/list` and resumes them via `session/load`. Both a chosen model and thinking level are re-applied after a load.
 - **Reconnecting**: When the CLI process goes away (crash, changed binary path or certificates, stuck cancel), the next request picks the open conversation up with `session/resume`, which has no replay. If that fails the user gets an error; the client never goes on in a new session, where the agent would have forgotten the conversation. `session/load` stays for opening stored sessions, because an interrupted answer is missing from the CLI's transcript.
 - **Local trace enrichment**: Because the CLI does not persist reasoning text, MCP tool outputs, durations, or per-turn usage, `TurnTraceRecorder` saves compacted per-turn traces locally and merges them on replay.
+- **Saving to a note**: `Save conversation to note` (command or sidebar button) writes the open conversation to the user's default folder for new notes and opens it. `buildConversationNote` (`src/core/sessions/export.ts`, pure) puts each prompt in a `[!question]` callout, keeps replies as Markdown, and lists the notes the turns used (`ThinkingStateView.notePaths()`: the active note, reads, and applied writes; rejected changes and deletions are left out). Only files that still exist are linked. Frontmatter holds `created` and `antidian-session`.
 - **Forking & organization**: Forked sessions preserve prior conversation context and store parent–child metadata, custom titles, pinned order, deleted IDs, and drawer width in plugin settings.
 
 ## Backend Management & Enterprise Settings
