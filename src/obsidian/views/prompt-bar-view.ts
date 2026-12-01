@@ -32,6 +32,7 @@ import {
 	PromptChip,
 	PromptChipKind,
 	chipAtCaret,
+	formatQuoteChipLabel,
 	rebaseChips,
 	segmentPrompt,
 } from './prompt-chips';
@@ -263,6 +264,25 @@ export class PromptBarView {
 			this.stagedSelections.push(normalized);
 			this.renderMediaTray();
 			this.updateSendButtonState();
+		}
+		this.focus();
+	}
+
+	/** Inserts selected response text as an inline quote chip in the input field. */
+	public addQuote(text: string): void {
+		if (!this.inputEl) return;
+		const label = formatQuoteChipLabel(text);
+		if (!label) return;
+		const current = this.inputEl.value;
+		const needsSpace = current.length > 0 && !/\s$/.test(current);
+		this.insertChip(`${current}${needsSpace ? ' ' : ''}`, label, 'quote');
+		this.closeAutocompleteMenu();
+		this.closePlusMenu();
+		this.adjustTextareaHeight();
+		this.updateSendButtonState();
+		this.inputEl.scrollTop = this.inputEl.scrollHeight;
+		if (this.highlightEl) {
+			this.highlightEl.scrollTop = this.inputEl.scrollTop;
 		}
 		this.focus();
 	}

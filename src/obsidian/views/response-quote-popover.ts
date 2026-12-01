@@ -1,0 +1,224 @@
+interface AnswerSelection {
+	text: string;
+	firstRect: DOMRect;
+	lastRect: DOMRect;
+}
+
+const POPOVER_GAP_PX = 6;
+const EDGE_PADDING_PX = 8;
+
+function toElement(node: Node | null): Element | null {
+	if (!node) return null;
+	return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+}
+
+/**
+ * Floating "Quote" popover shown when the user selects text inside an
+ * Antidian response (`.antidian-answer-body`).
+ */
+export class ResponseQuotePopover {
+	private rootEl: HTMLElement;
+	private messagesEl: HTMLElement;
+	private onQuote: (text: string) => void;
+	private popoverEl: HTMLElement;
+	private selectedText = '';
+	private isVisible = false;
+	private isSelecting = false;
+	private refreshFrameId: number | null = null;
+
+	private onMessagesMouseDown = (e: MouseEvent): void => {
+		if (e.button !== 0) return;
+		this.isSelecting = true;
+		this.hide();
+	};
+
+	private onDocMouseUp = (): void => {
+		if (!this.isSelecting) return;
+		this.isSelecting = false;
+		this.scheduleRefresh();
+	};
+
+	private onMessagesKeyUp = (): void => {
+		this.scheduleRefresh();
+	};
+
+	private onSelectionChange = (): void => {
+		if (this.isSelecting) return;
+		this.scheduleRefresh();
+	};
+
+	private onMessagesScroll = (): void => {
+		if (!this.isVisible) return;
+		this.refresh();
+	};
+
+	private onDocPointerDown = (e: PointerEvent): void => {
+		if (!this.isVisible) return;
+		const target = e.target as HTMLElement | null;
+		if (target && this.popoverEl.contains(target)) return;
+		this.hide();
+	};
+
+	private onDocKeyDown = (e: KeyboardEvent): void => {
+		if (e.key === 'Escape' && this.isVisible) {
+			this.hide();
+		}
+	};
+
+	constructor(
+		rootEl: HTMLElement,
+		messagesEl: HTMLElement,
+		onQuote: (text: string) => void,
+	) {
+		this.rootEl = rootEl;
+		this.messagesEl = messagesEl;
+		this.onQuote = onQuote;
+
+		this.popoverEl = this.rootEl.createDiv({
+			cls: 'antidian-quote-popover antidian-hidden',
+			attr: { role: 'toolbar', 'aria-label': 'Quote selection' },
+		});
+
+		const btnEl = this.popoverEl.createEl('button', {
+			cls: 'antidian-quote-popover-btn',
+			text: 'Quote',
+			attr: { type: 'button' },
+		});
+
+		const keepSelection = (e: Event) => {
+			e.preventDefault();
+			e.stopPropagation();
+		};
+		btnEl.addEventListener('pointerdown', keepSelection);
+		btnEl.addEventListener('mousedown', keepSelection);
+		btnEl.addEventListener('click', (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			const text = this.getAnswerSelection()?.text || this.selectedText;
+			if (text) {
+				this.applyQuote(text);
+			} else {
+				this.hide();
+			}
+		});
+
+		const doc = this.rootEl.doc;
+		this.messagesEl.addEventListener('mousedown', this.onMessagesMouseDown);
+		this.messagesEl.addEventListener('keyup', this.onMessagesKeyUp);
+		this.messagesEl.addEventListener('scroll', this.onMessagesScroll, { passive: true });
+		doc.addEventListener('mouseup', this.onDocMouseUp);
+		doc.addEventListener('selectionchange', this.onSelectionChange);
+		doc.addEventListener('pointerdown', this.onDocPointerDown);
+		doc.addEventListener('keydown', this.onDocKeyDown);
+	}
+
+	public hide(): void {
+		this.selectedText = '';
+		this.isVisible = false;
+		this.popoverEl.addClass('antidian-hidden');
+	}
+
+	public destroy(): void {
+		if (this.refreshFrameId !== null) {
+			this.rootEl.win.cancelAnimationFrame(this.refreshFrameId);
+			this.refreshFrameId = null;
+		}
+		const doc = this.rootEl.doc;
+		this.messagesEl.removeEventListener('mousedown', this.onMessagesMouseDown);
+		this.messagesEl.removeEventListener('keyup', this.onMessagesKeyUp);
+		this.messagesEl.removeEventListener('scroll', this.onMessagesScroll);
+		doc.removeEventListener('mouseup', this.onDocMouseUp);
+		doc.removeEventListener('selectionchange', this.onSelectionChange);
+		doc.removeEventListener('pointerdown', this.onDocPointerDown);
+		doc.removeEventListener('keydown', this.onDocKeyDown);
+		this.popoverEl.remove();
+	}
+
+	private scheduleRefresh(): void {
+		if (this.refreshFrameId !== null) {
+			this.rootEl.win.cancelAnimationFrame(this.refreshFrameId);
+		}
+		this.refreshFrameId = this.rootEl.win.requestAnimationFrame(() => {
+			this.refreshFrameId = null;
+			this.refresh();
+		});
+	}
+
+	private refresh(): void {
+		const sel = this.getAnswerSelection();
+		if (!sel) {
+			this.hide();
+			return;
+		}
+		this.selectedText = sel.text;
+		this.position(sel.firstRect, sel.lastRect);
+	}
+
+	private getAnswerSelection(): AnswerSelection | null {
+		const sel = this.messagesEl.win.getSelection();
+		if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+
+		const text = sel.toString().trim();
+		if (!text) return null;
+
+		const range = sel.getRangeAt(0);
+		const startBody = toElement(range.startContainer)?.closest('.antidian-answer-body');
+		const endBody = toElement(range.endContainer)?.closest('.antidian-answer-body');
+		if (
+			!startBody ||
+			!endBody ||
+			!this.messagesEl.contains(startBody) ||
+			!this.messagesEl.contains(endBody)
+		) {
+			return null;
+		}
+
+		const rects = Array.from(range.getClientRects()).filter(
+			(r) => r.width > 0 || r.height > 0,
+		);
+		const firstRect = rects[0] ?? range.getBoundingClientRect();
+		const lastRect = rects[rects.length - 1] ?? firstRect;
+		if (lastRect.width === 0 && lastRect.height === 0) return null;
+
+		return { text, firstRect, lastRect };
+	}
+
+	private position(firstRect: DOMRect, lastRect: DOMRect): void {
+		const msgRect = this.messagesEl.getBoundingClientRect();
+		if (lastRect.bottom < msgRect.top || firstRect.top > msgRect.bottom) {
+			this.hide();
+			return;
+		}
+
+		this.popoverEl.removeClass('antidian-hidden');
+		this.isVisible = true;
+
+		const rootRect = this.rootEl.getBoundingClientRect();
+		const popRect = this.popoverEl.getBoundingClientRect();
+		const popWidth = popRect.width || 110;
+		const popHeight = popRect.height || 30;
+
+		const belowTop = lastRect.bottom - rootRect.top + POPOVER_GAP_PX;
+		const maxBottom = msgRect.bottom - rootRect.top - 4;
+		let top = belowTop;
+		if (belowTop + popHeight > maxBottom) {
+			top = firstRect.top - rootRect.top - popHeight - POPOVER_GAP_PX;
+		}
+		top = Math.max(EDGE_PADDING_PX, top);
+
+		const idealLeft = lastRect.left + lastRect.width / 2 - rootRect.left - popWidth / 2;
+		const maxLeft = Math.max(EDGE_PADDING_PX, rootRect.width - popWidth - EDGE_PADDING_PX);
+		const left = Math.min(Math.max(EDGE_PADDING_PX, idealLeft), maxLeft);
+
+		this.popoverEl.setCssProps({
+			left: `${Math.round(left)}px`,
+			top: `${Math.round(top)}px`,
+		});
+	}
+
+	private applyQuote(text: string): void {
+		this.messagesEl.win.getSelection()?.removeAllRanges();
+		this.hide();
+		this.onQuote(text);
+	}
+}

@@ -6,7 +6,15 @@
  * by hand is never a chip, even if it looks like `/plan` or `@note`.
  */
 
-export type PromptChipKind = 'file' | 'source' | 'command';
+export type PromptChipKind = 'file' | 'source' | 'command' | 'quote';
+
+export const QUOTE_CHIP_PREFIX = '❝ ';
+
+/** Formats selected response text into a single-line inline quote chip label. */
+export function formatQuoteChipLabel(text: string): string {
+	const cleaned = text.trim().replace(/\s+/g, ' ');
+	return cleaned ? `${QUOTE_CHIP_PREFIX}${cleaned}` : '';
+}
 
 export interface PromptChip {
 	/** `[start, end)` in the prompt text; excludes the trailing space. */

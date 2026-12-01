@@ -50,6 +50,7 @@ import {
 } from '../../core/sessions/transcript';
 import type { StoredTurnTrace } from '../../core/types/sessions';
 import { PromptBarView, type SelectionSnippet } from './prompt-bar-view';
+import { ResponseQuotePopover } from './response-quote-popover';
 import { SignInView } from './sign-in-view';
 import { ElicitationCardView } from './elicitation-card-view';
 import { PermissionCardView } from './permission-card-view';
@@ -92,6 +93,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	/** Title of a resumed session, kept until the CLI reports one of its own. */
 	private resumedTitle: string | null = null;
 	private promptBar!: PromptBarView;
+	private responseQuotePopover: ResponseQuotePopover | null = null;
 	/** Docked interactive question/poll card shown above the prompt bar. */
 	private elicitationCard: ElicitationCardView | null = null;
 	/** Docked card asking whether a tool call may run. */
@@ -260,6 +262,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.unsubscribeConnection?.();
 		this.unsubscribeConnection = null;
 		this.sessionMenu?.close();
+		this.responseQuotePopover?.destroy();
+		this.responseQuotePopover = null;
 		this.promptBar?.destroy();
 		this.modelMenuController.closeMenu();
 		this.contentEl.empty();
@@ -659,6 +663,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	}
 
 	private clearMessages(): void {
+		this.responseQuotePopover?.hide();
 		this.renderedTurns = [];
 		this.messagesEl?.empty();
 	}
@@ -711,6 +716,11 @@ export class AntidianView extends ItemView implements HoverParent {
 		});
 		// Wikilinks in rendered answers and thoughts open notes like in the editor.
 		registerInternalLinkHandlers(this, this.app, this.messagesEl, () => '', this);
+		this.responseQuotePopover = new ResponseQuotePopover(
+			this.rootEl,
+			this.messagesEl,
+			(text) => this.promptBar?.addQuote(text),
+		);
 	}
 
 	private renderInputCard(): void {

@@ -2,7 +2,9 @@ import './ts-resolve.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+	QUOTE_CHIP_PREFIX,
 	chipAtCaret,
+	formatQuoteChipLabel,
 	rebaseChips,
 	segmentPrompt,
 } from '../src/obsidian/views/prompt-chips.ts';
@@ -45,4 +47,23 @@ test('segmentPrompt splits plain text and chips in order', () => {
 	);
 	// Out-of-range chips are ignored.
 	assert.deepEqual(segmentPrompt('hi', [chip(1, 9)]), [{ text: 'hi' }]);
+});
+
+test('formatQuoteChipLabel trims, collapses whitespace, and prefixes with quote mark', () => {
+	assert.equal(formatQuoteChipLabel('commit toàn bộ 12 file'), `${QUOTE_CHIP_PREFIX}commit toàn bộ 12 file`);
+	assert.equal(formatQuoteChipLabel('  line one\n\t line   two  '), `${QUOTE_CHIP_PREFIX}line one line two`);
+	assert.equal(formatQuoteChipLabel('   \n\t  '), '');
+});
+
+test('quote chips behave as atomic chips for rebase, caret deletion, and segmentation', () => {
+	const label = formatQuoteChipLabel('commit toàn bộ 12 file');
+	const text = `${label} why?`;
+	const chips = [chip(0, label.length, 'quote')];
+	assert.deepEqual(chipAtCaret(chips, label.length, 'Backspace'), chips[0]);
+	assert.deepEqual(chipAtCaret(chips, 0, 'Delete'), chips[0]);
+	assert.deepEqual(rebaseChips(chips, text, `${text}!`), chips);
+	assert.deepEqual(
+		segmentPrompt(text, chips).map((s) => [s.text, s.chip?.kind ?? null]),
+		[[label, 'quote'], [' why?', null]],
+	);
 });
