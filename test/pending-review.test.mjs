@@ -151,6 +151,46 @@ test('getFirstPendingDiffLine locates the first hunk for replace-block, patch-se
 	assert.equal(getFirstPendingDiffLine(appendDiff, lineCount), lineCount);
 });
 
+test('multi-hunk replace-block diffs work with getFirstPendingDiffLine and canRevealInlineInEditor', async () => {
+	const lines = Array.from({ length: 30 }, (_, i) => `Line ${i + 1}`);
+	const note = lines.join('\n');
+
+	const multiDiff = await diffFor({ 'Long.md': note }, 'Long.md', {
+		type: 'replace-block',
+		edits: [
+			{ oldText: 'Line 25', newText: 'Line 25 updated' },
+			{ oldText: 'Line 6', newText: 'Line 6 updated\nLine 6b added' },
+		],
+	});
+
+	assert.equal(multiDiff.oldStartLine, undefined);
+	assert.equal(multiDiff.hunks.length, 2);
+	assert.equal(getFirstPendingDiffLine(multiDiff, lines.length), 6);
+	assert.equal(
+		canRevealInlineInEditor({ operationType: 'replace-block', diff: multiDiff }),
+		true,
+	);
+	assert.deepEqual(
+		summarizePendingReviews([
+			makeItem({
+				callId: 'multi-1',
+				path: 'Long.md',
+				additions: multiDiff.additions,
+				deletions: multiDiff.deletions,
+				diff: multiDiff,
+			}),
+		]),
+		{
+			count: 1,
+			fileCount: 1,
+			totalAdditions: 3,
+			totalDeletions: 2,
+			countLabel: '1 pending change',
+			statsLabel: '+3 / -2',
+		},
+	);
+});
+
 test('getFirstPendingDiffLine clamps top-of-file insertions, empty hunks, and short documents safely', async () => {
 	const topInsertDiff = {
 		path: 'Empty.md',

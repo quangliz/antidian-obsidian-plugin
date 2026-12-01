@@ -15,6 +15,7 @@ export default defineConfig(
 		'tsconfig.json',
 		'src/beautiful-ui-main/**',
 		'docs/**',
+		'.claude/**',
 	]),
 	{
 		languageOptions: {
@@ -25,7 +26,7 @@ export default defineConfig(
 				projectService: {
 					allowDefaultProject: ['eslint.config.mts', 'manifest.json', 'test/*.mjs'],
 					// test/*.mjs files sit outside tsconfig; allow more than the default 8.
-					maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 32,
+					maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 64,
 				},
 				tsconfigRootDir: import.meta.dirname,
 				extraFileExtensions: ['.json'],
