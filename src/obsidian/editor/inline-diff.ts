@@ -10,13 +10,24 @@ import {
 	EditorView,
 	WidgetType,
 } from '@codemirror/view';
-import { App, MarkdownView, editorInfoField } from 'obsidian';
+import { App, MarkdownView, TFile, editorInfoField } from 'obsidian';
 import type { ApprovalDecision, ApprovalRequest } from '../../core/transactions';
 import type { FileDiff } from '../../core/types/changes';
 import { computeInlineDiffBlocks } from '../../core/transactions/inline-blocks';
+import {
+	canRevealInlineInEditor,
+	getFirstPendingDiffLine,
+} from '../../core/transactions/pending-review';
 
 
 const refreshInlineDiffEffect = StateEffect.define<null>();
+
+export type RevealPendingReviewResult =
+	| { status: 'revealed'; line: number }
+	| { status: 'not-found' }
+	| { status: 'file-missing' }
+	| { status: 'no-inline-diff' }
+	| { status: 'reading-view' };
 
 export interface PendingInlineReview {
 	callId: string;
@@ -181,6 +192,87 @@ export class InlineDiffController {
 		if (!active) return false;
 		active.onDecision(decision);
 		return true;
+	}
+
+	/**
+	 * Opens or focuses the note for a pending inline review and scrolls its
+	 * CodeMirror 6 editor to the first inline diff hunk.
+	 */
+	async revealPendingReview(path: string): Promise<RevealPendingReviewResult> {
+		const review =
+			this.pendingByPath.get(path) ??
+			Array.from(this.pendingByPath.values()).find(
+				(item) => item.diff.path === path,
+			);
+		if (!review) {
+			return { status: 'not-found' };
+		}
+
+		const targetPath = review.diff.path;
+		const abstractFile = this.app.vault.getAbstractFileByPath(targetPath);
+		if (!(abstractFile instanceof TFile)) {
+			return { status: 'file-missing' };
+		}
+
+		if (
+			!canRevealInlineInEditor({
+				operationType: review.diff.operationType,
+				diff: review.diff,
+			})
+		) {
+			return { status: 'no-inline-diff' };
+		}
+
+		const existingLeaf = this.app.workspace
+			.getLeavesOfType('markdown')
+			.find(
+				(leaf) =>
+					leaf.view instanceof MarkdownView &&
+					leaf.view.file?.path === abstractFile.path,
+			);
+		if (existingLeaf) {
+			await this.app.workspace.revealLeaf(existingLeaf);
+			this.app.workspace.setActiveLeaf(existingLeaf, { focus: true });
+		} else {
+			await this.app.workspace.openLinkText(abstractFile.path, '', false);
+		}
+
+		const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+		const mdView =
+			activeView?.file?.path === abstractFile.path
+				? activeView
+				: this.app.workspace
+						.getLeavesOfType('markdown')
+						.map((leaf) => leaf.view)
+						.find(
+							(view): view is MarkdownView =>
+								view instanceof MarkdownView &&
+								view.file?.path === abstractFile.path,
+						);
+		if (!mdView) {
+			return { status: 'no-inline-diff' };
+		}
+
+		if (mdView.getMode() === 'preview') {
+			return { status: 'reading-view' };
+		}
+
+		const cm = (mdView.editor as unknown as { cm?: EditorView }).cm;
+		if (!cm) {
+			return { status: 'no-inline-diff' };
+		}
+
+		const lineNum = getFirstPendingDiffLine(review.diff, cm.state.doc.lines);
+		const line = cm.state.doc.line(lineNum);
+		cm.dispatch({
+			effects: [
+				refreshInlineDiffEffect.of(null),
+				EditorView.scrollIntoView(line.from, { y: 'center' }),
+			],
+			selection: { anchor: line.from },
+		});
+		cm.focus();
+		return { status: 'revealed', line: lineNum };
 	}
 
 	private getActivePendingReview(): PendingInlineReview | null {

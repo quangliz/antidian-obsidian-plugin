@@ -17,6 +17,12 @@ import {
 import { Agent, AgentStepEvent } from '../../core/agent';
 import { Message, MediaInput } from '../../core/types/model';
 import { ChangeSetValidator, type ApprovalDecision } from '../../core/transactions';
+import {
+	canRevealInlineInEditor,
+	orderPendingReviews,
+	pickNextPendingReview,
+	type PendingReviewItem,
+} from '../../core/transactions/pending-review';
 import { ChangeHistoryModal } from './change-history-modal';
 import type { ConversationNoteInput } from '../../core/sessions/export';
 import { saveConversationNote } from '../conversation-note';
@@ -54,6 +60,7 @@ import { ResponseQuotePopover } from './response-quote-popover';
 import { SignInView } from './sign-in-view';
 import { ElicitationCardView } from './elicitation-card-view';
 import { PermissionCardView } from './permission-card-view';
+import { PendingChangesBarView } from './pending-changes-bar-view';
 import {
 	blockedContinuePrompt,
 	blockedToolsReply,
@@ -98,6 +105,10 @@ export class AntidianView extends ItemView implements HoverParent {
 	private elicitationCard: ElicitationCardView | null = null;
 	/** Docked card asking whether a tool call may run. */
 	private permissionCard: PermissionCardView | null = null;
+	/** Docked bar showing pending Ask-mode writes across turns. */
+	private pendingChangesBar: PendingChangesBarView | null = null;
+	/** Last pending change jumped to, for cycling next/prev. */
+	private lastReviewedCallId: string | null = null;
 	/** Trace of the current/last turn; holds any pending write approvals. */
 	private activeThinking: ThinkingStateView | null = null;
 	private renderedTurns: RenderedTurn[] = [];
@@ -253,6 +264,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.permissionCard?.cancel();
 		this.handleCancel();
 		this.rejectAllPendingApprovals();
+		this.pendingChangesBar?.clear();
+		this.lastReviewedCallId = null;
 		if (this.unsubscribeContext) {
 			this.unsubscribeContext();
 			this.unsubscribeContext = null;
@@ -665,6 +678,8 @@ export class AntidianView extends ItemView implements HoverParent {
 	private clearMessages(): void {
 		this.responseQuotePopover?.hide();
 		this.renderedTurns = [];
+		this.lastReviewedCallId = null;
+		this.pendingChangesBar?.clear();
 		this.messagesEl?.empty();
 	}
 
@@ -755,6 +770,29 @@ export class AntidianView extends ItemView implements HoverParent {
 			cls: 'antidian-elicitation-slot',
 		});
 		this.permissionCard = new PermissionCardView(permissionSlotEl);
+		const pendingBarSlotEl = this.centerContainerEl.createDiv({
+			cls: 'antidian-elicitation-slot',
+		});
+		this.pendingChangesBar = new PendingChangesBarView(pendingBarSlotEl, {
+			onRevealItem: (item) => {
+				void this.revealPendingChange(item);
+			},
+			onReviewNext: () => {
+				void this.jumpToNextPendingChange();
+			},
+			onApproveAll: () => {
+				const count = this.resolveAllPendingApprovals('approve');
+				if (count > 0) {
+					new Notice(`Approved ${count} ${count === 1 ? 'change' : 'changes'}.`);
+				}
+			},
+			onRejectAll: () => {
+				const count = this.resolveAllPendingApprovals('reject');
+				if (count > 0) {
+					new Notice(`Rejected ${count} ${count === 1 ? 'change' : 'changes'}.`);
+				}
+			},
+		});
 
 		this.promptBar = new PromptBarView(
 			this.centerContainerEl,
@@ -814,16 +852,91 @@ export class AntidianView extends ItemView implements HoverParent {
 		);
 	}
 
+	/** All pending Ask-mode writes across turns in stable review order. */
+	getPendingReviews(): PendingReviewItem[] {
+		const items: PendingReviewItem[] = [];
+		this.renderedTurns.forEach((turn, turnIndex) => {
+			const pending = turn.thinkingState?.getPendingApprovals() ?? [];
+			for (const item of pending) {
+				items.push({ ...item, turnIndex });
+			}
+		});
+		return orderPendingReviews(items);
+	}
+
+	/** Cycles to the next pending write and opens or focuses its diff. */
+	async jumpToNextPendingChange(): Promise<boolean> {
+		const items = this.getPendingReviews();
+		const next = pickNextPendingReview(items, this.lastReviewedCallId, 'next');
+		if (!next) {
+			new Notice('No pending changes to review.');
+			return false;
+		}
+		return await this.revealPendingChange(next);
+	}
+
+	private async revealPendingChange(item: PendingReviewItem): Promise<boolean> {
+		this.lastReviewedCallId = item.callId;
+		this.refreshPendingChangesBar();
+
+		const revealInSidebar = (): boolean => {
+			for (const turn of this.renderedTurns) {
+				if (turn.thinkingState?.revealStep(item.callId)) {
+					return true;
+				}
+			}
+			return false;
+		};
+
+		// New notes do not exist on disk yet, and move operations have no text hunks
+		// to decorate inline in CodeMirror 6: show their sidebar diff directly.
+		if (
+			!canRevealInlineInEditor(item) ||
+			this.plugin.settings.enableInlineDiff === false
+		) {
+			return revealInSidebar();
+		}
+
+		const result = await this.plugin.inlineDiffController.revealPendingReview(
+			item.path,
+		);
+		if (result.status === 'revealed') {
+			return true;
+		}
+
+		revealInSidebar();
+		if (result.status === 'reading-view') {
+			new Notice(
+				'Switch to editing view to review inline diffs in the note, or review in the sidebar.',
+			);
+		}
+		return true;
+	}
+
+	private refreshPendingChangesBar(): void {
+		const items = this.getPendingReviews();
+		if (
+			this.lastReviewedCallId &&
+			!items.some((item) => item.callId === this.lastReviewedCallId)
+		) {
+			this.lastReviewedCallId = null;
+		}
+		this.pendingChangesBar?.update(items, this.lastReviewedCallId);
+	}
+
 	/** Approves or rejects every write still waiting; returns how many were decided. */
 	resolveAllPendingApprovals(decision: ApprovalDecision): number {
-		return this.renderedTurns.reduce(
+		const count = this.renderedTurns.reduce(
 			(sum, turn) => sum + (turn.thinkingState?.resolveAllPending(decision) ?? 0),
 			0,
 		);
+		this.refreshPendingChangesBar();
+		return count;
 	}
 
 	private rejectAllPendingApprovals(): void {
 		for (const turn of this.renderedTurns) turn.thinkingState?.cancelPendingApprovals();
+		this.refreshPendingChangesBar();
 	}
 
 	private handleCancel(): void {
@@ -927,6 +1040,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			undoChange: async (changeSetId) => {
 				await this.plugin.applicator.rollback(changeSetId);
 			},
+			onPendingApprovalsChange: () => this.refreshPendingChangesBar(),
 		});
 		turnRecord.thinkingState = thinkingState;
 		this.activeThinking = thinkingState;

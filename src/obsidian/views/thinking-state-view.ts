@@ -12,6 +12,10 @@ import {
 import type { ContextReference } from '../../core/types/context';
 import type { FileDiff } from '../../core/types/changes';
 import type { ApprovalDecision, ApprovalRequest } from '../../core/transactions';
+import {
+	formatWaitingApprovalBadge,
+	type PendingReviewItem,
+} from '../../core/transactions/pending-review';
 import { bindNoteLink, linkifyCodeWikilinks } from './note-link';
 import { buildToolDetail } from './tool-detail';
 import { confirmAction } from './confirm-action';
@@ -77,6 +81,8 @@ export interface ThinkingStateOptions {
 	getShowRawToolData?: () => boolean;
 	/** Roll back one applied write (by its single-op ChangeSet id). */
 	undoChange?: (changeSetId: string) => Promise<void>;
+	/** Called whenever pending approvals are added, decided, or cancelled. */
+	onPendingApprovalsChange?: () => void;
 }
 
 /** One contiguous run of model reasoning, shown between tool rows. */
@@ -157,12 +163,17 @@ export class ThinkingStateView {
 	private thoughtWaiters: (() => void)[] = [];
 	/** Context the turn used without a tool call (active note, selection). */
 	private ambient: { path: string; selection?: string } | null = null;
-	/** Settled header summary; file names are rendered as emphasized spans. */
-	private summaryParts: { text: string; file?: boolean }[] | null = null;
+	/** Settled header summary; file names and pending badges get distinct styling. */
+	private summaryParts: { text: string; file?: boolean; pending?: boolean }[] | null = null;
+	private settledDurationSec: number | null = null;
+	private settledReplayed = false;
 	/** Steps whose detail panel is open (errors open automatically). */
 	private openStepIds = new Set<string>();
+	private stepRowEls = new Map<string, HTMLElement>();
 	private getShowRawToolData: () => boolean;
 	private undoChange?: (changeSetId: string) => Promise<void>;
+	private onPendingApprovalsChange?: () => void;
+	private suppressingPendingNotify = false;
 
 	constructor(
 		containerEl: HTMLElement,
@@ -173,6 +184,7 @@ export class ThinkingStateView {
 		this.hoverParent = options.hoverParent;
 		this.getShowRawToolData = options.getShowRawToolData ?? (() => false);
 		this.undoChange = options.undoChange;
+		this.onPendingApprovalsChange = options.onPendingApprovalsChange;
 		this.app = app;
 		this.component = component;
 		this.containerEl = containerEl.createDiv({
@@ -279,6 +291,7 @@ export class ThinkingStateView {
 				);
 
 			if (current) {
+				const wasPending = current.approval?.state === 'pending';
 				const isError =
 					step.toolOutput &&
 					typeof step.toolOutput === 'object' &&
@@ -286,6 +299,9 @@ export class ThinkingStateView {
 				current.status = isError ? 'error' : 'done';
 				current.output = step.toolOutput;
 				this.applyReviewOutcome(current, step.toolOutput);
+				if (wasPending && current.approval?.state !== 'pending') {
+					this.notifyPendingApprovalsChange();
+				}
 				if (current.toolName === 'ask_question') {
 					const outcome = parseAskQuestionOutcome(current.args, step.toolOutput);
 					current.questionState =
@@ -372,7 +388,11 @@ export class ThinkingStateView {
 				}
 			}
 			this.fallbackStatus = 'Thinking';
-			this.refreshLiveStatus();
+			if (this.isSettled) {
+				this.refreshSettledSummary();
+			} else {
+				this.refreshLiveStatus();
+			}
 			this.renderSteps();
 		} else if (step.type === 'cancelled') {
 			this.fallbackStatus = 'Stopped';
@@ -543,25 +563,37 @@ export class ThinkingStateView {
 		const elapsedMs = options?.durationMs ?? this.endTime - this.startTime;
 		const durationSec = Math.max(1, Math.round((elapsedMs / 1000) * 10) / 10);
 
-		const parts = this.buildSummary(cancelled);
-		if (replayed && options?.durationMs === undefined) {
+		this.settledReplayed = replayed;
+		this.settledDurationSec =
+			replayed && options?.durationMs === undefined ? null : durationSec;
+		this.refreshSettledSummary();
+
+		// Keep the trace expanded when Ask-mode writes are still waiting for approval
+		// so Approve / Reject controls stay accessible right after the turn finishes.
+		this.isExpanded = this.pendingApprovalCount() > 0;
+		this.renderPlanCard();
+		this.updateHeader();
+		this.renderSteps();
+	}
+
+	private refreshSettledSummary(): void {
+		if (!this.isSettled) return;
+		const parts = this.buildSummary(this.wasCancelled);
+		if (this.settledReplayed && this.settledDurationSec === null) {
 			if (!parts.length) parts.push({ text: 'Thought' });
 		} else {
+			const durationSec = this.settledDurationSec ?? 1;
 			parts.push({
 				text: parts.length
 					? ` (${durationSec}s)`
-					: cancelled
+					: this.wasCancelled
 						? `Stopped (${durationSec}s)`
 						: `Thought for ${durationSec}s`,
 			});
 		}
 		this.summaryParts = parts;
 		this.activeStatus = parts.map((p) => p.text).join('');
-
-		this.isExpanded = false;
-		this.renderPlanCard();
 		this.updateHeader();
-		this.renderSteps();
 	}
 
 	/** Show context the model got without a tool call, at the top of the trace. */
@@ -594,7 +626,7 @@ export class ThinkingStateView {
 	 * Agent-style summary, e.g. "Read 2 notes, edited roadmap": one clause per
 	 * kind of work, naming the note when there is exactly one.
 	 */
-	private buildSummary(cancelled = false): { text: string; file?: boolean }[] {
+	private buildSummary(cancelled = false): { text: string; file?: boolean; pending?: boolean }[] {
 		const pathsOf = (names: string[]) => [
 			...new Set(
 				this.steps
@@ -606,7 +638,7 @@ export class ThinkingStateView {
 		const count = (names: string[]) =>
 			this.steps.filter((s) => names.includes(s.toolName)).length;
 
-		const clauses: { text: string; file?: boolean }[][] = [];
+		const clauses: { text: string; file?: boolean; pending?: boolean }[][] = [];
 		const fileClause = (verb: string, paths: string[], noun = 'note') => {
 			if (paths.length === 0) return;
 			if (paths.length === 1) {
@@ -616,6 +648,19 @@ export class ThinkingStateView {
 			}
 		};
 
+		const appliedPaths = (name: string) => [
+			...new Set(
+				this.steps
+					.filter(
+						(s) =>
+							s.toolName === name &&
+							(s.approval === undefined || s.approval.state === 'applied'),
+					)
+					.map((s) => (typeof s.args?.path === 'string' ? s.args.path : s.secondary ?? ''))
+					.filter(Boolean),
+			),
+		];
+
 		const searches = count(['search_notes']);
 		if (searches) clauses.push([{ text: searches === 1 ? 'searched notes' : `searched notes ${searches} times` }]);
 		const webSearches = count(['web_search', 'search_web']);
@@ -624,7 +669,7 @@ export class ThinkingStateView {
 		const linkCalls = count(['inspect_links']);
 		if (linkCalls) clauses.push([{ text: linkCalls === 1 ? 'inspected links' : `inspected links ${linkCalls} times` }]);
 		fileClause('read', pathsOf(['read_note', 'get_note_outline']));
-		fileClause('created', pathsOf(['create_note']));
+		fileClause('created', appliedPaths('create_note'));
 		const writeTools = ['edit_note', 'patch_note', 'replace_block', 'append_note', 'update_frontmatter'];
 		fileClause(
 			'edited',
@@ -641,20 +686,9 @@ export class ThinkingStateView {
 				),
 			],
 		);
-		const appliedPaths = (name: string) => [
-			...new Set(
-				this.steps
-					.filter(
-						(s) =>
-							s.toolName === name &&
-							(s.approval === undefined || s.approval.state === 'applied'),
-					)
-					.map((s) => (typeof s.args?.path === 'string' ? s.args.path : ''))
-					.filter(Boolean),
-			),
-		];
 		fileClause('moved', appliedPaths('move_note'));
 		fileClause('deleted', appliedPaths('delete_note'));
+		const pending = this.pendingApprovalCount();
 		const rejected = this.steps.filter((s) => s.approval?.state === 'rejected').length;
 		const skills = this.steps
 			.map((s) => loadedSkillName(s.toolName, s.args))
@@ -695,16 +729,27 @@ export class ThinkingStateView {
 		}
 
 		const failed = this.steps.filter((s) => s.status === 'error').length;
-		const parts: { text: string; file?: boolean }[] = [];
+		const parts: { text: string; file?: boolean; pending?: boolean }[] = [];
 		clauses.forEach((clause, i) => {
 			if (i > 0) parts.push({ text: ', ' });
 			parts.push(...clause);
 		});
+		if (pending) {
+			parts.push({
+				text:
+					parts.length > 0
+						? ` · ${formatWaitingApprovalBadge(pending)}`
+						: formatWaitingApprovalBadge(pending),
+				pending: true,
+			});
+		}
 		if (rejected) parts.push({ text: ` · ${rejected} rejected` });
 		if (failed) parts.push({ text: ` · ${failed} failed` });
 		if (cancelled && parts.length > 0) parts.push({ text: ' · stopped' });
 		const first = parts[0];
-		if (first && !first.file) first.text = first.text.charAt(0).toUpperCase() + first.text.slice(1);
+		if (first && !first.file && !first.pending) {
+			first.text = first.text.charAt(0).toUpperCase() + first.text.slice(1);
+		}
 		return parts;
 	}
 
@@ -1041,6 +1086,8 @@ export class ThinkingStateView {
 			for (const part of this.summaryParts ?? [{ text: this.activeStatus }]) {
 				if (part.file) {
 					this.statusTextEl.createSpan({ cls: 'antidian-thinking-status-file', text: part.text });
+				} else if (part.pending) {
+					this.statusTextEl.createSpan({ cls: 'antidian-thinking-status-pending', text: part.text });
 				} else {
 					this.statusTextEl.appendText(part.text);
 				}
@@ -1061,6 +1108,7 @@ export class ThinkingStateView {
 
 	private renderSteps(): void {
 		this.rowsContainerEl.empty();
+		this.stepRowEls.clear();
 		this.renderAmbientRow();
 
 		if (this.steps.length === 0) {
@@ -1099,6 +1147,9 @@ export class ThinkingStateView {
 			const row = this.rowsContainerEl.createDiv({
 				cls: 'antidian-thinking-row',
 			});
+			if (step.callId) {
+				this.stepRowEls.set(step.callId, row);
+			}
 			row.toggleClass('is-expandable', hasPanel);
 			row.toggleClass('is-selected', isOpen);
 
@@ -1374,17 +1425,74 @@ export class ThinkingStateView {
 				resolve: (decision) => {
 					step.approval = { state: decision === 'approve' ? 'applied' : 'rejected' };
 					this.fallbackStatus = 'Thinking';
-					this.refreshLiveStatus();
+					if (this.isSettled) {
+						this.refreshSettledSummary();
+					} else {
+						this.refreshLiveStatus();
+					}
 					this.renderSteps();
+					this.notifyPendingApprovalsChange();
 					resolve(decision);
 				},
 			};
 			this.openStepIds.add(step.id);
 			this.isExpanded = true;
-			this.refreshLiveStatus();
+			if (this.isSettled) {
+				this.refreshSettledSummary();
+			} else {
+				this.refreshLiveStatus();
+			}
 			this.renderSteps();
+			this.notifyPendingApprovalsChange();
 			this.containerEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 		});
+	}
+
+	/** Pending approvals from this turn in step order. */
+	public getPendingApprovals(): PendingReviewItem[] {
+		const items: PendingReviewItem[] = [];
+		this.steps.forEach((step, stepIndex) => {
+			if (step.approval?.state !== 'pending' || !step.callId) return;
+			const diff = step.fileDiff;
+			const path =
+				diff?.path ??
+				(typeof step.args?.path === 'string' ? step.args.path : '');
+			if (!path) return;
+			items.push({
+				callId: step.callId,
+				path,
+				toolName: step.toolName,
+				operationType: diff?.operationType ?? 'edit',
+				additions: diff?.additions ?? step.add ?? 0,
+				deletions: diff?.deletions ?? step.del ?? 0,
+				newPath: diff?.newPath,
+				diff,
+				stepIndex,
+			});
+		});
+		return items;
+	}
+
+	/** Expands the trace and scrolls the sidebar diff row for `callId` into view. */
+	public revealStep(callId: string): boolean {
+		const step = this.steps.find((s) => s.callId === callId);
+		if (!step) return false;
+		this.isExpanded = true;
+		this.openStepIds.add(step.id);
+		this.updateHeader();
+		this.renderSteps();
+		const rowEl = this.stepRowEls.get(callId);
+		if (rowEl) {
+			rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+			rowEl.addClass('is-review-highlight');
+			window.setTimeout(() => rowEl.removeClass('is-review-highlight'), 1400);
+		}
+		return true;
+	}
+
+	private notifyPendingApprovalsChange(): void {
+		if (this.suppressingPendingNotify) return;
+		this.onPendingApprovalsChange?.();
 	}
 
 	/** Resolve a specific pending approval externally (e.g. from inline editor diff). */
@@ -1462,7 +1570,14 @@ export class ThinkingStateView {
 	/** Decides every write still waiting, in the order the agent made them. */
 	public resolveAllPending(decision: ApprovalDecision): number {
 		const pending = this.steps.filter((s) => s.approval?.state === 'pending');
-		for (const step of pending) step.approval?.resolve?.(decision);
+		if (pending.length === 0) return 0;
+		this.suppressingPendingNotify = true;
+		try {
+			for (const step of pending) step.approval?.resolve?.(decision);
+		} finally {
+			this.suppressingPendingNotify = false;
+		}
+		this.notifyPendingApprovalsChange();
 		return pending.length;
 	}
 

@@ -131,6 +131,19 @@ export function registerCommands(plugin: AntidianPlugin): void {
 		};
 
 	plugin.addCommand({
+		id: 'jump-to-next-pending-change',
+		name: 'Jump to next pending change',
+		checkCallback: (checking) => {
+			const view = plugin.findView();
+			if (!view || view.pendingApprovalCount() === 0) return false;
+			if (!checking) {
+				void view.jumpToNextPendingChange();
+			}
+			return true;
+		},
+	});
+
+	plugin.addCommand({
 		id: 'approve-all-pending',
 		name: 'Approve all pending changes',
 		checkCallback: bulkDecision('approve', 'Approved'),

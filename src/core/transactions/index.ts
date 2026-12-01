@@ -7,6 +7,7 @@ export * from './diff';
 export * from './applicator';
 export * from './gate';
 export * from './history';
+export * from './pending-review';
 
 export class ChangeStagingManager {
 	private changeSets: Map<string, ChangeSet> = new Map();
