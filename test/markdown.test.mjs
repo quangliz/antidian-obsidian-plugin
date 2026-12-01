@@ -6,6 +6,8 @@ import {
 	extractSection,
 	applySectionPatch,
 	applyBlockReplace,
+	applyMultiBlockReplace,
+	MAX_MULTI_BLOCK_EDITS,
 	applyAppend,
 	applyFrontmatterUpdate,
 	parseSimpleFrontmatter,
@@ -65,6 +67,130 @@ test('applyBlockReplace handles exact, missing, and ambiguous matches', () => {
 	const dup = applyBlockReplace('foo\nbar\nfoo\n', 'foo', 'baz');
 	assert.equal(dup.ok, false);
 	if (!dup.ok) assert.equal(dup.reason, 'ambiguous');
+});
+
+test('applyMultiBlockReplace matches all edits against original content and splices end-to-start', () => {
+	const md = [
+		'# Spec',
+		'Alpha target',
+		'Middle unchanged',
+		'Beta target',
+		'Gamma target',
+		'',
+	].join('\n');
+
+	// Out-of-order edits, deletion, and edit #1 inserting text that matches edit #2's oldText
+	const res = applyMultiBlockReplace(md, [
+		{ oldText: 'Gamma target', newText: 'Beta target (inserted)' },
+		{ oldText: 'Beta target', newText: 'Beta updated' },
+		{ oldText: 'Alpha target\n', newText: '' },
+	]);
+	assert.equal(res.ok, true);
+	if (res.ok) {
+		assert.equal(
+			res.content,
+			['# Spec', 'Middle unchanged', 'Beta updated', 'Beta target (inserted)', ''].join('\n'),
+		);
+	}
+
+	// Adjacent non-overlapping spans are allowed
+	const adj = applyMultiBlockReplace('foobar', [
+		{ oldText: 'foo', newText: 'FOO' },
+		{ oldText: 'bar', newText: 'BAR' },
+	]);
+	assert.equal(adj.ok, true);
+	if (adj.ok) assert.equal(adj.content, 'FOOBAR');
+});
+
+test('applyMultiBlockReplace reports indexed errors for missing, ambiguous, empty, and overlapping edits', () => {
+	const md = 'Line 1\nShared\nUnique A\nShared\nUnique B\n';
+
+	const missing = applyMultiBlockReplace(md, [
+		{ oldText: 'Unique A', newText: 'A2' },
+		{ oldText: 'Missing text', newText: 'X' },
+	]);
+	assert.equal(missing.ok, false);
+	if (!missing.ok) {
+		assert.equal(missing.reason, 'not_found');
+		assert.equal(missing.editIndex, 2);
+		assert.match(missing.message, /Edit #2:/);
+	}
+
+	const ambiguous = applyMultiBlockReplace(md, [
+		{ oldText: 'Unique A', newText: 'A2' },
+		{ oldText: 'Shared', newText: 'S2' },
+	]);
+	assert.equal(ambiguous.ok, false);
+	if (!ambiguous.ok) {
+		assert.equal(ambiguous.reason, 'ambiguous');
+		assert.equal(ambiguous.editIndex, 2);
+		assert.match(ambiguous.message, /Edit #2:/);
+	}
+
+	// Overlapping self-match ("aa" in "aaa") is ambiguous
+	const selfOverlap = applyMultiBlockReplace('aaa', [{ oldText: 'aa', newText: 'bb' }]);
+	assert.equal(selfOverlap.ok, false);
+	if (!selfOverlap.ok) assert.equal(selfOverlap.reason, 'ambiguous');
+
+	const emptyTarget = applyMultiBlockReplace(md, [
+		{ oldText: 'Unique A', newText: 'A2' },
+		{ oldText: '', newText: 'X' },
+	]);
+	assert.equal(emptyTarget.ok, false);
+	if (!emptyTarget.ok) {
+		assert.equal(emptyTarget.reason, 'empty_target');
+		assert.equal(emptyTarget.editIndex, 2);
+	}
+
+	// Partial overlap between edit #1 and edit #2
+	const overlap = applyMultiBlockReplace('abcdef', [
+		{ oldText: 'abcd', newText: '1' },
+		{ oldText: 'cdef', newText: '2' },
+	]);
+	assert.equal(overlap.ok, false);
+	if (!overlap.ok) {
+		assert.equal(overlap.reason, 'overlap');
+		assert.equal(overlap.editIndex, 2);
+		assert.equal(overlap.conflictEditIndex, 1);
+		assert.match(overlap.message, /Edit #2 overlaps with Edit #1/);
+	}
+
+	// Duplicate identical oldText is also an overlap
+	const identical = applyMultiBlockReplace(md, [
+		{ oldText: 'Unique A', newText: 'X' },
+		{ oldText: 'Unique A', newText: 'Y' },
+	]);
+	assert.equal(identical.ok, false);
+	if (!identical.ok) assert.equal(identical.reason, 'overlap');
+});
+
+test('applyMultiBlockReplace enforces empty and max edit count limits', () => {
+	const empty = applyMultiBlockReplace('hello', []);
+	assert.equal(empty.ok, false);
+	if (!empty.ok) assert.equal(empty.reason, 'empty_edits');
+
+	const lines = Array.from(
+		{ length: MAX_MULTI_BLOCK_EDITS + 1 },
+		(_, i) => `item-${String(i).padStart(2, '0')}`,
+	).join('\n');
+	const atLimit = applyMultiBlockReplace(
+		lines,
+		Array.from({ length: MAX_MULTI_BLOCK_EDITS }, (_, i) => ({
+			oldText: `item-${String(i).padStart(2, '0')}`,
+			newText: `done-${String(i).padStart(2, '0')}`,
+		})),
+	);
+	assert.equal(atLimit.ok, true);
+
+	const overLimit = applyMultiBlockReplace(
+		lines,
+		Array.from({ length: MAX_MULTI_BLOCK_EDITS + 1 }, (_, i) => ({
+			oldText: `item-${String(i).padStart(2, '0')}`,
+			newText: `done-${String(i).padStart(2, '0')}`,
+		})),
+	);
+	assert.equal(overLimit.ok, false);
+	if (!overLimit.ok) assert.equal(overLimit.reason, 'too_many_edits');
 });
 
 test('applyAppend appends at EOF and under a heading', () => {

@@ -12,7 +12,12 @@ import type {
 	NoteOutline,
 } from '../types/vault';
 import type { ActiveContext, ContextReference } from '../types/context';
-import type { ChangeStagingManager, StagedVaultOverlay } from '../transactions';
+import type { BlockReplaceEdit } from '../types/changes';
+import {
+	MAX_MULTI_BLOCK_EDITS,
+	type ChangeStagingManager,
+	type StagedVaultOverlay,
+} from '../transactions';
 
 export type HarnessPermissionMode = 'ask' | 'plan' | 'auto';
 
@@ -502,8 +507,9 @@ export function createPatchNoteTool(
 
 export interface ReplaceBlockInput {
 	path: string;
-	oldText: string;
-	newText: string;
+	oldText?: string;
+	newText?: string;
+	edits?: BlockReplaceEdit[];
 }
 
 export function createReplaceBlockTool(
@@ -513,7 +519,7 @@ export function createReplaceBlockTool(
 		name: 'replace_block',
 		mutates: true,
 		description:
-			'Stage a targeted exact-text replacement within an existing note. Preferred over edit_note for localized changes. oldText must match uniquely in the note.',
+			'Stage one or more targeted exact-text replacements within an existing note as a single atomic change. Preferred over edit_note for localized changes. Pass either oldText+newText for one replacement, or edits ([{ oldText, newText }, ...], up to 25) to apply multiple non-overlapping replacements atomically against the original note. Every oldText must match uniquely in the original note.',
 		schema: {
 			type: 'object',
 			properties: {
@@ -524,25 +530,165 @@ export function createReplaceBlockTool(
 				oldText: {
 					type: 'string',
 					description:
-						'Exact existing text to replace (must occur exactly once in the note)',
+						'Exact existing text to replace for a single edit (must occur exactly once in the note; omit when using edits)',
 				},
 				newText: {
 					type: 'string',
-					description: 'Replacement text',
+					description:
+						'Replacement text for a single edit (omit when using edits)',
+				},
+				edits: {
+					type: 'array',
+					maxItems: MAX_MULTI_BLOCK_EDITS,
+					description:
+						'Array of 1–25 non-overlapping { oldText, newText } replacements applied atomically against the original note (omit oldText/newText when using edits)',
+					items: {
+						type: 'object',
+						properties: {
+							oldText: {
+								type: 'string',
+								description:
+									'Exact existing text to replace (must occur exactly once in the original note and not overlap other edits)',
+							},
+							newText: {
+								type: 'string',
+								description: 'Replacement text',
+							},
+						},
+						required: ['oldText', 'newText'],
+					},
 				},
 			},
-			required: ['path', 'oldText', 'newText'],
+			required: ['path'],
 		},
 		execute: async (
 			input: ReplaceBlockInput,
 			ctx?: ToolContext,
 		): Promise<Record<string, unknown>> => {
 			const path = typeof input?.path === 'string' ? input.path : '';
-			const oldText =
-				typeof input?.oldText === 'string' ? input.oldText : '';
-			const newText =
-				typeof input?.newText === 'string' ? input.newText : '';
+			const hasSingle =
+				input?.oldText !== undefined || input?.newText !== undefined;
+			const hasEdits = input?.edits !== undefined;
+
+			if (hasSingle && hasEdits) {
+				return {
+					staged: false,
+					applied: false,
+					error:
+						'replace_block cannot specify both oldText/newText and edits. Pass either oldText+newText for one edit, or edits for one or more edits.',
+				};
+			}
+			if (!hasSingle && !hasEdits) {
+				return {
+					staged: false,
+					applied: false,
+					error:
+						'replace_block requires either oldText and newText, or a non-empty edits array.',
+				};
+			}
+
 			const baseMtime = ctx?.getReadMtime?.(path);
+
+			if (hasEdits) {
+				if (!Array.isArray(input.edits) || input.edits.length === 0) {
+					return {
+						staged: false,
+						applied: false,
+						error:
+							'replace_block edits must be a non-empty array of { oldText, newText } objects.',
+					};
+				}
+				if (input.edits.length > MAX_MULTI_BLOCK_EDITS) {
+					return {
+						staged: false,
+						applied: false,
+						error: `replace_block supports at most ${MAX_MULTI_BLOCK_EDITS} edits per call (received ${input.edits.length}).`,
+					};
+				}
+
+				const edits: BlockReplaceEdit[] = [];
+				for (let i = 0; i < input.edits.length; i++) {
+					const raw = input.edits[i] as unknown;
+					if (
+						!raw ||
+						typeof raw !== 'object' ||
+						Array.isArray(raw) ||
+						typeof (raw as Record<string, unknown>).oldText !== 'string' ||
+						typeof (raw as Record<string, unknown>).newText !== 'string'
+					) {
+						return {
+							staged: false,
+							applied: false,
+							error: `Edit #${i + 1}: oldText and newText must be strings.`,
+						};
+					}
+					const oldText = (raw as Record<string, unknown>).oldText as string;
+					const newText = (raw as Record<string, unknown>).newText as string;
+					if (!oldText) {
+						return {
+							staged: false,
+							applied: false,
+							error: `Edit #${i + 1}: oldText must not be empty.`,
+						};
+					}
+					edits.push({ oldText, newText });
+				}
+
+				const changeSet = staging.stage({
+					type: 'replace-block',
+					path,
+					edits,
+					baseMtime,
+				});
+
+				if (ctx?.recordContext) {
+					ctx.recordContext({
+						path,
+						reason:
+							edits.length > 1
+								? `Staged ${edits.length} block replacements`
+								: 'Staged block replace',
+					});
+				}
+
+				return {
+					staged: true,
+					changeSetId: changeSet.id,
+					// Identifies the staged op so it can be reviewed on its own.
+					operationId:
+						changeSet.operations[changeSet.operations.length - 1]?.id,
+					operation: {
+						type: 'replace-block',
+						path,
+						editCount: edits.length,
+					},
+					message:
+						edits.length > 1
+							? `Staged ${edits.length} targeted block replacements in "${path}". Operation is queued for user review and approval.`
+							: `Staged targeted block replacement in "${path}". Operation is queued for user review and approval.`,
+				};
+			}
+
+			if (
+				typeof input?.oldText !== 'string' ||
+				typeof input?.newText !== 'string'
+			) {
+				return {
+					staged: false,
+					applied: false,
+					error: 'replace_block requires both oldText and newText to be strings.',
+				};
+			}
+			if (!input.oldText) {
+				return {
+					staged: false,
+					applied: false,
+					error: 'replace_block oldText must not be empty.',
+				};
+			}
+
+			const oldText = input.oldText;
+			const newText = input.newText;
 
 			const changeSet = staging.stage({
 				type: 'replace-block',

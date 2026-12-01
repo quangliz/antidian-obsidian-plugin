@@ -1,10 +1,11 @@
 import './ts-resolve.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChangeStagingManager } from '../src/core/transactions/index.ts';
+import { ChangeStagingManager, MAX_MULTI_BLOCK_EDITS } from '../src/core/transactions/index.ts';
 import { StagedVaultOverlay } from '../src/core/transactions/overlay.ts';
 import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
 import { ChangeSetDiffGenerator } from '../src/core/transactions/diff.ts';
+import { createReplaceBlockTool } from '../src/core/tools/index.ts';
 
 function createMemoryVault(initialFiles = {}) {
 	const files = new Map(Object.entries(initialFiles));
@@ -231,4 +232,175 @@ test('ChangeSetDiffGenerator splits distant edits into separate hunks', async ()
 	assert.equal(file.hunks[1]?.lines.length, 8); // 3 before + 1 removed + 1 added + 3 after
 	assert.match(file.hunks[0]?.header ?? '', /^@@ -1,6 \+1,6 @@$/);
 	assert.match(file.hunks[1]?.header ?? '', /^@@ -23,7 \+23,7 @@$/);
+});
+
+test('multi-hunk replace-block works across overlay, validator, and diff generator', async () => {
+	const lines = Array.from({ length: 30 }, (_, i) => `Line ${String(i + 1).padStart(2, '0')}`);
+	const vault = createMemoryVault({ 'Notes/Doc.md': `${lines.join('\n')}\n` });
+	const staging = new ChangeStagingManager();
+	const overlay = new StagedVaultOverlay(vault, staging);
+	const validator = new ChangeSetValidator(vault);
+	const generator = new ChangeSetDiffGenerator(vault);
+
+	staging.startTurn();
+	const cs = staging.stage({
+		type: 'replace-block',
+		path: 'Notes/Doc.md',
+		edits: [
+			{ oldText: 'Line 26', newText: 'Line 26 (updated)' },
+			{ oldText: 'Line 03', newText: 'Line 03 (updated)' },
+		],
+	});
+
+	const val = await validator.validate(cs);
+	assert.equal(val.valid, true);
+
+	const effective = await overlay.readEffectiveNote({ path: 'Notes/Doc.md' });
+	assert.ok(effective);
+	assert.match(effective.content, /Line 03 \(updated\)/);
+	assert.match(effective.content, /Line 26 \(updated\)/);
+
+	const diff = await generator.generate(cs);
+	const file = diff.files[0];
+	assert.ok(file);
+	assert.equal(file.operationType, 'replace-block');
+	assert.equal(file.oldStartLine, undefined);
+	assert.equal(file.additions, 2);
+	assert.equal(file.deletions, 2);
+	assert.equal(file.hunks.length, 2);
+	assert.match(file.hunks[0]?.header ?? '', /^Replace 2 blocks\s+@@ -1,6 \+1,6 @@$/);
+	assert.match(file.hunks[1]?.header ?? '', /^@@ -23,7 \+23,7 @@$/);
+});
+
+test('ChangeSetValidator rejects overlapping, missing, and malformed multi-hunk replace-block ops', async () => {
+	const vault = createMemoryVault({
+		'Notes/A.md': 'Alpha Beta Gamma\nShared\nShared\n',
+	});
+	const validator = new ChangeSetValidator(vault);
+
+	const overlapRes = await validator.validate({
+		id: 'cs_overlap',
+		createdAt: Date.now(),
+		status: 'staged',
+		operations: [
+			{
+				type: 'replace-block',
+				path: 'Notes/A.md',
+				edits: [
+					{ oldText: 'Alpha Beta', newText: 'X' },
+					{ oldText: 'Beta Gamma', newText: 'Y' },
+				],
+			},
+		],
+	});
+	assert.equal(overlapRes.valid, false);
+	assert.equal(overlapRes.errors[0]?.code, 'operation_conflict');
+	assert.match(overlapRes.errors[0]?.message ?? '', /Edit #2 overlaps with Edit #1/);
+
+	const mixedRes = await validator.validate({
+		id: 'cs_mixed',
+		createdAt: Date.now(),
+		status: 'staged',
+		operations: [
+			{
+				type: 'replace-block',
+				path: 'Notes/A.md',
+				oldText: 'Alpha',
+				newText: 'A',
+				edits: [{ oldText: 'Gamma', newText: 'G' }],
+			},
+		],
+	});
+	assert.equal(mixedRes.valid, false);
+	assert.equal(mixedRes.errors[0]?.code, 'invalid_content');
+
+	const ambRes = await validator.validate({
+		id: 'cs_amb',
+		createdAt: Date.now(),
+		status: 'staged',
+		operations: [
+			{
+				type: 'replace-block',
+				path: 'Notes/A.md',
+				edits: [
+					{ oldText: 'Alpha', newText: 'A' },
+					{ oldText: 'Shared', newText: 'S' },
+				],
+			},
+		],
+	});
+	assert.equal(ambRes.valid, false);
+	assert.equal(ambRes.errors[0]?.code, 'ambiguous_match');
+	assert.match(ambRes.errors[0]?.message ?? '', /Edit #2:/);
+});
+
+test('createReplaceBlockTool supports single and multi edits and rejects ambiguous/invalid args', async () => {
+	const staging = new ChangeStagingManager();
+	const tool = createReplaceBlockTool(staging);
+	staging.startTurn();
+
+	// Single edit (backwards-compatible)
+	const single = await tool.execute({
+		path: 'Note.md',
+		oldText: 'old',
+		newText: 'new',
+	});
+	assert.equal(single.staged, true);
+
+	// Multi edit
+	const multi = await tool.execute({
+		path: 'Note.md',
+		edits: [
+			{ oldText: 'a', newText: 'A' },
+			{ oldText: 'b', newText: 'B' },
+		],
+	});
+	assert.equal(multi.staged, true);
+	assert.equal(multi.operation.editCount, 2);
+
+	const countBeforeInvalid = staging.getActive().operations.length;
+
+	// Mixing top-level oldText/newText with edits
+	const mixed = await tool.execute({
+		path: 'Note.md',
+		oldText: 'a',
+		newText: 'A',
+		edits: [{ oldText: 'b', newText: 'B' }],
+	});
+	assert.equal(mixed.staged, false);
+	assert.match(String(mixed.error), /cannot specify both/);
+
+	// Empty edits
+	const empty = await tool.execute({ path: 'Note.md', edits: [] });
+	assert.equal(empty.staged, false);
+	assert.match(String(empty.error), /non-empty/);
+
+	// Missing strings in an edit
+	const missingStr = await tool.execute({
+		path: 'Note.md',
+		edits: [{ oldText: 'a' }],
+	});
+	assert.equal(missingStr.staged, false);
+	assert.match(String(missingStr.error), /Edit #1:/);
+
+	// Neither single nor edits
+	const neither = await tool.execute({ path: 'Note.md' });
+	assert.equal(neither.staged, false);
+
+	// Too many edits (>25)
+	const tooMany = await tool.execute({
+		path: 'Note.md',
+		edits: Array.from({ length: MAX_MULTI_BLOCK_EDITS + 1 }, (_, i) => ({
+			oldText: `k${i}`,
+			newText: `v${i}`,
+		})),
+	});
+	assert.equal(tooMany.staged, false);
+	assert.match(String(tooMany.error), /at most 25/);
+
+	assert.equal(
+		staging.getActive().operations.length,
+		countBeforeInvalid,
+		'invalid calls must not stage operations',
+	);
 });

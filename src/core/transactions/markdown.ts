@@ -1,4 +1,7 @@
+import type { BlockReplaceEdit } from '../types/changes';
 import type { NoteHeading } from '../types/vault';
+
+export const MAX_MULTI_BLOCK_EDITS = 25;
 
 export interface HeadingSpan extends NoteHeading {
 	startOffset: number;
@@ -8,6 +11,28 @@ export interface HeadingSpan extends NoteHeading {
 export type BlockReplaceResult =
 	| { ok: true; content: string }
 	| { ok: false; reason: 'empty_target' | 'not_found' | 'ambiguous'; matchCount: number };
+
+export type MultiBlockReplaceErrorReason =
+	| 'empty_edits'
+	| 'too_many_edits'
+	| 'invalid_edit'
+	| 'empty_target'
+	| 'not_found'
+	| 'ambiguous'
+	| 'overlap';
+
+export type MultiBlockReplaceResult =
+	| { ok: true; content: string }
+	| {
+			ok: false;
+			reason: MultiBlockReplaceErrorReason;
+			/** 1-based index of the edit that failed (when applicable). */
+			editIndex?: number;
+			/** 1-based index of the conflicting edit (for 'overlap'). */
+			conflictEditIndex?: number;
+			matchCount?: number;
+			message: string;
+	  };
 
 export function normalizeHeadingText(heading: string): string {
 	return heading.trim().toLowerCase().replace(/^#+\s*/, '');
@@ -160,6 +185,135 @@ export function applyBlockReplace(
 		content.slice(0, firstIndex) +
 		newText +
 		content.slice(firstIndex + oldText.length);
+	return { ok: true, content: updated };
+}
+
+/**
+ * Applies multiple exact-text replacements atomically against the original `content`.
+ * Every `oldText` is matched against `content` (not intermediate results), verified
+ * to occur uniquely, checked for non-overlapping spans, and spliced end-to-start.
+ */
+export function applyMultiBlockReplace(
+	content: string,
+	edits: readonly BlockReplaceEdit[],
+): MultiBlockReplaceResult {
+	if (!Array.isArray(edits) || edits.length === 0) {
+		return {
+			ok: false,
+			reason: 'empty_edits',
+			message: 'edits must be a non-empty array of { oldText, newText } objects.',
+		};
+	}
+
+	if (edits.length > MAX_MULTI_BLOCK_EDITS) {
+		return {
+			ok: false,
+			reason: 'too_many_edits',
+			message: `Too many edits (${edits.length}); maximum is ${MAX_MULTI_BLOCK_EDITS} per replace_block call.`,
+		};
+	}
+
+	const spans: Array<{
+		editIndex: number;
+		start: number;
+		end: number;
+		newText: string;
+	}> = [];
+
+	for (let i = 0; i < edits.length; i++) {
+		const editIndex = i + 1;
+		const edit = edits[i] as unknown;
+		if (
+			!edit ||
+			typeof edit !== 'object' ||
+			Array.isArray(edit) ||
+			typeof (edit as Record<string, unknown>).oldText !== 'string' ||
+			typeof (edit as Record<string, unknown>).newText !== 'string'
+		) {
+			return {
+				ok: false,
+				reason: 'invalid_edit',
+				editIndex,
+				message: `Edit #${editIndex}: oldText and newText must be strings.`,
+			};
+		}
+
+		const oldText = (edit as BlockReplaceEdit).oldText;
+		const newText = (edit as BlockReplaceEdit).newText;
+		if (!oldText) {
+			return {
+				ok: false,
+				reason: 'empty_target',
+				editIndex,
+				matchCount: 0,
+				message: `Edit #${editIndex}: oldText must not be empty.`,
+			};
+		}
+
+		let matchCount = 0;
+		let searchFrom = 0;
+		let firstIndex = -1;
+
+		while (true) {
+			const idx = content.indexOf(oldText, searchFrom);
+			if (idx === -1) break;
+			if (firstIndex === -1) firstIndex = idx;
+			matchCount++;
+			searchFrom = idx + 1;
+			if (matchCount > 1) break;
+		}
+
+		if (matchCount === 0) {
+			return {
+				ok: false,
+				reason: 'not_found',
+				editIndex,
+				matchCount: 0,
+				message: `Edit #${editIndex}: oldText was not found.`,
+			};
+		}
+		if (matchCount > 1) {
+			return {
+				ok: false,
+				reason: 'ambiguous',
+				editIndex,
+				matchCount,
+				message: `Edit #${editIndex}: oldText matched multiple locations. Provide more surrounding context.`,
+			};
+		}
+
+		spans.push({
+			editIndex,
+			start: firstIndex,
+			end: firstIndex + oldText.length,
+			newText,
+		});
+	}
+
+	const sorted = [...spans].sort((a, b) => a.start - b.start || a.end - b.end);
+	for (let k = 1; k < sorted.length; k++) {
+		const prev = sorted[k - 1]!;
+		const curr = sorted[k]!;
+		if (curr.start < prev.end) {
+			const first = Math.min(prev.editIndex, curr.editIndex);
+			const second = Math.max(prev.editIndex, curr.editIndex);
+			return {
+				ok: false,
+				reason: 'overlap',
+				editIndex: second,
+				conflictEditIndex: first,
+				message: `Edit #${second} overlaps with Edit #${first}.`,
+			};
+		}
+	}
+
+	let updated = content;
+	for (let k = sorted.length - 1; k >= 0; k--) {
+		const span = sorted[k]!;
+		updated =
+			updated.slice(0, span.start) + span.newText + updated.slice(span.end);
+	}
+
 	return { ok: true, content: updated };
 }
 

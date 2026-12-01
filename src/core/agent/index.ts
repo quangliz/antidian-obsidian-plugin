@@ -89,7 +89,7 @@ Progress tracking (for multi-step work):
 Recommended vault workflow:
 1. Act directly when the target note and its relevant content are already in context or earlier turns; only call \`list_notes\` or \`search_notes\` when you need to discover unknown notes or find related notes. \`list_notes\` filters by folder, tag, properties (\`where\`, \`hasProperties\`), and modification dates, so prefer it for questions like "my draft notes" or "notes changed this week". For long unread notes, prefer \`get_note_outline\` (headings, frontmatter, tags, links, backlinks) before reading in full with \`read_note\`. \`read_note\` also opens images, PDFs, audio, video, and Office documents (docx, xlsx, pptx).
 2. Prefer structural edits over whole-file rewrites:
-   - \`replace_block\` for localized exact-text edits
+   - \`replace_block\` for localized exact-text edits (pass \`edits: [{ oldText, newText }, ...]\` to apply multiple non-overlapping edits to the same note in one atomic call rather than splitting into separate calls or rewriting with \`edit_note\`)
    - \`patch_note\` for replacing a specific heading section
    - \`append_note\` for adding content to the end of a note or under a heading
    - \`update_frontmatter\` for setting or removing YAML properties

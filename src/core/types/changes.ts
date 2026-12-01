@@ -1,3 +1,8 @@
+export interface BlockReplaceEdit {
+	oldText: string;
+	newText: string;
+}
+
 export type ChangeOperation = (
 	| {
 			type: 'create';
@@ -21,8 +26,9 @@ export type ChangeOperation = (
 	| {
 			type: 'replace-block';
 			path: string;
-			oldText: string;
-			newText: string;
+			oldText?: string;
+			newText?: string;
+			edits?: BlockReplaceEdit[];
 			baseMtime?: number;
 	  }
 	| {
@@ -115,8 +121,8 @@ export interface FileDiff {
 	deletions: number;
 	/**
 	 * 1-based line in the before-file where `oldContent` starts. Set for
-	 * snippet diffs (`replace-block`, `patch-section`), whose hunk line numbers
-	 * count from the snippet; omitted (= 1) for full-file diffs.
+	 * snippet diffs (single-edit `replace-block`, `patch-section`), whose hunk line numbers
+	 * count from the snippet; omitted (= 1) for full-file diffs (including multi-hunk `replace-block`).
 	 */
 	oldStartLine?: number;
 	/** `move`: where the file goes. */

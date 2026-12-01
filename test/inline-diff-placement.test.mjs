@@ -94,3 +94,55 @@ test('full-file diffs keep file-relative positions without an offset', async () 
 	assert.equal(file.oldStartLine, undefined);
 	assert.deepEqual(computeInlineDiffBlocks(file, LINE_COUNT)[0].removedLines, [3]);
 });
+
+test('multi-hunk replace-block maps distant hunks to exact file lines with one action bar', async () => {
+	const longNote =
+		Array.from({ length: 30 }, (_, i) => `Line ${String(i + 1).padStart(2, '0')}`).join('\n') +
+		'\n';
+	const lineCount = longNote.split('\n').length;
+	const file = await diffFor('Long.md', longNote, {
+		type: 'replace-block',
+		edits: [
+			{ oldText: 'Line 26', newText: 'Line 26 revised' },
+			{ oldText: 'Line 03', newText: 'Line 03 revised' },
+		],
+	});
+
+	assert.equal(file.oldStartLine, undefined);
+	assert.equal(file.hunks.length, 2);
+
+	const blocks = computeInlineDiffBlocks(file, lineCount);
+	assert.equal(blocks.length, 2);
+	assert.deepEqual(blocks[0].removedLines, [3]);
+	assert.equal(blocks[0].anchorLine, 3);
+	assert.deepEqual(blocks[0].addedLines, ['Line 03 revised']);
+	assert.equal(blocks[0].showActions, true);
+
+	assert.deepEqual(blocks[1].removedLines, [26]);
+	assert.equal(blocks[1].anchorLine, 26);
+	assert.deepEqual(blocks[1].addedLines, ['Line 26 revised']);
+	assert.equal(blocks[1].showActions, false);
+});
+
+test('multi-hunk replace-block with nearby edits places each block accurately in one hunk', async () => {
+	const file = await diffFor('Week.md', NOTE, {
+		type: 'replace-block',
+		edits: [
+			{ oldText: '- [ ] Return library books', newText: '- [x] Return library books' },
+			{ oldText: '- [ ] Pick up groceries', newText: '- [x] Pick up groceries' },
+		],
+	});
+
+	assert.equal(file.oldStartLine, undefined);
+	const blocks = computeInlineDiffBlocks(file, LINE_COUNT);
+	assert.equal(blocks.length, 2);
+	assert.deepEqual(blocks[0].removedLines, [2]);
+	assert.equal(blocks[0].anchorLine, 2);
+	assert.deepEqual(blocks[0].addedLines, ['- [x] Return library books']);
+	assert.equal(blocks[0].showActions, true);
+
+	assert.deepEqual(blocks[1].removedLines, [7]);
+	assert.equal(blocks[1].anchorLine, 7);
+	assert.deepEqual(blocks[1].addedLines, ['- [x] Pick up groceries']);
+	assert.equal(blocks[1].showActions, false);
+});

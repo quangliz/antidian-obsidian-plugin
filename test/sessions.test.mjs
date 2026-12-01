@@ -406,6 +406,53 @@ test('parseAgyTranscriptJsonl reconstructs _diff for replace_block edits', () =>
 	assert.equal(tool.output._diff.hunks.length, 1);
 });
 
+test('parseAgyTranscriptJsonl reconstructs _diff for multi-hunk replace_block edits', () => {
+	const jsonl = [
+		JSON.stringify({
+			step_index: 0,
+			type: 'USER_INPUT',
+			created_at: '2026-11-24T12:40:46Z',
+			content: '<USER_REQUEST>\nupdate two blocks\n</USER_REQUEST>',
+		}),
+		JSON.stringify({
+			step_index: 1,
+			type: 'PLANNER_RESPONSE',
+			created_at: '2026-11-24T12:40:47Z',
+			tool_calls: [
+				{
+					name: 'mcp_antidian-vault_replace_block',
+					args: {
+						path: '"note.md"',
+						edits: JSON.stringify([
+							{ oldText: '- [ ] Alpha', newText: '- [x] Alpha' },
+							{ oldText: '- [ ] Beta', newText: '- [x] Beta' },
+						]),
+					},
+				},
+			],
+		}),
+		JSON.stringify({
+			step_index: 2,
+			type: 'GENERIC',
+			status: 'DONE',
+			created_at: '2026-11-24T12:40:48Z',
+			content:
+				'Created At: 2026-11-24T12:40:48Z\nCompleted At: 2026-11-24T12:40:49Z\n{"staged":false,"applied":true,"message":"Applied"}',
+		}),
+	].join('\n');
+
+	const turns = parseAgyTranscriptJsonl(jsonl);
+	assert.equal(turns.length, 1);
+	const tool = turns[0].events[0];
+	assert.equal(tool.toolName, 'replace_block');
+	assert.ok(tool.output._diff);
+	assert.equal(tool.output._diff.additions, 2);
+	assert.equal(tool.output._diff.deletions, 2);
+	assert.equal(tool.output._diff.hunks.length, 2);
+	assert.equal(tool.output._diff.hunks[0].header, 'Edit 1/2');
+	assert.equal(tool.output._diff.hunks[1].header, 'Edit 2/2');
+});
+
 test('getAgyTranscriptPaths rejects path traversal and loadAgyTranscriptTurns reads from disk', async () => {
 	assert.deepEqual(getAgyTranscriptPaths('../evil'), []);
 

@@ -10,6 +10,7 @@ import {
 	applyAppend,
 	applyBlockReplace,
 	applyFrontmatterUpdate,
+	applyMultiBlockReplace,
 	applySectionPatch,
 	extractMarkdownHeadings,
 	extractSection,
@@ -26,6 +27,7 @@ export type ApplyOperationResult =
 				| 'heading_not_found'
 				| 'target_not_found'
 				| 'ambiguous_match'
+				| 'operation_conflict'
 				| 'invalid_content';
 			message: string;
 	  };
@@ -114,6 +116,54 @@ export function applyOperationToContent(
 					code: 'file_not_found',
 					message: `Target note does not exist for replace-block: "${op.path}"`,
 				};
+			}
+			const hasSingle = op.oldText !== undefined || op.newText !== undefined;
+			const hasEdits = op.edits !== undefined;
+			if (hasSingle && hasEdits) {
+				return {
+					ok: false,
+					code: 'invalid_content',
+					message: `replace-block for "${op.path}" cannot specify both oldText/newText and edits.`,
+				};
+			}
+			if (!hasSingle && !hasEdits) {
+				return {
+					ok: false,
+					code: 'invalid_content',
+					message: `replace-block for "${op.path}" must specify either oldText/newText or edits.`,
+				};
+			}
+			if (hasEdits) {
+				const res = applyMultiBlockReplace(currentContent, op.edits!);
+				if (!res.ok) {
+					if (res.reason === 'overlap') {
+						return {
+							ok: false,
+							code: 'operation_conflict',
+							message: `Edit #${res.editIndex} overlaps with Edit #${res.conflictEditIndex} in "${op.path}".`,
+						};
+					}
+					if (res.reason === 'ambiguous') {
+						return {
+							ok: false,
+							code: 'ambiguous_match',
+							message: `Edit #${res.editIndex}: oldText matched multiple locations in "${op.path}". Provide more surrounding context.`,
+						};
+					}
+					if (res.reason === 'not_found') {
+						return {
+							ok: false,
+							code: 'target_not_found',
+							message: `Edit #${res.editIndex}: oldText was not found in "${op.path}".`,
+						};
+					}
+					return {
+						ok: false,
+						code: 'invalid_content',
+						message: `${res.message} ("${op.path}")`,
+					};
+				}
+				return { ok: true, content: res.content };
 			}
 			if (
 				typeof op.oldText !== 'string' ||

@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { ChangeStagingManager } from '../src/core/transactions/index.ts';
 import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
 import { ChangeSetDiffGenerator } from '../src/core/transactions/diff.ts';
+import { ChangeSetApplicator } from '../src/core/transactions/applicator.ts';
 import { MutationGate } from '../src/core/transactions/gate.ts';
 import { applyOperationToContent } from '../src/core/transactions/overlay.ts';
+import { createReplaceBlockTool } from '../src/core/tools/index.ts';
 
 function createVault(initialFiles) {
 	const files = new Map(Object.entries(initialFiles));
@@ -321,4 +323,176 @@ test('ask mode: approving several waiting changes at once applies each of them',
 	assert.match(notes, /`A.md`: approved and applied/);
 	assert.match(notes, /`B.md`: rejected by the user/);
 	assert.doesNotMatch(notes, /Still waiting/);
+});
+
+test('ask mode: multi-hunk replace_block approves atomically and rolls back in a single undo snapshot', async () => {
+	const initial = [
+		'# Checklist',
+		'- [ ] Alpha',
+		'Spacer 1',
+		'Spacer 2',
+		'Spacer 3',
+		'Spacer 4',
+		'Spacer 5',
+		'Spacer 6',
+		'Spacer 7',
+		'- [ ] Beta',
+		'',
+	].join('\n');
+	const vault = createVault({ 'Checklist.md': initial });
+	const staging = new ChangeStagingManager();
+	const validator = new ChangeSetValidator(vault);
+	const mutationService = {
+		async captureSnapshot(changeSet) {
+			const files = changeSet.operations.map((op) => {
+				const norm = vault.normalizePath(op.path);
+				return {
+					path: norm,
+					existed: vault.files.has(norm),
+					content: vault.files.get(norm),
+				};
+			});
+			return { changeSetId: changeSet.id, createdAt: Date.now(), files };
+		},
+		async apply(changeSet) {
+			for (const op of changeSet.operations) {
+				const norm = vault.normalizePath(op.path);
+				const res = applyOperationToContent(vault.files.get(norm) ?? null, op);
+				if (!res.ok) throw new Error(res.message);
+				vault.files.set(norm, res.content);
+				vault.mtimes.set(norm, (vault.mtimes.get(norm) ?? 0) + 1000);
+			}
+			return { id: changeSet.id, appliedAt: Date.now(), operations: [] };
+		},
+		async rollback(snapshot) {
+			for (const f of snapshot.files) {
+				if (f.existed && f.content !== undefined) {
+					vault.files.set(f.path, f.content);
+				}
+			}
+			return { success: true, restoredCount: snapshot.files.length, errors: [] };
+		},
+	};
+	const applicator = new ChangeSetApplicator(mutationService, validator);
+	const gate = new MutationGate({
+		staging,
+		validator,
+		diffGenerator: new ChangeSetDiffGenerator(vault),
+		applicator,
+		vault,
+	});
+	const tool = createReplaceBlockTool(staging);
+	staging.startTurn();
+
+	const stagedOut = await tool.execute(
+		{
+			path: 'Checklist.md',
+			edits: [
+				{ oldText: '- [ ] Alpha', newText: '- [x] Alpha' },
+				{ oldText: '- [ ] Beta', newText: '- [x] Beta' },
+			],
+		},
+		{ getReadMtime: () => 1000 },
+	);
+	assert.equal(stagedOut.staged, true);
+
+	const ask = askOptions();
+	const pending = await gate.review(
+		{ callId: 'mcp-multi', toolName: 'replace_block', toolArgs: {}, output: stagedOut },
+		ask.options,
+	);
+	assert.equal(pending.pendingApproval, true);
+	assert.equal(ask.requests.length, 1);
+	assert.equal(ask.requests[0].diff.hunks.length, 2);
+	assert.equal(ask.requests[0].diff.additions, 2);
+	assert.equal(ask.requests[0].diff.deletions, 2);
+
+	ask.decide('approve');
+	const { output } = await ask.decided;
+	assert.equal(output.applied, true);
+	assert.match(vault.files.get('Checklist.md'), /- \[x\] Alpha/);
+	assert.match(vault.files.get('Checklist.md'), /- \[x\] Beta/);
+
+	// Single atomic undo snapshot reverts both hunks together
+	const undo = await applicator.rollbackLast();
+	assert.ok(undo?.result.success);
+	assert.equal(vault.files.get('Checklist.md'), initial);
+});
+
+test('ask mode: overlapping multi-hunk replace_block is rejected before asking user', async () => {
+	const { staging, applicator, gate } = setup();
+	const tool = createReplaceBlockTool(staging);
+	let asked = false;
+
+	const stagedOut = await tool.execute(
+		{
+			path: 'Note.md',
+			edits: [
+				{ oldText: 'Version 1', newText: 'Version 2' },
+				{ oldText: '1 — 10/11/2026', newText: '2 — 24/11/2026' },
+			],
+		},
+		{ getReadMtime: () => 1000 },
+	);
+	assert.equal(stagedOut.staged, true);
+
+	const result = await gate.review(
+		{ callId: 'mcp-ov', toolName: 'replace_block', toolArgs: {}, output: stagedOut },
+		{
+			mode: 'ask',
+			requestApproval: async () => {
+				asked = true;
+				return 'approve';
+			},
+		},
+	);
+	assert.equal(asked, false);
+	assert.equal(result.applied, false);
+	assert.match(result.error, /operation_conflict/);
+	assert.equal(applicator.applied.length, 0);
+});
+
+test('ask-reject leaves note untouched and auto mode applies multi-hunk replace_block atomically', async () => {
+	const initial = 'Header\nFirst item\nMiddle\nSecond item\n';
+	const vault = createVault({ 'List.md': initial });
+	const staging = new ChangeStagingManager();
+	const applicator = createApplicator(vault);
+	const gate = new MutationGate({
+		staging,
+		validator: new ChangeSetValidator(vault),
+		diffGenerator: new ChangeSetDiffGenerator(vault),
+		applicator,
+		vault,
+	});
+	const tool = createReplaceBlockTool(staging);
+	staging.startTurn();
+
+	const edits = [
+		{ oldText: 'First item', newText: 'First updated' },
+		{ oldText: 'Second item', newText: 'Second updated' },
+	];
+
+	// Ask mode reject: no partial writes
+	const stagedReject = await tool.execute({ path: 'List.md', edits }, { getReadMtime: () => 1000 });
+	const ask = askOptions();
+	await gate.review(
+		{ callId: 'mcp-rej', toolName: 'replace_block', toolArgs: {}, output: stagedReject },
+		ask.options,
+	);
+	ask.decide('reject');
+	const { output: rejOut } = await ask.decided;
+	assert.equal(rejOut.rejectedByUser, true);
+	assert.equal(vault.files.get('List.md'), initial);
+	assert.equal(applicator.applied.length, 0);
+
+	// Auto mode: applies all hunks without asking
+	const stagedAuto = await tool.execute({ path: 'List.md', edits }, { getReadMtime: () => 1000 });
+	const autoOut = await gate.review(
+		{ callId: 'mcp-auto', toolName: 'replace_block', toolArgs: {}, output: stagedAuto },
+		{ mode: 'auto' },
+	);
+	assert.equal(autoOut.applied, true);
+	assert.equal(autoOut.autoApproved, true);
+	assert.equal(vault.files.get('List.md'), 'Header\nFirst updated\nMiddle\nSecond updated\n');
+	assert.equal(applicator.applied.length, 1);
 });

@@ -304,6 +304,9 @@ export class ChangeSetDiffGenerator {
 			let headingValue: string | undefined;
 			let oldStartLine: number | undefined;
 
+			const isMultiReplace =
+				op.type === 'replace-block' && Array.isArray(op.edits);
+
 			if (op.type === 'patch-section') {
 				oldDiffText = beforeFull
 					? (extractSection(beforeFull, op.heading) ?? beforeFull)
@@ -316,12 +319,20 @@ export class ChangeSetDiffGenerator {
 				headingHeader = `## ${op.heading}`;
 				headingValue = op.heading;
 			} else if (op.type === 'replace-block') {
-				oldDiffText = op.oldText;
-				newDiffText = op.newText;
-				oldStartLine = beforeFull
-					? blockStartLine(beforeFull, op.oldText)
-					: undefined;
-				headingHeader = 'Replace block';
+				if (isMultiReplace) {
+					headingHeader =
+						op.edits!.length > 1
+							? `Replace ${op.edits!.length} blocks`
+							: 'Replace block';
+				} else {
+					oldDiffText = op.oldText ?? '';
+					newDiffText = op.newText ?? '';
+					oldStartLine =
+						beforeFull && op.oldText
+							? blockStartLine(beforeFull, op.oldText)
+							: undefined;
+					headingHeader = 'Replace block';
+				}
 			} else if (op.type === 'append') {
 				headingHeader = op.heading
 					? `Append under ## ${op.heading}`
@@ -350,7 +361,8 @@ export class ChangeSetDiffGenerator {
 				op.type === 'edit' ||
 				op.type === 'append' ||
 				op.type === 'update-frontmatter' ||
-				op.type === 'delete';
+				op.type === 'delete' ||
+				isMultiReplace;
 
 			const hunks = groupDiffHunks(lines, {
 				contextLines: DEFAULT_DIFF_CONTEXT_LINES,

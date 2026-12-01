@@ -10,7 +10,7 @@ import {
 import { LEGACY_PLUGIN_ID, stripMcpPrefix } from '../legacy-names';
 import { resolveAppDataDir } from '../models/app-data-dir';
 import { computeLineDiff, groupDiffHunks } from '../transactions/diff';
-import type { ChangeOperationType, FileDiff } from '../types/changes';
+import type { ChangeOperationType, DiffHunk, FileDiff } from '../types/changes';
 import type { MediaInput } from '../types/model';
 import type {
 	ReplayedAgentEvent,
@@ -221,6 +221,56 @@ function reconstructDiffFromToolArgs(
 
 	switch (toolName) {
 		case 'replace_block': {
+			const hasSingle =
+				args.oldText !== undefined || args.newText !== undefined;
+			const hasEdits = args.edits !== undefined;
+			if (hasSingle && hasEdits) return undefined;
+			if (Array.isArray(args.edits)) {
+				const validEdits: Array<{ oldText: string; newText: string }> = [];
+				for (const item of args.edits) {
+					if (
+						isRecord(item) &&
+						typeof item.oldText === 'string' &&
+						typeof item.newText === 'string'
+					) {
+						validEdits.push({
+							oldText: item.oldText,
+							newText: item.newText,
+						});
+					}
+				}
+				if (validEdits.length === 0) return undefined;
+				const hunks: DiffHunk[] = [];
+				let additions = 0;
+				let deletions = 0;
+				for (let idx = 0; idx < validEdits.length; idx++) {
+					const edit = validEdits[idx]!;
+					const lines = computeLineDiff(edit.oldText, edit.newText);
+					const editHunks = groupDiffHunks(lines, {
+						label:
+							validEdits.length > 1
+								? `Edit ${idx + 1}/${validEdits.length}`
+								: undefined,
+						showLineNumbers: false,
+					});
+					if (editHunks.length === 0) continue;
+					hunks.push(...editHunks);
+					for (const line of lines) {
+						if (line.type === 'added') additions++;
+						else if (line.type === 'removed') deletions++;
+					}
+				}
+				if (hunks.length === 0) return undefined;
+				return {
+					path: notePath,
+					operationType: 'replace-block',
+					oldContent: validEdits.map((e) => e.oldText).join('\n\n'),
+					newContent: validEdits.map((e) => e.newText).join('\n\n'),
+					hunks,
+					additions,
+					deletions,
+				};
+			}
 			const oldText = typeof args.oldText === 'string' ? args.oldText : undefined;
 			const newText = typeof args.newText === 'string' ? args.newText : undefined;
 			if (oldText === undefined || newText === undefined) return undefined;
