@@ -14,7 +14,7 @@ AntidianView (Obsidian Sidebar UI)
       → ContextCompiler (active note outline/selection, mode notice)
       → AntigravityProvider / AntigravityAcpClient (spawns `agy acp`)
       → McpToolServer (127.0.0.1 HTTP MCP server `antidian-vault`)
-          → ToolRegistry (12 vault tools + `update_focus`)
+          → ToolRegistry (13 vault tools + `update_focus`)
               → ObsidianVaultAdapter / StagedVaultOverlay / ChangeStagingManager
 ```
 
@@ -25,17 +25,19 @@ Antidian enforces a strict one-way dependency boundary (`src/main.ts` → `src/o
 - `src/core/` — Pure harness runtime with **no Obsidian SDK imports**:
   - `agent/` — Agent orchestration loop and default system prompt.
   - `context/` — `ContextCompiler` (deduplicated active note outline/selection, Plan Mode notice, forked context handling).
+  - `link-graph.ts` — Pure vault link graph traversal, backlink context extraction, 2-hop neighborhood BFS, vault topology views (`unresolved`, `orphans`, `hubs`), and opt-in unlinked mention matching.
   - `models/` — ACP client (`antigravity-acp.ts`), tool permission policy (`tool-permissions.ts`), ACP form elicitation parser/encoder (`elicitation.ts`), plan/focus progress parser (`plan.ts`), provider wrapper (`antigravity-provider.ts`), local HTTP MCP server (`mcp-tool-server.ts`), managed binary downloader/updater (`agy-binary-manager.ts`), and diagnostics (`agy-diagnostics.ts`).
-  - `sessions/` — Trace recording and replay merging (`trace.ts`, including rebuilding image-only turns the CLI does not replay) and `agy` transcript loading (`transcript.ts`).
+  - `sessions/` — Trace recording and replay merging (`trace.ts`, including rebuilding image-only turns the CLI does not replay), `agy` transcript loading (`transcript.ts`), conversation export (`export.ts`), and response-to-note helpers (`response-note.ts`).
   - `skills/` — Recognizes skill reads in tool traces (`agy` itself discovers and loads skills).
   - `tools/` — `ToolRegistry` and the tool definitions.
-  - `transactions/` — `ChangeStagingManager`, `StagedVaultOverlay`, `ChangeSetValidator`, `ChangeSetDiffGenerator`, `MutationGate`, `ChangeSetApplicator`, and Markdown structural helpers.
+  - `transactions/` — `ChangeStagingManager`, `StagedVaultOverlay`, `ChangeSetValidator`, `ChangeSetDiffGenerator`, `MutationGate`, `ChangeSetApplicator`, pending review queue helpers (`pending-review.ts`), and Markdown structural helpers (including atomic multi-hunk `applyMultiBlockReplace`).
   - `types/` — Core domain and service interfaces (`vault`, `context`, `changes`, `model`, `sessions`, `elicitation`, `plan`, `permissions`).
 - `src/obsidian/` — Obsidian SDK integration:
   - `adapters/` — `Vault`, `MetadataCache`, `Workspace`, and `Editor` adapters.
   - `commands/` — Command palette registrations and editor context menu hooks.
-  - `editor/` — CodeMirror 6 `InlineDiffController` for inline write approvals in open Markdown views.
-  - `views/` — Sidebar view, sign-in screen shown instead of the prompt bar until the backend is usable (`sign-in-view.ts`), prompt bar (autocomplete chips, selection chips, drag-and-drop/clipboard media attachments, media preview modal), docked interactive question/poll card (`elicitation-card-view.ts`), tool permission card (`permission-card-view.ts`), thinking trace, diff renderer, model menu, and resizable session drawer.
+  - `editor/` — CodeMirror 6 `InlineDiffController` for inline write approvals and `revealPendingReview` navigation in open Markdown views.
+  - `response-actions.ts` — Insert-at-cursor (via `editor.replaceSelection` with native undo) and create-note handlers for assistant responses.
+  - `views/` — Sidebar view, sign-in screen shown instead of the prompt bar until the backend is usable (`sign-in-view.ts`), prompt bar (autocomplete chips, selection chips, drag-and-drop/clipboard media attachments, media preview modal), docked pending-changes review bar (`pending-changes-bar-view.ts`), docked interactive question/poll card (`elicitation-card-view.ts`), tool permission card (`permission-card-view.ts`), floating response selection popover (`response-quote-popover.ts`), thinking trace, diff renderer, model menu, and resizable session drawer.
 - `src/main.ts` — Thin composition root that wires services, registers tools/views/commands, and handles lifecycle cleanup.
 - `src/settings.ts` — Persisted plugin settings and `AntidianSettingTab`.
 
@@ -45,12 +47,16 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 
 | Category | Tools |
 | --- | --- |
-| **Read & Explore** | `list_notes`, `get_note_outline`, `search_notes`, `read_note` |
+| **Read & Explore** | `list_notes`, `get_note_outline`, `inspect_links`, `search_notes`, `read_note` |
 | **Structural Mutations** | `replace_block`, `patch_note`, `append_note`, `update_frontmatter`, `create_note`, `edit_note` |
 | **File Operations** | `move_note` (move or rename; Obsidian updates links per the user's settings), `delete_note` (text files only, to the trash) |
 | **Progress Tracking** | `update_focus` (intercepted into live focus UI; hidden from trace rows) |
 
 `list_notes` filters by folder, tag, frontmatter properties (`where`: wanted values, compared as text ignoring case, matching one item of a list and the target of a `[[link]]`; `hasProperties`: non-empty keys), and modification dates (`modifiedAfter` inclusive, `modifiedBefore` exclusive, `YYYY-MM-DD` as local midnight). The matching is pure (`src/core/note-filter.ts`); each listed note carries the values of the properties it was filtered on.
+
+`inspect_links` is a read-only link-graph tool backed by `src/core/link-graph.ts` and Obsidian's `MetadataCache` (`resolvedLinks`, `unresolvedLinks`, `getFileCache`). In **note mode** (`path`), it returns resolved and unresolved outgoing links, embeds (`![[...]]`), contextual backlinks (enclosing heading, 1-based line, and snippet via capped lazy `cachedRead`, default `limit` 20, max 50), optional `depth: 2` neighborhood, and opt-in `includeUnlinkedMentions` (word-boundary matches of note title and frontmatter aliases ≥3 chars, skipping frontmatter, code, and existing links, within bounded file/time limits). In **vault/folder mode** (`view: "unresolved" | "orphans" | "hubs"`, optional `folder`), it audits dangling links, orphan notes, and hub notes with zero disk reads.
+
+`replace_block` accepts either a single `oldText`/`newText` pair or `edits: Array<{ oldText, newText }>` (up to 25 non-overlapping edits) applied atomically against the original note content (`applyMultiBlockReplace`), rejecting ambiguous inputs and overlapping spans (`operation_conflict`). Multi-hunk calls generate full-file grouped hunks (`oldStartLine` omitted) so `InlineDiffController` renders every hunk under a single Accept/Reject approval and one atomic Undo snapshot in `ChangeHistory` (avoiding Ask-mode's per-file pending lock and unnecessary `edit_note` rewrites).
 
 `read_note` reads any vault file. Non-text files (`src/core/files.ts`) return a `FileToolResult`, which `McpToolServer` sends as an MCP image/resource block; the bytes never reach the UI or traces. `agy` passes small files straight to the model and offloads larger ones to its own session folder, where the model opens them with the built-in `read_file` (no permission request, no vault access). `agy` has no Office reader (its CLI falls back to shell scripts, which Antidian rejects), so `read_note` returns the text of Office documents itself (`src/core/office.ts`). `ChangeSetValidator` rejects text edits to these files.
 
@@ -140,7 +146,8 @@ In Ask mode the gate does not hold the MCP request open while the user decides: 
 
 - **Lock**: until decided, the gate refuses further writes to that file, so two pending changes never build on each other.
 - **Decision**: on Approve, the gate validates again (the note may have changed meanwhile) and applies; on Reject it discards. `onDecided` sends the final output to the tool row as a second `tool_end`, which enables Undo.
-- **Deciding in bulk**: with two or more changes waiting in a turn, `ThinkingStateView` shows an **Approve all** / **Reject all** bar under its rows. The commands `Approve all pending changes` and `Reject all pending changes` decide every waiting change in the view (`AntidianView.resolveAllPendingApprovals`). Each change is still validated again and applied on its own.
+- **Review queue & jump-to-next**: Whenever Ask-mode writes await approval (including across turns), `PendingChangesBarView` docks above the prompt bar with clickable file pills (`+add/-del` and `New`/`Move`/`Delete` tags), **Review next**, **Approve all**, and **Reject all**, and `ThinkingStateView` keeps settled turns with pending approvals expanded and badged (`N waiting approval`). `Jump to next pending change` (and **Review next**) cycles pending items using `src/core/transactions/pending-review.ts` and `InlineDiffController.revealPendingReview(path)` to open the note and scroll to its first inline diff hunk; pending `create_note`, `move_note`, disabled inline diff, or Reading-view targets expand and highlight the sidebar diff row instead.
+- **Deciding in bulk**: With two or more changes waiting in a turn, `ThinkingStateView` also shows an **Approve all** / **Reject all** bar under its rows. The commands `Approve all pending changes` and `Reject all pending changes` (and the docked bar buttons) decide every waiting change in the view (`AntidianView.resolveAllPendingApprovals`). Each change is still validated again and applied on its own.
 - **Reporting**: `MutationGate.takeReviewNotes()` reports each decision to the model once. `McpToolServer` appends it to the next tool result of the turn; otherwise `Agent.run` adds it, with the files still waiting, to the next turn's context.
 - **Lifetime**: an approval can outlast its turn. Leaving the session (new, load, fork, rewind) or closing the view rejects every pending approval, and `forgetDecisions()` drops unreported decisions. Stop rejects only the running turn's approvals.
 
@@ -163,6 +170,7 @@ Moves and deletes follow the same pipeline:
 - **Reconnecting**: When the CLI process goes away (crash, changed binary path or certificates, stuck cancel), the next request picks the open conversation up with `session/resume`, which has no replay. If that fails the user gets an error; the client never goes on in a new session, where the agent would have forgotten the conversation. `session/load` stays for opening stored sessions, because an interrupted answer is missing from the CLI's transcript.
 - **Local trace enrichment**: Because the CLI does not persist reasoning text, MCP tool outputs, durations, or per-turn usage, `TurnTraceRecorder` saves compacted per-turn traces locally and merges them on replay.
 - **Saving to a note**: `Save conversation to note` (command or sidebar button) writes the open conversation to the user's default folder for new notes and opens it. `buildConversationNote` (`src/core/sessions/export.ts`, pure) puts each prompt in a `[!question]` callout, keeps replies as Markdown, and lists the notes the turns used (`ThinkingStateView.notePaths()`: the active note, reads, and applied writes; rejected changes and deletions are left out). Only files that still exist are linked. Frontmatter holds `created` and `antidian-session`.
+- **Response-to-note actions**: Each assistant message footer provides **Insert into active note** (inserts raw Markdown at the active editor's cursor/selection via `editor.replaceSelection()` with native `Ctrl+Z` undo, resolving the most recent Markdown leaf even while the sidebar has focus) and **Create note** (creates a clean standalone note in `fileManager.getNewFileParent` using a heading/prompt-derived title with collision numbering and no injected frontmatter). Highlighting text inside an assistant response opens `ResponseQuotePopover` with **Quote | Insert**. Command palette commands `Insert last response into active note` and `Create note from last response` run the same helpers (`src/core/sessions/response-note.ts` and `src/obsidian/response-actions.ts`) against `AntidianView.getLastAgentResponse()`.
 - **Rewinding**: `Undo to before this message` reverts that turn's and later turns' changes and continues in a new session. When earlier turns remain, the new session is seeded with them like a fork (and recorded as one), so the agent still knows what stays on screen.
 - **Forking & organization**: Forked sessions preserve prior conversation context and store parent–child metadata, custom titles, pinned order, deleted IDs, and drawer width in plugin settings.
 

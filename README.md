@@ -34,13 +34,13 @@ Antidian runs the official **Antigravity CLI (`agy`)** in the background and giv
 ## Features
 
 - **Chat in the sidebar.** Ask about the open note, `@`-mention other notes, attach images, video, audio, or files, and pick the model and thinking level per conversation.
-- **Edits you review inline.** Proposed changes appear as a diff inside the note with **Accept** and **Reject**. Choose how much to trust the agent with three modes (see [Permission modes](#permission-modes)).
+- **Edits you review inline.** Proposed changes appear as a diff inside the note with **Accept** and **Reject** — including multi-hunk edits in one atomic approval — while a docked pending-changes bar lets you jump between waiting edits or decide them all. Choose how much to trust the agent with three modes (see [Permission modes](#permission-modes)).
 - **Undo any agent change.** Every applied change is recorded with a snapshot of the note before it, and can be rolled back from the **Agent changes** window, even after a restart.
-- **Vault-aware tools.** The agent searches, reads, edits, moves, and deletes notes through Obsidian itself: moves update links, and deletions follow your trash setting.
+- **Vault-aware tools.** The agent searches, reads, inspects links and backlinks, edits, moves, and deletes notes through Obsidian itself: moves update links, and deletions follow your trash setting.
 - **Slash commands and skills.** Everything `agy` offers shows up after `/`, and each command also appears in the command palette as `Antidian: Run /<name>`, so you can bind it to a hotkey. It runs on the selected text, if any.
 - **Your rules, per vault.** Describe how your vault is organized in `AGENTS.md` and the agent follows it in every conversation.
 - **Extensible with MCP.** Add your own MCP servers, or enable companion plugins that plug in automatically.
-- **Keep the conversation.** Save any conversation as a note, search past conversations, and undo a turn to try again.
+- **Keep the conversation.** Insert any response (or highlighted excerpt) into your active note, turn a response into a new note, save a full conversation as a note, search past conversations, and undo a turn to try again.
 
 <p align="center">
   <picture>
@@ -69,7 +69,7 @@ Up to 1.0.1 the plugin was listed as Anti-dian (id `anti-dian`). Obsidian treats
 
 ## Usage
 
-Type in the prompt bar at the bottom of the sidebar. Use `@` to mention a note or attach a file, and `/` for slash commands and skills. To send text from a note, select it and run `Antidian: Add selection to chat`, or right-click a selection, file, or group of files and choose **Add to Antidian**.
+Type in the prompt bar at the bottom of the sidebar. Use `@` to mention a note or attach a file, and `/` for slash commands and skills. To send text from a note, select it and run `Antidian: Add selection to chat`, or right-click a selection, file, or group of files and choose **Add to Antidian**. Below any assistant response, you can copy it, insert it into your active note, or create a new note from it — or highlight part of a reply to **Quote** it into chat or **Insert** the excerpt directly.
 
 ### Permission modes
 
@@ -90,9 +90,12 @@ In every mode, an edit is only applied if it targets a path inside your vault, t
 | `Antidian: Open sidebar` | Open the chat sidebar |
 | `Antidian: Add selection to chat` | Send the selected text, with its note and line range |
 | `Antidian: Accept pending inline diff change` / `Reject …` | Decide on the edit shown in the active note |
+| `Antidian: Jump to next pending change` | Open the next waiting file and scroll to its diff |
 | `Antidian: Approve all pending changes` / `Reject all …` | Decide on every waiting edit at once |
 | `Antidian: Undo last agent change` | Roll back the most recent applied change |
 | `Antidian: Show agent change history` | Open the **Agent changes** window |
+| `Antidian: Insert last response into active note` | Insert the latest assistant reply at the editor cursor |
+| `Antidian: Create note from last response` | Create a new note from the latest assistant reply |
 | `Antidian: Save conversation to note` | Write the current conversation into your vault |
 | `Antidian: Edit vault instructions` | Create or open `AGENTS.md` |
 | `Antidian: Run /<name>` | Run a slash command or skill, on the selection if any |
