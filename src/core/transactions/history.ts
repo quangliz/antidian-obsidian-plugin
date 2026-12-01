@@ -2,9 +2,34 @@ import type {
 	ChangeOperationType,
 	ChangeSet,
 	ChangeSetSnapshot,
+	DiffSummary,
 	FileSnapshot,
 	MoveSnapshot,
 } from '../types/changes';
+
+/**
+ * Fast deterministic 64-bit hex hash of text content (pure JS, no Node/Obsidian deps).
+ * Used to detect post-apply edits before undoing or redoing a ChangeSet.
+ */
+export function hashContent(content: string): string {
+	let h1 = 0xdeadbeef ^ content.length;
+	let h2 = 0x41c6ce57 ^ content.length;
+	for (let i = 0; i < content.length; i++) {
+		const ch = content.charCodeAt(i);
+		h1 = Math.imul(h1 ^ ch, 2654435761);
+		h2 = Math.imul(h2 ^ ch, 1597334677);
+	}
+	h1 =
+		Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+		Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+	h2 =
+		Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+		Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+	return (
+		(h2 >>> 0).toString(16).padStart(8, '0') +
+		(h1 >>> 0).toString(16).padStart(8, '0')
+	);
+}
 
 /** What an applied change did, for the history list. */
 export interface ChangeHistoryOperation {
@@ -19,8 +44,12 @@ export interface ChangeHistoryEntry {
 	operations: ChangeHistoryOperation[];
 	status: 'applied' | 'undone';
 	undoneAt?: number;
+	/** Optional aggregate line diff stats (+added / -removed). */
+	diffSummary?: DiffSummary;
 	/** Before-state for undo; dropped once undone, or when pruned to stay within the size limit. */
 	snapshot?: ChangeSetSnapshot;
+	/** State captured before undo so an undone change can be redone; dropped once redone or pruned. */
+	redoSnapshot?: ChangeSetSnapshot;
 }
 
 /** Where the history is kept between restarts (a file in the plugin folder). */
@@ -31,7 +60,7 @@ export interface ChangeHistoryStorage {
 
 export interface ChangeHistoryLimits {
 	maxEntries: number;
-	/** Total characters of before-state content kept for undo. */
+	/** Total characters of snapshot content (undo + redo) kept in history. */
 	maxSnapshotChars: number;
 }
 
@@ -57,6 +86,32 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const snapshotChars = (snapshot: ChangeSetSnapshot | undefined): number =>
 	snapshot?.files.reduce((sum, f) => sum + (f.content?.length ?? 0), 0) ?? 0;
 
+function parseAfterHashes(value: unknown): Record<string, string> | undefined {
+	if (!isRecord(value)) return undefined;
+	const out: Record<string, string> = {};
+	for (const [key, hash] of Object.entries(value)) {
+		if (typeof hash !== 'string') return undefined;
+		out[key] = hash;
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseDiffSummary(value: unknown): DiffSummary | undefined {
+	if (!isRecord(value)) return undefined;
+	const { added, removed } = value;
+	if (
+		typeof added !== 'number' ||
+		typeof removed !== 'number' ||
+		!Number.isFinite(added) ||
+		!Number.isFinite(removed) ||
+		added < 0 ||
+		removed < 0
+	) {
+		return undefined;
+	}
+	return { added: Math.floor(added), removed: Math.floor(removed) };
+}
+
 function parseSnapshot(value: unknown): ChangeSetSnapshot | undefined {
 	if (!isRecord(value) || typeof value.changeSetId !== 'string' || !Array.isArray(value.files)) {
 		return undefined;
@@ -65,14 +120,33 @@ function parseSnapshot(value: unknown): ChangeSetSnapshot | undefined {
 	for (const f of value.files) {
 		if (!isRecord(f) || typeof f.path !== 'string' || typeof f.existed !== 'boolean') return undefined;
 		if (f.content !== undefined && typeof f.content !== 'string') return undefined;
-		files.push({ path: f.path, existed: f.existed, content: f.content });
+		if (f.afterHash !== undefined && typeof f.afterHash !== 'string') return undefined;
+		if (f.afterExisted !== undefined && typeof f.afterExisted !== 'boolean') return undefined;
+		files.push({
+			path: f.path,
+			existed: f.existed,
+			content: f.content,
+			...(f.afterHash !== undefined ? { afterHash: f.afterHash } : {}),
+			...(f.afterExisted !== undefined ? { afterExisted: f.afterExisted } : {}),
+		});
 	}
 	const moves: MoveSnapshot[] = [];
 	if (value.moves !== undefined) {
 		if (!Array.isArray(value.moves)) return undefined;
 		for (const m of value.moves) {
 			if (!isRecord(m) || typeof m.from !== 'string' || typeof m.to !== 'string') return undefined;
-			moves.push({ from: m.from, to: m.to });
+			let afterHashes: Record<string, string> | undefined;
+			if (m.afterHashes !== undefined) {
+				afterHashes = parseAfterHashes(m.afterHashes);
+				if (afterHashes === undefined && (!isRecord(m.afterHashes) || Object.keys(m.afterHashes).length > 0)) {
+					return undefined;
+				}
+			}
+			moves.push({
+				from: m.from,
+				to: m.to,
+				...(afterHashes ? { afterHashes } : {}),
+			});
 		}
 	}
 	return {
@@ -105,22 +179,26 @@ export function parseHistoryEntries(data: unknown): ChangeHistoryEntry[] {
 			});
 		}
 		const snapshot = raw.status === 'applied' ? parseSnapshot(raw.snapshot) : undefined;
+		const redoSnapshot = raw.status === 'undone' ? parseSnapshot(raw.redoSnapshot) : undefined;
+		const diffSummary = parseDiffSummary(raw.diffSummary);
 		entries.push({
 			changeSetId: raw.changeSetId,
 			appliedAt: raw.appliedAt,
 			operations,
 			status: raw.status,
 			...(typeof raw.undoneAt === 'number' ? { undoneAt: raw.undoneAt } : {}),
+			...(diffSummary ? { diffSummary } : {}),
 			...(snapshot ? { snapshot } : {}),
+			...(redoSnapshot ? { redoSnapshot } : {}),
 		});
 	}
 	return entries.sort((a, b) => a.appliedAt - b.appliedAt);
 }
 
 /**
- * Applied agent changes with their before-state, so they can be undone after
- * Obsidian restarts. Keeps the newest `maxEntries`; past `maxSnapshotChars`,
- * the oldest entries lose their before-state (they stay listed, without undo).
+ * Applied agent changes with their before-state, so they can be undone (and redone)
+ * after Obsidian restarts. Keeps the newest `maxEntries`; past `maxSnapshotChars`,
+ * the oldest entries lose their snapshots (they stay listed, without undo/redo).
  */
 export class ChangeHistory {
 	/** Oldest first. */
@@ -154,7 +232,12 @@ export class ChangeHistory {
 		return this.loading;
 	}
 
-	record(changeSet: ChangeSet, snapshot: ChangeSetSnapshot, appliedAt = Date.now()): void {
+	record(
+		changeSet: ChangeSet,
+		snapshot: ChangeSetSnapshot,
+		appliedAt = Date.now(),
+		diffSummary?: DiffSummary,
+	): void {
 		this.entries = this.entries.filter((e) => e.changeSetId !== changeSet.id);
 		this.entries.push({
 			changeSetId: changeSet.id,
@@ -165,6 +248,7 @@ export class ChangeHistory {
 				...(op.type === 'move' ? { newPath: op.newPath } : {}),
 			})),
 			status: 'applied',
+			...(diffSummary ? { diffSummary } : {}),
 			snapshot,
 		});
 		this.prune();
@@ -175,12 +259,41 @@ export class ChangeHistory {
 		return this.entries.find((e) => e.changeSetId === changeSetId);
 	}
 
-	markUndone(changeSetId: string, undoneAt = Date.now()): void {
+	/** Marks an applied change as undone, optionally keeping a snapshot for Redo. */
+	markUndone(
+		changeSetId: string,
+		redoSnapshotOrUndoneAt?: ChangeSetSnapshot | number,
+		undoneAt?: number,
+	): void {
 		const entry = this.get(changeSetId);
 		if (!entry) return;
+		const redoSnapshot =
+			typeof redoSnapshotOrUndoneAt === 'number'
+				? undefined
+				: redoSnapshotOrUndoneAt;
+		const resolvedUndoneAt =
+			typeof redoSnapshotOrUndoneAt === 'number'
+				? redoSnapshotOrUndoneAt
+				: (undoneAt ?? Date.now());
 		entry.status = 'undone';
-		entry.undoneAt = undoneAt;
+		entry.undoneAt = resolvedUndoneAt;
 		delete entry.snapshot;
+		if (redoSnapshot) entry.redoSnapshot = redoSnapshot;
+		else delete entry.redoSnapshot;
+		this.prune();
+		this.changed();
+	}
+
+	/** Marks an undone change as re-applied, optionally storing a fresh snapshot for future Undo. */
+	markRedone(changeSetId: string, restoredSnapshot?: ChangeSetSnapshot): void {
+		const entry = this.get(changeSetId);
+		if (!entry) return;
+		entry.status = 'applied';
+		delete entry.undoneAt;
+		delete entry.redoSnapshot;
+		if (restoredSnapshot) entry.snapshot = restoredSnapshot;
+		else delete entry.snapshot;
+		this.prune();
 		this.changed();
 	}
 
@@ -189,6 +302,15 @@ export class ChangeHistory {
 		for (let i = this.entries.length - 1; i >= 0; i--) {
 			const entry = this.entries[i];
 			if (entry?.status === 'applied' && entry.snapshot) return entry.changeSetId;
+		}
+		return undefined;
+	}
+
+	/** The newest undone change that can still be redone. */
+	lastRedoable(): string | undefined {
+		for (let i = this.entries.length - 1; i >= 0; i--) {
+			const entry = this.entries[i];
+			if (entry?.status === 'undone' && entry.redoSnapshot) return entry.changeSetId;
 		}
 		return undefined;
 	}
@@ -217,12 +339,23 @@ export class ChangeHistory {
 		if (this.entries.length > this.limits.maxEntries) {
 			this.entries = this.entries.slice(this.entries.length - this.limits.maxEntries);
 		}
-		let total = this.entries.reduce((sum, e) => sum + snapshotChars(e.snapshot), 0);
+		let total = this.entries.reduce(
+			(sum, e) => sum + snapshotChars(e.snapshot) + snapshotChars(e.redoSnapshot),
+			0,
+		);
 		for (const entry of this.entries) {
 			if (total <= this.limits.maxSnapshotChars) break;
-			if (!entry.snapshot) continue;
-			total -= snapshotChars(entry.snapshot);
-			delete entry.snapshot;
+			const redoChars = snapshotChars(entry.redoSnapshot);
+			if (entry.redoSnapshot && redoChars > 0) {
+				total -= redoChars;
+				delete entry.redoSnapshot;
+			}
+			if (total <= this.limits.maxSnapshotChars) break;
+			const undoChars = snapshotChars(entry.snapshot);
+			if (entry.snapshot && undoChars > 0) {
+				total -= undoChars;
+				delete entry.snapshot;
+			}
 		}
 	}
 

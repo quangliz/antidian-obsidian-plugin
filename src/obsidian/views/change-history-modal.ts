@@ -86,11 +86,37 @@ export class ChangeHistoryModal extends Modal {
 			entry.status === 'undone' && entry.undoneAt
 				? `${formatTime(entry.appliedAt)} · undone ${formatTime(entry.undoneAt)}`
 				: formatTime(entry.appliedAt);
-		body.createDiv({ cls: 'antidian-history-meta', text: meta });
+		const metaEl = body.createDiv({ cls: 'antidian-history-meta' });
+		metaEl.createSpan({ text: meta });
+		if (
+			entry.diffSummary &&
+			(entry.diffSummary.added > 0 || entry.diffSummary.removed > 0)
+		) {
+			const stats = metaEl.createSpan({ cls: 'antidian-history-diff-stats' });
+			if (entry.diffSummary.added > 0) {
+				stats.createSpan({
+					cls: 'antidian-history-diff-add',
+					text: `+${entry.diffSummary.added}`,
+				});
+			}
+			if (entry.diffSummary.removed > 0) {
+				stats.createSpan({
+					cls: 'antidian-history-diff-del',
+					text: `-${entry.diffSummary.removed}`,
+				});
+			}
+		}
 
 		const actions = row.createDiv({ cls: 'antidian-history-actions' });
 		if (entry.status === 'undone') {
 			actions.createSpan({ cls: 'antidian-history-status', text: 'Undone' });
+			if (entry.redoSnapshot) {
+				new ButtonComponent(actions)
+					.setIcon('redo')
+					.setTooltip('Redo this change')
+					.setDisabled(this.busy.has(entry.changeSetId))
+					.onClick(() => void this.redo(entry));
+			}
 		} else if (!entry.snapshot) {
 			actions.createSpan({ cls: 'antidian-history-status', text: 'Too old to undo' });
 		} else {
@@ -123,21 +149,74 @@ export class ChangeHistoryModal extends Modal {
 	}
 
 	private async undo(entry: ChangeHistoryEntry): Promise<void> {
+		const check = await this.applicator.inspectRollback(entry.changeSetId);
+		const hasConflicts = check.conflicts.length > 0;
 		const confirmed = await confirmAction(this.app, {
-			title: 'Undo this change?',
-			message:
-				'This restores the affected files to how they were before this change. Later edits to them may be lost.',
-			cta: 'Undo',
+			title: hasConflicts ? 'Undo with newer edits?' : 'Undo this change?',
+			message: hasConflicts
+				? check.conflicts.length === 1
+					? 'This file changed after the agent edited it. Undoing will overwrite those newer changes.'
+					: `${check.conflicts.length} files changed after the agent edited them. Undoing will overwrite those newer changes.`
+				: 'This restores the affected files to how they were before this change. No newer edits were detected.',
+			details: hasConflicts ? check.conflicts.map((c) => c.message) : undefined,
+			cta: hasConflicts ? 'Undo anyway' : 'Undo',
 		});
 		if (!confirmed) return;
 		this.busy.add(entry.changeSetId);
 		this.render();
 		try {
-			const result = await this.applicator.rollback(entry.changeSetId);
-			if (result.success) new Notice('Change undone.');
-			else new Notice(`Undo failed: ${result.errors.join('; ') || 'unknown error'}`);
+			const result = await this.applicator.rollback(entry.changeSetId, {
+				force: hasConflicts,
+			});
+			if (result.success) {
+				new Notice('Change undone.');
+			} else if (result.conflicts && result.conflicts.length > 0) {
+				new Notice(
+					`Undo blocked: ${result.conflicts.map((c) => c.message).join('; ')}`,
+				);
+			} else {
+				new Notice(`Undo failed: ${result.errors.join('; ') || 'unknown error'}`);
+			}
 		} catch (err) {
 			new Notice(`Undo failed: ${err instanceof Error ? err.message : String(err)}`);
+		} finally {
+			this.busy.delete(entry.changeSetId);
+			this.render();
+		}
+	}
+
+	private async redo(entry: ChangeHistoryEntry): Promise<void> {
+		const check = await this.applicator.inspectRedo(entry.changeSetId);
+		const hasConflicts = check.conflicts.length > 0;
+		if (hasConflicts) {
+			const confirmed = await confirmAction(this.app, {
+				title: 'Redo with newer edits?',
+				message:
+					check.conflicts.length === 1
+						? 'This file changed after it was undone. Redoing will overwrite those newer changes.'
+						: `${check.conflicts.length} files changed after they were undone. Redoing will overwrite those newer changes.`,
+				details: check.conflicts.map((c) => c.message),
+				cta: 'Redo anyway',
+			});
+			if (!confirmed) return;
+		}
+		this.busy.add(entry.changeSetId);
+		this.render();
+		try {
+			const result = await this.applicator.redo(entry.changeSetId, {
+				force: hasConflicts,
+			});
+			if (result.success) {
+				new Notice('Change redone.');
+			} else if (result.conflicts && result.conflicts.length > 0) {
+				new Notice(
+					`Redo blocked: ${result.conflicts.map((c) => c.message).join('; ')}`,
+				);
+			} else {
+				new Notice(`Redo failed: ${result.errors.join('; ') || 'unknown error'}`);
+			}
+		} catch (err) {
+			new Notice(`Redo failed: ${err instanceof Error ? err.message : String(err)}`);
 		} finally {
 			this.busy.delete(entry.changeSetId);
 			this.render();

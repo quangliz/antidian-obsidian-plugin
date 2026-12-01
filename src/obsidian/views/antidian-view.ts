@@ -25,6 +25,7 @@ import {
 	type PendingReviewItem,
 } from '../../core/transactions/pending-review';
 import { ChangeHistoryModal } from './change-history-modal';
+import { confirmAction } from './confirm-action';
 import type { ConversationNoteInput } from '../../core/sessions/export';
 import { saveConversationNote } from '../conversation-note';
 import { createNoteFromResponse, insertTextIntoActiveNote } from '../response-actions';
@@ -1156,7 +1157,30 @@ export class AntidianView extends ItemView implements HoverParent {
 			hoverParent: this,
 			getShowRawToolData: () => this.plugin.settings.showRawToolData ?? false,
 			undoChange: async (changeSetId) => {
-				await this.plugin.applicator.rollback(changeSetId);
+				const check = await this.plugin.applicator.inspectRollback(changeSetId);
+				let force = false;
+				if (check.conflicts.length > 0) {
+					const count = check.conflicts.length;
+					const confirmed = await confirmAction(this.app, {
+						title: 'Undo with newer edits?',
+						message:
+							count === 1
+								? 'This file changed after the agent edited it. Undoing will overwrite those newer changes.'
+								: `${count} files changed after the agent edited them. Undoing will overwrite those newer changes.`,
+						details: check.conflicts.map((c) => c.message),
+						cta: 'Undo anyway',
+					});
+					if (!confirmed) {
+						throw new Error('Undo cancelled.');
+					}
+					force = true;
+				}
+				const result = await this.plugin.applicator.rollback(changeSetId, {
+					force,
+				});
+				if (!result.success) {
+					throw new Error(result.errors.join('; ') || 'unknown error');
+				}
 			},
 			onPendingApprovalsChange: () => this.refreshPendingChangesBar(),
 		});

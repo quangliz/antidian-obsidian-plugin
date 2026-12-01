@@ -29,6 +29,7 @@ import {
 	AppliedOperation,
 	ChangeSet,
 	ChangeSetSnapshot,
+	CurrentFileState,
 	FileSnapshot,
 	MoveSnapshot,
 	MutationService,
@@ -1059,6 +1060,24 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		};
 	}
 
+	async readCurrentFile(path: string): Promise<CurrentFileState> {
+		let file = this.app.vault.getAbstractFileByPath(path);
+		if (!(file instanceof TFile)) {
+			const norm = this.normalizePath(path);
+			if (norm !== path) {
+				file = this.app.vault.getAbstractFileByPath(norm);
+			}
+		}
+		if (!(file instanceof TFile)) {
+			return { exists: false };
+		}
+		if (binaryMimeForPath(file.path)) {
+			return { exists: true };
+		}
+		const content = await this.app.vault.read(file);
+		return { exists: true, content };
+	}
+
 	async rollback(snapshot: ChangeSetSnapshot): Promise<RollbackResult> {
 		const errors: string[] = [];
 		let restoredCount = 0;
@@ -1082,16 +1101,18 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			}
 		}
 		// Restoring the linking notes would point their links at a file that wasn't moved back.
-		if (errors.length > 0) return { success: false, restoredCount, errors };
+		if (errors.length > 0) {
+			return { success: false, rolledBack: false, restoredCount, errors };
+		}
 
 		for (const fileSnap of snapshot.files) {
 			try {
 				let file = this.app.vault.getAbstractFileByPath(fileSnap.path);
 				if (!(file instanceof TFile)) {
-					file = this.metadataAdapter.getFirstLinkpathDest(
-						fileSnap.path,
-						'',
-					);
+					const norm = this.normalizePath(fileSnap.path);
+					if (norm !== fileSnap.path) {
+						file = this.app.vault.getAbstractFileByPath(norm);
+					}
 				}
 
 				if (fileSnap.existed && fileSnap.content !== undefined) {
@@ -1112,8 +1133,10 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			}
 		}
 
+		const success = errors.length === 0;
 		return {
-			success: errors.length === 0,
+			success,
+			rolledBack: success,
 			restoredCount,
 			errors,
 		};

@@ -3893,8 +3893,47 @@ button.antidian-blocked-notice-continue {
 	font-size: var(--font-ui-smaller);
 }
 
+.antidian-history-meta {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.antidian-history-diff-stats {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	font-weight: 600;
+}
+
+.antidian-history-diff-add {
+	color: var(--color-green);
+}
+
+.antidian-history-diff-del {
+	color: var(--color-red);
+}
+
 .antidian-history-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
 	flex-shrink: 0;
+}
+
+.antidian-confirm-details {
+	margin: 8px 0 14px;
+	padding-left: 20px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.antidian-confirm-details li {
+	margin: 4px 0;
+	overflow-wrap: anywhere;
 }
 
 /* ── Docked Pending-Changes Review Bar ────────────────────────────────────── */

@@ -1,7 +1,11 @@
 import './ts-resolve.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChangeStagingManager } from '../src/core/transactions/index.ts';
+import {
+	ChangeSetApplicator,
+	ChangeStagingManager,
+	hashContent,
+} from '../src/core/transactions/index.ts';
 import { StagedVaultOverlay } from '../src/core/transactions/overlay.ts';
 import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
 import { ChangeSetDiffGenerator } from '../src/core/transactions/diff.ts';
@@ -210,4 +214,226 @@ test('gate applies a valid move in auto mode', async () => {
 	assert.equal(result.applied, true);
 	assert.equal(result._diff.newPath, 'Done/A.md');
 	assert.equal(applied[0].operations[0].type, 'move');
+});
+
+/** In-memory MutationService simulating Obsidian move (with link rewrites) and delete. */
+function createMoveDeleteMutationService(files, backlinks = {}) {
+	return {
+		async readCurrentFile(path) {
+			if (!files.has(path)) return { exists: false };
+			return { exists: true, content: files.get(path) };
+		},
+		async captureSnapshot(cs) {
+			const fileSnaps = [];
+			const moves = [];
+			const seen = new Set();
+			for (const op of cs.operations) {
+				if (op.type === 'move') {
+					moves.push({ from: op.path, to: op.newPath });
+					for (const linker of backlinks[op.path] ?? []) {
+						if (seen.has(linker) || !files.has(linker)) continue;
+						seen.add(linker);
+						fileSnaps.push({
+							path: linker,
+							existed: true,
+							content: files.get(linker),
+						});
+					}
+					continue;
+				}
+				if (seen.has(op.path)) continue;
+				seen.add(op.path);
+				fileSnaps.push({
+					path: op.path,
+					existed: files.has(op.path),
+					content: files.get(op.path),
+				});
+			}
+			return {
+				changeSetId: cs.id,
+				createdAt: Date.now(),
+				files: fileSnaps,
+				...(moves.length > 0 ? { moves } : {}),
+			};
+		},
+		async apply(cs) {
+			for (const op of cs.operations) {
+				if (op.type === 'move') {
+					const content = files.get(op.path);
+					files.delete(op.path);
+					files.set(op.newPath, content);
+					// Simulate Obsidian's FileManager.renameFile rewriting wikilinks in linking notes
+					const oldName = op.path.replace(/\.md$/, '');
+					const newName = op.newPath.replace(/\.md$/, '');
+					for (const linker of backlinks[op.path] ?? []) {
+						if (files.has(linker)) {
+							files.set(
+								linker,
+								files.get(linker).replaceAll(`[[${oldName}]]`, `[[${newName}]]`),
+							);
+						}
+					}
+				} else if (op.type === 'delete') {
+					files.delete(op.path);
+				}
+			}
+			return { id: cs.id, appliedAt: 2000, operations: [] };
+		},
+		async rollback(snap) {
+			const errors = [];
+			let restoredCount = 0;
+			for (const move of [...(snap.moves ?? [])].reverse()) {
+				if (!files.has(move.to)) {
+					errors.push(`"${move.to}" is no longer there`);
+					continue;
+				}
+				if (files.has(move.from)) {
+					errors.push(`a file already exists at "${move.from}"`);
+					continue;
+				}
+				const content = files.get(move.to);
+				files.delete(move.to);
+				files.set(move.from, content);
+				restoredCount++;
+			}
+			if (errors.length > 0) {
+				return { success: false, rolledBack: false, restoredCount, errors };
+			}
+			for (const f of snap.files) {
+				if (f.existed && f.content !== undefined) {
+					files.set(f.path, f.content);
+					restoredCount++;
+				} else if (!f.existed && files.has(f.path)) {
+					files.delete(f.path);
+					restoredCount++;
+				}
+			}
+			return { success: true, rolledBack: true, restoredCount, errors: [] };
+		},
+	};
+}
+
+test('move_note captures post-rename link hashes, detects conflicts, and supports undo/redo', async () => {
+	const files = new Map([
+		['Inbox/Idea.md', '# Idea\nOriginal body'],
+		['Index.md', 'See [[Inbox/Idea]] for details.'],
+	]);
+	const service = createMoveDeleteMutationService(files, {
+		'Inbox/Idea.md': ['Index.md'],
+	});
+	const applicator = new ChangeSetApplicator(service);
+
+	await applicator.apply({
+		id: 'cs-move',
+		createdAt: 1000,
+		status: 'staged',
+		operations: [{ type: 'move', path: 'Inbox/Idea.md', newPath: 'Projects/Idea.md' }],
+	});
+
+	assert.equal(files.has('Inbox/Idea.md'), false);
+	assert.equal(files.get('Projects/Idea.md'), '# Idea\nOriginal body');
+	assert.equal(files.get('Index.md'), 'See [[Projects/Idea]] for details.');
+
+	const snap = applicator.history.get('cs-move').snapshot;
+	const expectedLinkHash = hashContent('See [[Projects/Idea]] for details.');
+	assert.equal(snap.files[0].afterHash, expectedLinkHash);
+	assert.deepEqual(snap.moves[0].afterHashes, { 'Index.md': expectedLinkHash });
+
+	// Editing the moved note itself does NOT block move rollback (moving back preserves its edits)
+	files.set('Projects/Idea.md', '# Idea\nEdited after move');
+	assert.deepEqual(await applicator.inspectRollback('cs-move'), {
+		canRollback: true,
+		conflicts: [],
+	});
+
+	// Editing a linking note DOES flag a modified conflict
+	files.set('Index.md', 'See [[Projects/Idea]] and my manual note.');
+	let check = await applicator.inspectRollback('cs-move');
+	assert.equal(check.canRollback, false);
+	assert.deepEqual(
+		check.conflicts.map((c) => [c.path, c.reason]),
+		[['Index.md', 'modified']],
+	);
+	const blocked = await applicator.rollback('cs-move');
+	assert.equal(blocked.rolledBack, false);
+	assert.equal(files.has('Projects/Idea.md'), true);
+
+	// Restore linking note, then test missing target & occupied origin conflicts
+	files.set('Index.md', 'See [[Projects/Idea]] for details.');
+	files.delete('Projects/Idea.md');
+	files.set('Inbox/Idea.md', 'replacement file');
+	check = await applicator.inspectRollback('cs-move');
+	assert.equal(check.canRollback, false);
+	assert.deepEqual(
+		check.conflicts.map((c) => [c.path, c.reason]),
+		[
+			['Projects/Idea.md', 'move_target_missing'],
+			['Inbox/Idea.md', 'move_origin_occupied'],
+		],
+	);
+
+	// Restore clean post-move state -> undo moves file back and restores linking note
+	files.delete('Inbox/Idea.md');
+	files.set('Projects/Idea.md', '# Idea\nEdited after move');
+	const undone = await applicator.rollback('cs-move');
+	assert.equal(undone.success, true);
+	assert.equal(files.get('Inbox/Idea.md'), '# Idea\nEdited after move');
+	assert.equal(files.has('Projects/Idea.md'), false);
+	assert.equal(files.get('Index.md'), 'See [[Inbox/Idea]] for details.');
+
+	// Clean redo moves it forward again and restores rewritten links
+	assert.deepEqual(await applicator.inspectRedo('cs-move'), {
+		canRollback: true,
+		conflicts: [],
+	});
+	const redone = await applicator.redo('cs-move');
+	assert.equal(redone.success, true);
+	assert.equal(files.has('Inbox/Idea.md'), false);
+	assert.equal(files.get('Projects/Idea.md'), '# Idea\nEdited after move');
+	assert.equal(files.get('Index.md'), 'See [[Projects/Idea]] for details.');
+});
+
+test('delete_note detects recreated file on undo and modified file on redo', async () => {
+	const files = new Map([['Old.md', 'line 1\nline 2']]);
+	const applicator = new ChangeSetApplicator(createMoveDeleteMutationService(files));
+
+	await applicator.apply({
+		id: 'cs-del',
+		createdAt: 1000,
+		status: 'staged',
+		operations: [{ type: 'delete', path: 'Old.md' }],
+	});
+	assert.equal(files.has('Old.md'), false);
+	assert.deepEqual(applicator.history.get('cs-del').diffSummary, { added: 0, removed: 2 });
+
+	// User recreates Old.md -> inspectRollback flags recreated conflict
+	files.set('Old.md', 'brand new content');
+	const check = await applicator.inspectRollback('cs-del');
+	assert.equal(check.canRollback, false);
+	assert.equal(check.conflicts[0].reason, 'recreated');
+
+	const blocked = await applicator.rollback('cs-del');
+	assert.equal(blocked.rolledBack, false);
+	assert.equal(files.get('Old.md'), 'brand new content');
+
+	// Remove recreated file -> clean undo restores Old.md
+	files.delete('Old.md');
+	const undone = await applicator.rollback('cs-del');
+	assert.equal(undone.success, true);
+	assert.equal(files.get('Old.md'), 'line 1\nline 2');
+
+	// Editing the restored file blocks non-forced redo
+	files.set('Old.md', 'line 1\nline 2\nkeep this');
+	const redoCheck = await applicator.inspectRedo('cs-del');
+	assert.equal(redoCheck.canRollback, false);
+	assert.equal(redoCheck.conflicts[0].reason, 'modified');
+
+	const blockedRedo = await applicator.redo('cs-del');
+	assert.equal(blockedRedo.rolledBack, false);
+	assert.equal(files.get('Old.md'), 'line 1\nline 2\nkeep this');
+
+	// Forced redo deletes the file again
+	const forcedRedo = await applicator.redo('cs-del', { force: true });
+	assert.equal(forcedRedo.success, true);
+	assert.equal(files.has('Old.md'), false);
 });

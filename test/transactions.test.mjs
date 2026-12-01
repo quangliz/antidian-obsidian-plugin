@@ -1,7 +1,13 @@
 import './ts-resolve.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChangeStagingManager, MAX_MULTI_BLOCK_EDITS } from '../src/core/transactions/index.ts';
+import {
+	ChangeSetApplicator,
+	ChangeStagingManager,
+	MAX_MULTI_BLOCK_EDITS,
+	MutationGate,
+	hashContent,
+} from '../src/core/transactions/index.ts';
 import { StagedVaultOverlay } from '../src/core/transactions/overlay.ts';
 import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
 import { ChangeSetDiffGenerator } from '../src/core/transactions/diff.ts';
@@ -403,4 +409,90 @@ test('createReplaceBlockTool supports single and multi edits and rejects ambiguo
 		countBeforeInvalid,
 		'invalid calls must not stage operations',
 	);
+});
+
+test('MutationGate + ChangeSetApplicator records diffSummary, detects conflicts, and supports undo/redo', async () => {
+	const vault = createMemoryVault({
+		'Notes/Plan.md': '# Plan\n\nAlpha\nBeta\n',
+	});
+	const staging = new ChangeStagingManager();
+	const validator = new ChangeSetValidator(vault);
+	const diffGenerator = new ChangeSetDiffGenerator(vault);
+	const mutationService = {
+		async readCurrentFile(path) {
+			const norm = vault.normalizePath(path);
+			return vault.files.has(norm)
+				? { exists: true, content: vault.files.get(norm) }
+				: { exists: false };
+		},
+		async captureSnapshot(cs) {
+			return {
+				changeSetId: cs.id,
+				createdAt: Date.now(),
+				files: cs.operations.map((op) => {
+					const norm = vault.normalizePath(op.path);
+					return {
+						path: norm,
+						existed: vault.files.has(norm),
+						content: vault.files.get(norm),
+					};
+				}),
+			};
+		},
+		async apply(cs) {
+			for (const op of cs.operations) {
+				const norm = vault.normalizePath(op.path);
+				const prev = vault.files.get(norm) ?? '';
+				if (op.type === 'replace-block' && op.oldText && op.newText !== undefined) {
+					vault.files.set(norm, prev.replace(op.oldText, op.newText));
+				}
+			}
+			return { id: cs.id, appliedAt: 1000, operations: [] };
+		},
+		async rollback(snap) {
+			for (const f of snap.files) {
+				if (f.existed && f.content !== undefined) vault.files.set(f.path, f.content);
+				else vault.files.delete(f.path);
+			}
+			return { success: true, rolledBack: true, restoredCount: snap.files.length, errors: [] };
+		},
+	};
+	const applicator = new ChangeSetApplicator(mutationService, validator);
+	const gate = new MutationGate({ staging, validator, diffGenerator, applicator, vault });
+
+	staging.startTurn();
+	const tool = createReplaceBlockTool(staging);
+	const staged = await tool.execute({
+		path: 'Notes/Plan.md',
+		oldText: 'Alpha',
+		newText: 'Alpha Updated\nExtra Line',
+	});
+	const reviewed = await gate.review(
+		{ callId: 'c1', toolName: 'replace_block', toolArgs: {}, output: staged },
+		{ mode: 'auto' },
+	);
+	assert.equal(reviewed.applied, true);
+
+	const id = reviewed.appliedChangeSetId;
+	const entry = applicator.history.get(id);
+	assert.deepEqual(entry.diffSummary, { added: 2, removed: 1 });
+	assert.equal(
+		entry.snapshot.files[0].afterHash,
+		hashContent('# Plan\n\nAlpha Updated\nExtra Line\nBeta\n'),
+	);
+
+	// Manual drift blocks non-forced rollback
+	vault.files.set('Notes/Plan.md', '# Plan\n\nManual Edit\n');
+	const refused = await applicator.rollback(id);
+	assert.equal(refused.rolledBack, false);
+	assert.equal(refused.conflicts[0].reason, 'modified');
+
+	// Forced rollback + redo round-trip
+	const forced = await applicator.rollback(id, { force: true });
+	assert.equal(forced.success, true);
+	assert.equal(vault.files.get('Notes/Plan.md'), '# Plan\n\nAlpha\nBeta\n');
+
+	const redone = await applicator.redo(id);
+	assert.equal(redone.success, true);
+	assert.equal(vault.files.get('Notes/Plan.md'), '# Plan\n\nManual Edit\n');
 });

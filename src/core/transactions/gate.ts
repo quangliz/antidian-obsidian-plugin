@@ -211,7 +211,14 @@ export class MutationGate {
 		opts: MutationReviewOptions,
 	): Promise<Record<string, unknown>> {
 		try {
-			await this.deps.applicator.apply(single);
+			const diffSummary =
+				diff.additions > 0 || diff.deletions > 0
+					? { added: diff.additions, removed: diff.deletions }
+					: undefined;
+			await this.deps.applicator.apply(
+				single,
+				diffSummary ? { diffSummary } : undefined,
+			);
 		} catch (err) {
 			return {
 				staged: false,

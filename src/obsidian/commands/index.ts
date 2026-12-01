@@ -3,6 +3,7 @@ import type AntidianPlugin from '../../main';
 import { mediaMimeForName } from '../../core/files';
 import { ANTIDIAN_ICON } from '../icon';
 import { ChangeHistoryModal } from '../views/change-history-modal';
+import { confirmAction } from '../views/confirm-action';
 import { saveConversationNote } from '../conversation-note';
 import { createNoteFromResponse, insertTextIntoActiveNote } from '../response-actions';
 import { openVaultInstructions } from '../vault-instructions';
@@ -265,24 +266,50 @@ export function registerCommands(plugin: AntidianPlugin): void {
 				return false;
 			}
 			if (!checking) {
-				void plugin.applicator
-					.rollbackLast()
-					.then((res) => {
-						if (res?.result.success) {
-							new Notice('Reverted last agent change.');
-						} else if (res) {
-							new Notice(
-								`Undo failed: ${res.result.errors.join('; ') || 'unknown error'}`,
-							);
-						}
-					})
-					.catch((err) => {
-						new Notice(
-							`Undo failed: ${err instanceof Error ? err.message : String(err)}`,
-						);
-					});
+				void undoLastAgentChange(plugin);
 			}
 			return true;
 		},
 	});
+}
+
+async function undoLastAgentChange(plugin: AntidianPlugin): Promise<void> {
+	const id = plugin.applicator.getLastUndoableChangeSetId();
+	if (!id) return;
+
+	try {
+		const check = await plugin.applicator.inspectRollback(id);
+		let force = false;
+		if (check.conflicts.length > 0) {
+			const count = check.conflicts.length;
+			const confirmed = await confirmAction(plugin.app, {
+				title: 'Undo with newer edits?',
+				message:
+					count === 1
+						? 'This file changed after the agent edited it. Undoing will overwrite those newer changes.'
+						: `${count} files changed after the agent edited them. Undoing will overwrite those newer changes.`,
+				details: check.conflicts.map((c) => c.message),
+				cta: 'Undo anyway',
+			});
+			if (!confirmed) return;
+			force = true;
+		}
+
+		const result = await plugin.applicator.rollback(id, { force });
+		if (result.success) {
+			new Notice('Reverted last agent change.');
+		} else if (result.conflicts && result.conflicts.length > 0) {
+			new Notice(
+				`Undo blocked: ${result.conflicts.map((c) => c.message).join('; ')}`,
+			);
+		} else {
+			new Notice(
+				`Undo failed: ${result.errors.join('; ') || 'unknown error'}`,
+			);
+		}
+	} catch (err) {
+		new Notice(
+			`Undo failed: ${err instanceof Error ? err.message : String(err)}`,
+		);
+	}
 }

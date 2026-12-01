@@ -150,16 +150,27 @@ export interface AppliedChangeSet {
 	operations: AppliedOperation[];
 }
 
+export interface DiffSummary {
+	added: number;
+	removed: number;
+}
+
 export interface FileSnapshot {
 	path: string;
 	content?: string;
 	existed: boolean;
+	/** Deterministic hash of file content right after the change was applied. */
+	afterHash?: string;
+	/** Whether the file existed right after the change was applied (`false` for delete or undone create). */
+	afterExisted?: boolean;
 }
 
 /** A file moved by the change set; rollback moves it back before restoring `files`. */
 export interface MoveSnapshot {
 	from: string;
 	to: string;
+	/** Deterministic post-move content hashes keyed by vault path (e.g., link-rewritten notes). */
+	afterHashes?: Record<string, string>;
 }
 
 export interface ChangeSetSnapshot {
@@ -169,14 +180,47 @@ export interface ChangeSetSnapshot {
 	moves?: MoveSnapshot[];
 }
 
+export type RollbackConflictReason =
+	| 'modified'
+	| 'deleted'
+	| 'recreated'
+	| 'move_target_missing'
+	| 'move_origin_occupied';
+
+export interface RollbackConflict {
+	path: string;
+	reason: RollbackConflictReason;
+	message: string;
+}
+
+export interface RollbackCheckResult {
+	canRollback: boolean;
+	conflicts: RollbackConflict[];
+}
+
+export interface RollbackOptions {
+	force?: boolean;
+}
+
 export interface RollbackResult {
 	success: boolean;
+	/** False when blocked by conflicts (without `force: true`) or when restoration failed. */
+	rolledBack?: boolean;
 	restoredCount: number;
 	errors: string[];
+	conflicts?: RollbackConflict[];
+}
+
+export interface CurrentFileState {
+	exists: boolean;
+	/** Present for existing text files; omitted when missing or binary. */
+	content?: string;
 }
 
 export interface MutationService {
 	apply(changeSet: ChangeSet): Promise<AppliedChangeSet>;
 	captureSnapshot(changeSet: ChangeSet): Promise<ChangeSetSnapshot>;
 	rollback(snapshot: ChangeSetSnapshot): Promise<RollbackResult>;
+	/** Reads a file's current existence and text content for conflict checks and redo snapshots. */
+	readCurrentFile?(path: string): Promise<CurrentFileState>;
 }
