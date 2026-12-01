@@ -6,6 +6,7 @@ import { ChangeHistoryModal } from '../views/change-history-modal';
 import { saveConversationNote } from '../conversation-note';
 import { createNoteFromResponse, insertTextIntoActiveNote } from '../response-actions';
 import { openVaultInstructions } from '../vault-instructions';
+import { nextPermissionMode, permissionModeLabel } from '../views/mode-cycle';
 
 export function registerCommands(plugin: AntidianPlugin): void {
 	plugin.addCommand({
@@ -13,6 +14,57 @@ export function registerCommands(plugin: AntidianPlugin): void {
 		name: 'Open sidebar',
 		callback: () => {
 			void plugin.activateView();
+		},
+	});
+
+	plugin.addCommand({
+		id: 'new-conversation',
+		name: 'New conversation',
+		callback: () => {
+			void plugin.activateView().then((view) => {
+				view?.startNewSession();
+			});
+		},
+	});
+
+	plugin.addCommand({
+		id: 'search-conversations',
+		name: 'Search conversations',
+		callback: () => {
+			void plugin.activateView({ focusPrompt: false }).then((view) => {
+				view?.openSessionSearch();
+			});
+		},
+	});
+
+	plugin.addCommand({
+		id: 'cycle-permission-mode',
+		name: 'Cycle permission mode',
+		callback: () => {
+			const view = plugin.findView();
+			if (view) {
+				view.cyclePermissionMode();
+				return;
+			}
+			const next = nextPermissionMode(plugin.settings.permissionMode);
+			plugin.settings.permissionMode = next;
+			void plugin.saveSettings();
+			new Notice(`Permission mode: ${permissionModeLabel(next)}`, 1600);
+		},
+	});
+
+	plugin.addCommand({
+		id: 'toggle-active-note-context',
+		name: 'Toggle active note context',
+		callback: () => {
+			const view = plugin.findView();
+			if (view) {
+				view.toggleActiveNoteContext();
+				return;
+			}
+			void plugin.activateView({ focusPrompt: false }).then((opened) => {
+				opened?.toggleActiveNoteContext();
+			});
 		},
 	});
 

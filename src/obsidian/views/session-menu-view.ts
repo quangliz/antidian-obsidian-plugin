@@ -8,6 +8,7 @@ import {
 	buildSessionTree,
 	formatForkedTitle,
 	formatRelativeTime,
+	groupSessionTreeByRecency,
 	searchSessions,
 } from './session-format';
 import { MenuGlider } from './menu-glider';
@@ -81,6 +82,22 @@ export class SessionMenuController {
 	toggle(triggerEl: HTMLElement, opts: SessionDrawerOpenOptions = {}): void {
 		if (this.isOpen()) this.close();
 		else this.open(triggerEl, opts);
+	}
+
+	/** Opens the drawer with search focused, or focuses search if already open. */
+	openSearch(triggerEl: HTMLElement): void {
+		if (this.isOpen()) {
+			this.focusSearch();
+			return;
+		}
+		this.open(triggerEl, { search: true });
+	}
+
+	private focusSearch(): void {
+		if (!this.searchWrapEl || !this.searchEl) return;
+		this.searchWrapEl.removeClass('antidian-hidden');
+		this.searchEl.focus();
+		this.searchEl.select();
 	}
 
 	open(triggerEl: HTMLElement, opts: SessionDrawerOpenOptions = {}): void {
@@ -365,8 +382,15 @@ export class SessionMenuController {
 				? unpinned.slice(0, COLLAPSED_SESSION_COUNT)
 				: unpinned;
 
-			for (const root of visibleRoots) {
-				renderNode(root, 0);
+			const groups = groupSessionTreeByRecency(visibleRoots);
+			for (const group of groups) {
+				list.createDiv({
+					cls: 'antidian-session-group-label antidian-session-recency-label',
+					text: group.label,
+				});
+				for (const root of group.nodes) {
+					renderNode(root, 0);
+				}
 			}
 		}
 
@@ -709,6 +733,26 @@ export class SessionMenuController {
 
 	private onKeyDown(e: KeyboardEvent): void {
 		if (this.editingSessionId) return;
+		if (
+			e.key === '/' &&
+			!e.ctrlKey &&
+			!e.metaKey &&
+			!e.altKey &&
+			!e.isComposing
+		) {
+			const target = e.target as HTMLElement | null;
+			const tag = target?.tagName;
+			const isTypingTarget =
+				tag === 'INPUT' ||
+				tag === 'TEXTAREA' ||
+				Boolean(target?.isContentEditable);
+			if (!isTypingTarget) {
+				e.preventDefault();
+				e.stopPropagation();
+				this.focusSearch();
+				return;
+			}
+		}
 		if (e.key === 'Escape' && this.confirmDeleteSessionId) {
 			e.preventDefault();
 			e.stopPropagation();

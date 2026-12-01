@@ -205,7 +205,7 @@ export default class AntidianPlugin extends Plugin {
 		return view instanceof AntidianView ? view : null;
 	}
 
-	async activateView(): Promise<AntidianView | null> {
+	async activateView(options?: { focusPrompt?: boolean }): Promise<AntidianView | null> {
 		const { workspace } = this.app;
 		let leaf = workspace.getLeavesOfType(ANTIDIAN_VIEW_TYPE)[0];
 
@@ -222,7 +222,11 @@ export default class AntidianPlugin extends Plugin {
 
 		if (leaf) {
 			await workspace.revealLeaf(leaf);
-			return leaf.view instanceof AntidianView ? leaf.view : null;
+			const view = leaf.view instanceof AntidianView ? leaf.view : null;
+			if (options?.focusPrompt !== false) {
+				view?.focusPrompt();
+			}
+			return view;
 		}
 		return null;
 	}

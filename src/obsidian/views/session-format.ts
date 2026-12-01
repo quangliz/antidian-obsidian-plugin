@@ -415,3 +415,29 @@ export function buildSessionTree<T extends SessionLike>(
 
 	return roots;
 }
+
+export interface SessionTreeGroup<T extends SessionLike> {
+	label: string;
+	nodes: SessionTreeNode<T>[];
+}
+
+/**
+ * Buckets root session tree nodes into recency groups (`Today`, `Yesterday`,
+ * `Previous 7 days`, `Previous 30 days`, `Older`), reusing `groupSessionsByRecency`
+ * while keeping each root's fork subtree intact.
+ */
+export function groupSessionTreeByRecency<T extends SessionLike>(
+	roots: SessionTreeNode<T>[],
+	now: number = Date.now(),
+): SessionTreeGroup<T>[] {
+	const wrapped = roots.map((node) => ({
+		sessionId: node.session.sessionId,
+		title: node.session.title,
+		updatedAt: node.session.updatedAt,
+		node,
+	}));
+	return groupSessionsByRecency(wrapped, now).map((group) => ({
+		label: group.label,
+		nodes: group.sessions.map((item) => item.node),
+	}));
+}

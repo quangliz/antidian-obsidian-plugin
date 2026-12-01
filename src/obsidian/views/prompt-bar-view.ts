@@ -37,6 +37,7 @@ import {
 	segmentPrompt,
 } from './prompt-chips';
 import { formatSelectionBlock } from './user-message-format';
+import { nextPermissionMode, permissionModeLabel } from './mode-cycle';
 
 export interface SelectionSnippet {
 	text: string;
@@ -170,6 +171,7 @@ export class PromptBarView {
 	private permissionLabelEl!: HTMLElement;
 	private permissionMenu: Menu | null = null;
 	private permissionMenuHiddenAt = 0;
+	private permissionFlashTimer: number | null = null;
 	private onDocPointerDown = (e: PointerEvent): void => {
 		const target = e.target as HTMLElement;
 		if (
@@ -228,6 +230,10 @@ export class PromptBarView {
 		if (this.animFrameId !== null) {
 			window.cancelAnimationFrame(this.animFrameId);
 			this.animFrameId = null;
+		}
+		if (this.permissionFlashTimer !== null) {
+			window.clearTimeout(this.permissionFlashTimer);
+			this.permissionFlashTimer = null;
 		}
 		this.rootEl.doc.removeEventListener('pointerdown', this.onDocPointerDown);
 		this.closePlusMenu();
@@ -752,6 +758,22 @@ export class PromptBarView {
 				}
 			}
 
+			if (
+				e.key === 'Tab' &&
+				e.shiftKey &&
+				!e.ctrlKey &&
+				!e.metaKey &&
+				!e.altKey &&
+				!e.isComposing &&
+				!this.menuContainerEl &&
+				!this.contextMenuEl &&
+				!this.permissionMenu
+			) {
+				e.preventDefault();
+				this.cyclePermissionMode();
+				return;
+			}
+
 			if (e.key === 'Escape' && this.isSending) {
 				e.preventDefault();
 				this.callbacks.onCancel?.();
@@ -794,6 +816,32 @@ export class PromptBarView {
 		this.rootEl.doc.addEventListener('pointerdown', this.onDocPointerDown);
 	}
 
+	/** Cycles permission mode (Ask → Plan → Auto → Ask) with brief visual feedback. */
+	public cyclePermissionMode(): PermissionMode {
+		const next = nextPermissionMode(this.plugin.settings.permissionMode);
+		this.plugin.settings.permissionMode = next;
+		this.updatePermissionPill();
+		this.flashPermissionPill();
+		this.callbacks.onPermissionChange(next);
+		new Notice(`Permission mode: ${permissionModeLabel(next)}`, 1600);
+		return next;
+	}
+
+	private flashPermissionPill(): void {
+		if (!this.permissionPillEl) return;
+		if (this.permissionFlashTimer !== null) {
+			window.clearTimeout(this.permissionFlashTimer);
+		}
+		this.permissionPillEl.removeClass('is-mode-flash');
+		// Force reflow only when restarting an in-flight flash.
+		void this.permissionPillEl.offsetWidth;
+		this.permissionPillEl.addClass('is-mode-flash');
+		this.permissionFlashTimer = window.setTimeout(() => {
+			this.permissionPillEl?.removeClass('is-mode-flash');
+			this.permissionFlashTimer = null;
+		}, 480);
+	}
+
 	private updatePermissionPill(): void {
 		const mode = this.plugin.settings.permissionMode ?? 'ask';
 		const option = PERMISSION_MODES.find((o) => o.value === mode) ?? PERMISSION_MODES[0];
@@ -804,6 +852,9 @@ export class PromptBarView {
 		if (this.permissionIconEl) {
 			this.permissionIconEl.empty();
 			setIcon(this.permissionIconEl, option.icon);
+		}
+		if (this.permissionPillEl) {
+			setTooltip(this.permissionPillEl, `${option.label} mode (Shift+Tab to cycle)`);
 		}
 	}
 
@@ -960,11 +1011,17 @@ export class PromptBarView {
 		}));
 	}
 
-	private toggleActiveNote(): void {
+	/** Toggles active note inclusion; returns new state, or null if no active note exists. */
+	public toggleActiveNoteContext(): boolean | null {
 		const ctx = this.callbacks.getActiveContext();
-		if (!ctx.activeFile) return;
+		if (!ctx.activeFile) return null;
 		this.includeActiveNote = !this.includeActiveNote;
 		this.updateActiveNotePill(ctx);
+		return this.includeActiveNote;
+	}
+
+	private toggleActiveNote(): void {
+		this.toggleActiveNoteContext();
 	}
 
 	/* ------------------------------------------------------------- */

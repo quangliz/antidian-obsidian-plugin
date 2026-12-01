@@ -10,6 +10,7 @@ import {
 	setTooltip,
 } from 'obsidian';
 import type AntidianPlugin from '../../main';
+import type { PermissionMode } from '../../settings';
 import {
 	ActiveContext,
 	ContextService,
@@ -36,6 +37,8 @@ import {
 import { ModelMenuController } from './model-menu-view';
 import { SessionMenuController } from './session-menu-view';
 import { StreamRenderLoop } from './stream-render-loop';
+import { ScrollAnchor, type ScrollMetrics } from './scroll-anchor';
+import { nextPermissionMode } from './mode-cycle';
 import {
 	detectSentChips,
 	parseUserMessage,
@@ -95,6 +98,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	private signInView: SignInView | null = null;
 	private modelMenuController: ModelMenuController;
 	private sessionMenu: SessionMenuController | null = null;
+	private sessionSearchBtnEl: HTMLElement | null = null;
 	private sessionTitleEl: HTMLElement | null = null;
 	/** Session being loaded; its title is shown until the CLI confirms the switch. */
 	private loadingSession: AcpSessionSummary | null = null;
@@ -125,6 +129,9 @@ export class AntidianView extends ItemView implements HoverParent {
 	private topNavEl: HTMLElement | null = null;
 	private centerContainerEl: HTMLElement | null = null;
 	private messagesEl: HTMLElement | null = null;
+	private jumpToLatestBtnEl: HTMLButtonElement | null = null;
+	private scrollAnchor = new ScrollAnchor();
+	private messagesResizeObserver: ResizeObserver | null = null;
 
 	private history: Message[] = [];
 	private isRunning = false;
@@ -196,6 +203,51 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	public async addFilesToPrompt(files: TFile[]): Promise<void> {
 		await this.promptBar?.addVaultFiles(files);
+	}
+
+	/** Focuses the prompt composer, unless the sign-in screen is currently shown. */
+	public focusPrompt(): void {
+		if (
+			!this.rootEl ||
+			(this.rootEl.hasClass('is-empty-session') &&
+				this.rootEl.hasClass('needs-sign-in'))
+		) {
+			return;
+		}
+		this.promptBar?.focus();
+	}
+
+	/** Opens the conversation drawer with search focused. */
+	public openSessionSearch(): void {
+		if (!this.sessionMenu || !this.sessionSearchBtnEl) return;
+		this.modelMenuController.closeMenu();
+		this.sessionMenu.openSearch(this.sessionSearchBtnEl);
+	}
+
+	/** Cycles permission mode (Ask → Plan → Auto → Ask). */
+	public cyclePermissionMode(): PermissionMode {
+		if (this.promptBar) {
+			return this.promptBar.cyclePermissionMode();
+		}
+		const next = nextPermissionMode(this.plugin.settings.permissionMode);
+		this.plugin.settings.permissionMode = next;
+		void this.plugin.saveSettings();
+		return next;
+	}
+
+	/** Toggles active note inclusion in turn context. */
+	public toggleActiveNoteContext(): boolean | null {
+		const included = this.promptBar?.toggleActiveNoteContext() ?? null;
+		if (included === null) {
+			new Notice('No active note to toggle.');
+		} else {
+			new Notice(
+				included
+					? 'Active note included in context.'
+					: 'Active note excluded from context.',
+			);
+		}
+		return included;
 	}
 
 	async onOpen(): Promise<void> {
@@ -276,6 +328,11 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.unsubscribeConnection?.();
 		this.unsubscribeConnection = null;
 		this.sessionMenu?.close();
+		this.sessionSearchBtnEl = null;
+		this.messagesResizeObserver?.disconnect();
+		this.messagesResizeObserver = null;
+		this.scrollAnchor.reset();
+		this.jumpToLatestBtnEl = null;
 		this.responseQuotePopover?.destroy();
 		this.responseQuotePopover = null;
 		this.promptBar?.destroy();
@@ -337,7 +394,11 @@ export class AntidianView extends ItemView implements HoverParent {
 			return btn;
 		};
 		addDrawerButton('panel-left', `Conversations in ${vaultName}`, false);
-		addDrawerButton('search', 'Search conversations', true);
+		this.sessionSearchBtnEl = addDrawerButton(
+			'search',
+			'Search conversations',
+			true,
+		);
 
 		this.sessionTitleEl = this.topNavEl.createSpan({ cls: 'antidian-nav-title' });
 		this.updateSessionTitle();
@@ -531,7 +592,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			if (myToken === this.turnToken) {
 				this.loadingSession = null;
 				this.updateSessionTitle();
-				this.promptBar?.focus();
+				this.focusPrompt();
 			}
 		}
 	}
@@ -651,7 +712,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				});
 			}
 		}
-		this.scrollToBottom();
+		this.scrollToBottom({ force: true });
 	}
 
 	/** Rebuilds a stored turn's reasoning and tool trace with the live trace view. */
@@ -694,6 +755,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.lastReviewedCallId = null;
 		this.pendingChangesBar?.clear();
 		this.messagesEl?.empty();
+		this.scrollAnchor.reset();
+		this.updateJumpToLatestVisibility();
 	}
 
 	/** Pick a fresh empty-state greeting (time-of-day aware). */
@@ -742,6 +805,24 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.messagesEl = this.rootEl.createDiv({
 			cls: 'antidian-messages',
 		});
+		this.registerDomEvent(this.messagesEl, 'scroll', () => {
+			if (!this.messagesEl) return;
+			this.scrollAnchor.handleScroll(this.readScrollMetrics());
+			this.updateJumpToLatestVisibility();
+		});
+		if (typeof ResizeObserver !== 'undefined') {
+			this.messagesResizeObserver = new ResizeObserver(() => {
+				if (!this.messagesEl || this.rootEl?.hasClass('is-empty-session')) {
+					return;
+				}
+				if (this.scrollAnchor.isSticky()) {
+					this.scrollToBottom();
+				} else {
+					this.updateJumpToLatestVisibility();
+				}
+			});
+			this.messagesResizeObserver.observe(this.messagesEl);
+		}
 		// Wikilinks in rendered answers and thoughts open notes like in the editor.
 		registerInternalLinkHandlers(this, this.app, this.messagesEl, () => '', this);
 		this.responseQuotePopover = new ResponseQuotePopover(
@@ -759,6 +840,25 @@ export class AntidianView extends ItemView implements HoverParent {
 
 		this.centerContainerEl = this.rootEl.createDiv({
 			cls: 'antidian-center-card-container',
+		});
+
+		this.jumpToLatestBtnEl = this.centerContainerEl.createEl('button', {
+			cls: 'antidian-jump-to-latest',
+			attr: {
+				type: 'button',
+				'aria-label': 'Jump to latest',
+				'aria-hidden': 'true',
+				tabindex: '-1',
+			},
+		});
+		const jumpIcon = this.jumpToLatestBtnEl.createSpan({
+			cls: 'antidian-jump-to-latest-icon',
+		});
+		setIcon(jumpIcon, 'arrow-down');
+		this.jumpToLatestBtnEl.createSpan({ text: 'Jump to latest' });
+		this.jumpToLatestBtnEl.addEventListener('click', (e) => {
+			e.stopPropagation();
+			this.jumpToLatest();
 		});
 
 		// Empty-state hero above the prompt bar (hidden once a chat starts).
@@ -963,7 +1063,9 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.agent.cancel();
 	}
 
-	private startNewSession(): void {
+	public startNewSession(): void {
+		this.sessionMenu?.close();
+		this.modelMenuController.closeMenu();
 		this.turnToken++;
 		if (this.isRunning) {
 			this.handleCancel();
@@ -980,8 +1082,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.updateSessionTitle();
 		this.promptBar?.clearStagedMedia();
 		this.promptBar?.setText('');
-		this.promptBar?.focus();
 		this.resetEmptyState();
+		this.focusPrompt();
 	}
 
 	private async connect(): Promise<void> {
@@ -1042,7 +1144,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			onUndo: () => void this.undoFromTurn(turnRecord),
 		});
 
-		this.scrollToBottom();
+		this.scrollToBottom({ force: true });
 
 		const agentMsg = this.messagesEl.createDiv({
 			cls: 'antidian-message antidian-message-agent',
@@ -1175,6 +1277,9 @@ export class AntidianView extends ItemView implements HoverParent {
 						}
 					} else {
 						thinkingState.handleStep(step);
+						if (step.type !== 'thought_delta') {
+							this.scrollToBottom();
+						}
 					}
 				},
 				mediaToSend.length > 0 ? mediaToSend : undefined,
@@ -1726,8 +1831,8 @@ export class AntidianView extends ItemView implements HoverParent {
 			divider.createSpan({ text: 'Forked into new conversation' });
 		}
 
-		this.promptBar?.focus();
-		this.scrollToBottom();
+		this.focusPrompt();
+		this.scrollToBottom({ force: true });
 		new Notice('Forked into a new conversation.');
 	}
 
@@ -1837,9 +1942,59 @@ export class AntidianView extends ItemView implements HoverParent {
 		return footer;
 	}
 
-	private scrollToBottom(): void {
-		if (this.messagesEl) {
-			this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+	private readScrollMetrics(): ScrollMetrics {
+		const el = this.messagesEl;
+		if (!el) {
+			return { scrollTop: 0, clientHeight: 0, scrollHeight: 0 };
 		}
+		return {
+			scrollTop: el.scrollTop,
+			clientHeight: el.clientHeight,
+			scrollHeight: el.scrollHeight,
+		};
+	}
+
+	private updateJumpToLatestVisibility(): void {
+		const btn = this.jumpToLatestBtnEl;
+		if (!btn) return;
+		const visible =
+			Boolean(this.messagesEl) &&
+			!this.rootEl?.hasClass('is-empty-session') &&
+			this.scrollAnchor.shouldShowJumpButton(this.readScrollMetrics());
+		btn.toggleClass('is-visible', visible);
+		btn.setAttribute('aria-hidden', String(!visible));
+		btn.setAttribute('tabindex', visible ? '0' : '-1');
+	}
+
+	private jumpToLatest(): void {
+		const el = this.messagesEl;
+		if (!el) return;
+		const reducedMotion = el.win.matchMedia(
+			'(prefers-reduced-motion: reduce)',
+		).matches;
+		this.scrollAnchor.beginProgrammaticScroll(
+			this.readScrollMetrics(),
+			reducedMotion ? 'instant' : 'smooth',
+		);
+		this.updateJumpToLatestVisibility();
+		el.scrollTo({
+			top: el.scrollHeight,
+			behavior: reducedMotion ? 'auto' : 'smooth',
+		});
+	}
+
+	private scrollToBottom(options?: { force?: boolean }): void {
+		const el = this.messagesEl;
+		if (!el) return;
+		if (!options?.force && !this.scrollAnchor.isSticky()) {
+			this.updateJumpToLatestVisibility();
+			return;
+		}
+		el.scrollTop = el.scrollHeight;
+		this.scrollAnchor.beginProgrammaticScroll(
+			this.readScrollMetrics(),
+			'instant',
+		);
+		this.updateJumpToLatestVisibility();
 	}
 }

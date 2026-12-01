@@ -13,8 +13,10 @@ import {
 	parseSessionList,
 } from '../src/core/models/antigravity-acp.ts';
 import {
+	buildSessionTree,
 	filterSessions,
 	formatRelativeTime,
+	groupSessionTreeByRecency,
 	groupSessionsByRecency,
 	searchSessions,
 } from '../src/obsidian/views/session-format.ts';
@@ -825,4 +827,47 @@ test('image-only turns keep their own user message when a session is reopened', 
 	} finally {
 		fs.rmSync(tmpHome, { recursive: true, force: true });
 	}
+});
+
+test('groupSessionTreeByRecency buckets root nodes into all recency groups while preserving fork subtrees', () => {
+	const now = new Date(2026, 10, 24, 15, 0, 0).getTime();
+	const iso = (ms) => new Date(ms).toISOString();
+	const day = 24 * 60 * 60 * 1000;
+
+	const sessions = [
+		// Child updated today, forked from a root updated 12 days ago.
+		{ sessionId: 'child-today', title: 'Child fork', updatedAt: iso(now - 2 * 60_000) },
+		{ sessionId: 'today-1', title: 'Today note', updatedAt: iso(now - 10 * 60_000) },
+		{ sessionId: 'yesterday-1', title: 'Yesterday chat', updatedAt: iso(now - 20 * 3_600_000) },
+		{ sessionId: 'week-1', title: 'Week chat', updatedAt: iso(now - 4 * day) },
+		{ sessionId: 'month-1', title: 'Month parent', updatedAt: iso(now - 12 * day) },
+		{ sessionId: 'older-1', title: 'Older chat', updatedAt: iso(now - 45 * day) },
+		{ sessionId: 'no-date', title: 'Missing timestamp' },
+	];
+	const forks = {
+		'child-today': { parentId: 'month-1', title: 'Month parent (fork)' },
+	};
+
+	const tree = buildSessionTree(sessions, forks);
+	const groups = groupSessionTreeByRecency(tree, now);
+
+	assert.deepEqual(
+		groups.map((g) => [g.label, g.nodes.map((n) => n.session.sessionId)]),
+		[
+			['Today', ['today-1']],
+			['Yesterday', ['yesterday-1']],
+			['Previous 7 days', ['week-1']],
+			['Previous 30 days', ['month-1']],
+			['Older', ['older-1', 'no-date']],
+		],
+	);
+
+	// Fork subtree stays intact under its parent root node.
+	const monthGroup = groups.find((g) => g.label === 'Previous 30 days');
+	assert.equal(monthGroup.nodes[0].children.length, 1);
+	assert.equal(monthGroup.nodes[0].children[0].session.sessionId, 'child-today');
+	assert.equal(monthGroup.nodes[0].children[0].displayTitle, 'Child fork (fork)');
+
+	// Empty input returns empty groups.
+	assert.deepEqual(groupSessionTreeByRecency([], now), []);
 });

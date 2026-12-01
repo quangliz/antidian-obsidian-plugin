@@ -518,6 +518,7 @@ button.antidian-session-drawer-close:hover {
 }
 
 .antidian-sidebar-container.has-chat .antidian-center-card-container {
+	position: relative;
 	flex-shrink: 0;
 	width: 100%;
 }
@@ -4110,5 +4111,101 @@ button.antidian-pending-pill.is-active {
 @media (prefers-reduced-motion: reduce) {
 	.antidian-pending-bar {
 		animation: none;
+	}
+}
+
+/* ── Smart Sticky Scroll ("Jump to latest") ───────────────────────────────── */
+
+button.antidian-jump-to-latest {
+	position: absolute;
+	left: 50%;
+	bottom: calc(100% + 10px);
+	z-index: 15;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 28px;
+	padding: 0 11px 0 9px;
+	border-radius: 999px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	box-shadow: var(--shadow-s);
+	color: var(--text-normal);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	user-select: none;
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+	transform: translate(-50%, 6px);
+	transition:
+		opacity 150ms ease,
+		transform 150ms cubic-bezier(0.23, 1, 0.32, 1),
+		visibility 150ms ease,
+		background-color 120ms ease,
+		border-color 120ms ease;
+}
+
+button.antidian-jump-to-latest.is-visible {
+	opacity: 1;
+	visibility: visible;
+	pointer-events: auto;
+	transform: translate(-50%, 0);
+}
+
+button.antidian-jump-to-latest:hover {
+	background: var(--background-modifier-hover);
+	border-color: var(--background-modifier-border-hover, var(--background-modifier-border));
+}
+
+button.antidian-jump-to-latest:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus), var(--shadow-s);
+}
+
+.antidian-jump-to-latest-icon {
+	display: inline-flex;
+	align-items: center;
+	color: var(--text-muted);
+	--icon-size: 13px;
+}
+
+.antidian-sidebar-container.is-empty-session button.antidian-jump-to-latest {
+	display: none;
+}
+
+/* ── Permission Mode Cycle Feedback ───────────────────────────────────────── */
+
+.antidian-promptbar-permission-pill.is-mode-flash {
+	background: color-mix(in srgb, var(--interactive-accent) 18%, var(--background-secondary));
+	color: var(--text-normal);
+}
+
+.antidian-promptbar-permission-pill.is-mode-flash .antidian-promptbar-model-name,
+.antidian-promptbar-permission-pill.is-mode-flash .antidian-promptbar-perm-icon {
+	color: var(--text-accent);
+}
+
+/* ── Session Drawer Recency Headers ───────────────────────────────────────── */
+
+.antidian-session-group-label.antidian-session-recency-label {
+	padding: 8px 8px 3px 30px;
+	font-size: 11px;
+	font-weight: var(--font-medium);
+	color: var(--text-faint);
+	letter-spacing: 0.01em;
+}
+
+.antidian-session-folder + .antidian-session-group-label.antidian-session-recency-label {
+	padding-top: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	button.antidian-jump-to-latest {
+		transition: none;
+		transform: translate(-50%, 0);
 	}
 }
