@@ -8,7 +8,10 @@ import * as path from 'path';
 import { pipeline } from 'stream/promises';
 import { setTimeout as delay } from 'timers/promises';
 import { promisify } from 'util';
-import { loadTrustedCaCertificates } from './agy-diagnostics';
+import {
+	buildAgySecurityEnv,
+	loadTrustedCaCertificates,
+} from './agy-diagnostics';
 
 const execFileAsync = promisify(execFile);
 
@@ -1207,6 +1210,173 @@ export async function checkAndStageAgyUpdate(
 		return {
 			status: 'error',
 			error: err instanceof Error ? err.message : String(err),
+		};
+	}
+}
+
+export type ExecFileRunner = (
+	file: string,
+	args: string[],
+	options: { timeout: number; env?: NodeJS.ProcessEnv },
+) => Promise<{ stdout: string; stderr: string }>;
+
+export interface UpdateSystemAgyCliOptions {
+	caCertificates?: string;
+	onProgress?: (progress: BinaryDownloadProgress) => void;
+	/** Injectable process runner for unit tests. */
+	execFile?: ExecFileRunner;
+}
+
+export interface SystemCliUpdateResult {
+	status: 'updated' | 'up_to_date' | 'error';
+	previousVersion?: string;
+	version?: string;
+	error?: string;
+}
+
+const VERSION_PROBE_TIMEOUT_MS = 5_000;
+const SEMVER_RE = /\bv?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/;
+const UP_TO_DATE_OUTPUT_RE =
+	/\b(?:up[\s-]to[\s-]date|already\s+(?:on|at)\s+(?:the\s+)?latest|no\s+updates?\s+available)\b/i;
+const PERMISSION_ERROR_RE =
+	/\b(?:EACCES|EPERM|EROFS|permission denied|read-only file system|access is denied)\b/i;
+
+const defaultExecFileRunner: ExecFileRunner = async (file, args, options) => {
+	const result = await execFileAsync(file, args, {
+		timeout: options.timeout,
+		env: options.env,
+		windowsHide: true,
+	});
+	return {
+		stdout: String(result.stdout ?? ''),
+		stderr: String(result.stderr ?? ''),
+	};
+};
+
+/** Extracts a semver string from `agy --version` or update output. */
+export function parseAgyVersionOutput(output: string): string | null {
+	const match = output.match(SEMVER_RE);
+	return match?.[1] ?? null;
+}
+
+/**
+ * Reads the installed `agy` version, preferring the managed sidecar and
+ * falling back to `<binaryPath> --version` for system/custom CLIs.
+ */
+export async function readAgyBinaryVersion(
+	binaryPath: string,
+	options: { execFile?: ExecFileRunner } = {},
+): Promise<string | null> {
+	const sidecar = await readValidBinarySidecar(binaryPath);
+	if (sidecar?.version) {
+		return sidecar.version;
+	}
+	const run = options.execFile ?? defaultExecFileRunner;
+	try {
+		const { stdout, stderr } = await run(binaryPath, ['--version'], {
+			timeout: VERSION_PROBE_TIMEOUT_MS,
+		});
+		return parseAgyVersionOutput(`${stdout}\n${stderr}`);
+	} catch {
+		return null;
+	}
+}
+
+function formatExecErrorMessage(err: unknown): string {
+	if (err && typeof err === 'object') {
+		const record = err as {
+			stderr?: unknown;
+			stdout?: unknown;
+			message?: unknown;
+		};
+		const stderr = typeof record.stderr === 'string' ? record.stderr.trim() : '';
+		const stdout = typeof record.stdout === 'string' ? record.stdout.trim() : '';
+		const detail = stderr || stdout;
+		if (detail) {
+			const firstMeaningfulLine =
+				detail
+					.split(/\r?\n/)
+					.map((line) => line.trim())
+					.find((line) => line.length > 0) ?? detail;
+			return firstMeaningfulLine;
+		}
+		if (typeof record.message === 'string' && record.message.trim()) {
+			return record.message.trim();
+		}
+	}
+	return String(err);
+}
+
+/**
+ * Updates a system-installed `agy` CLI by running `<binaryPath> update`.
+ * Intended for explicit user-triggered updates (never background auto-updates).
+ */
+export async function updateSystemAgyCli(
+	binaryPath: string,
+	options: UpdateSystemAgyCliOptions = {},
+): Promise<SystemCliUpdateResult> {
+	const run = options.execFile ?? defaultExecFileRunner;
+	const previousVersion =
+		(await readAgyBinaryVersion(binaryPath, { execFile: run })) ?? undefined;
+
+	options.onProgress?.({
+		phase: 'downloading',
+		message: 'Updating system CLI (running agy update)...',
+	});
+
+	const env = buildAgySecurityEnv(process.env, {
+		caCertificates: options.caCertificates,
+	});
+	try {
+		const { stdout, stderr } = await run(binaryPath, ['update'], {
+			timeout: DOWNLOAD_TIMEOUT_MS,
+			env,
+		});
+		const combinedOutput = `${stdout}\n${stderr}`;
+		const nextVersion =
+			(await readAgyBinaryVersion(binaryPath, { execFile: run })) ??
+			parseAgyVersionOutput(combinedOutput) ??
+			previousVersion;
+
+		if (
+			previousVersion &&
+			nextVersion &&
+			compareSemver(nextVersion, previousVersion) > 0
+		) {
+			return {
+				status: 'updated',
+				previousVersion,
+				version: nextVersion,
+			};
+		}
+
+		if (
+			(previousVersion &&
+				nextVersion &&
+				compareSemver(nextVersion, previousVersion) === 0) ||
+			UP_TO_DATE_OUTPUT_RE.test(combinedOutput)
+		) {
+			return {
+				status: 'up_to_date',
+				previousVersion,
+				version: nextVersion,
+			};
+		}
+
+		return {
+			status: 'updated',
+			previousVersion,
+			version: nextVersion,
+		};
+	} catch (err) {
+		const rawMessage = formatExecErrorMessage(err);
+		const error = PERMISSION_ERROR_RE.test(rawMessage)
+			? `${rawMessage}. Try running \`agy update\` in your terminal (or update via your package manager).`
+			: rawMessage;
+		return {
+			status: 'error',
+			previousVersion,
+			error,
 		};
 	}
 }

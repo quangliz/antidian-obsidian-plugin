@@ -263,61 +263,136 @@ export function formatTokens(tokens?: number): string {
 	return `${tokens}`;
 }
 
-export function resolveAgyBinary(customPath?: string): string {
-	if (customPath && customPath.trim()) {
-		return customPath.trim();
+export type AgyBackendSource = 'managed' | 'system-cli' | 'custom' | 'missing';
+
+export interface DetectedAgyBackend {
+	source: AgyBackendSource;
+	/** Resolved binary path, or bare `agy` / `agy.exe` when not installed. */
+	binaryPath: string;
+	available: boolean;
+}
+
+export interface DetectAgyBackendOptions {
+	platform?: NodeJS.Platform;
+	homeDir?: string;
+	envPath?: string;
+	existsSync?: (p: string) => boolean;
+}
+
+function safeExists(
+	filePath: string,
+	existsSync: (p: string) => boolean,
+): boolean {
+	try {
+		return existsSync(filePath);
+	} catch {
+		return false;
+	}
+}
+
+function findInPath(
+	binName: string,
+	envPath: string,
+	pathDelimiter: string,
+	existsSync: (p: string) => boolean,
+): string | null {
+	for (const dir of envPath.split(pathDelimiter)) {
+		if (!dir) continue;
+		const full = path.join(dir, binName);
+		if (safeExists(full, existsSync)) {
+			return full;
+		}
+	}
+	return null;
+}
+
+/**
+ * Detects which `agy` backend Antidian will run and where it lives:
+ * - `custom`: user configured `cliPath`
+ * - `managed`: `~/.gemini/bin/agy` (shared with the Antigravity VS Code extension)
+ * - `system-cli`: standalone `agy` CLI installed in a standard directory or on `PATH`
+ * - `missing`: no binary found yet
+ */
+export function detectAgyBackend(
+	customPath?: string,
+	options: DetectAgyBackendOptions = {},
+): DetectedAgyBackend {
+	const platform = options.platform ?? process.platform;
+	const homeDir = options.homeDir ?? os.homedir();
+	const envPath = options.envPath ?? process.env.PATH ?? '';
+	const existsSync = options.existsSync ?? fs.existsSync;
+	const pathDelimiter = platform === 'win32' ? ';' : ':';
+	const binName = platform === 'win32' ? 'agy.exe' : 'agy';
+
+	const trimmed = customPath?.trim();
+	if (trimmed) {
+		const isPathLike = trimmed.includes(path.sep) || trimmed.includes('/');
+		if (isPathLike) {
+			return {
+				source: 'custom',
+				binaryPath: trimmed,
+				available: safeExists(trimmed, existsSync),
+			};
+		}
+		const found = findInPath(trimmed, envPath, pathDelimiter, existsSync);
+		return {
+			source: 'custom',
+			binaryPath: found ?? trimmed,
+			available: found !== null,
+		};
 	}
 
-	const binName = process.platform === 'win32' ? 'agy.exe' : 'agy';
-	const candidates = [
-		getManagedAgyBinaryPath(),
-		path.join(os.homedir(), '.local', 'bin', binName),
+	const managedPath = getManagedAgyBinaryPath(platform, homeDir);
+	if (safeExists(managedPath, existsSync)) {
+		return {
+			source: 'managed',
+			binaryPath: managedPath,
+			available: true,
+		};
+	}
+
+	const systemCandidates = [
+		path.join(homeDir, '.local', 'bin', binName),
 		'/usr/local/bin/agy',
 		'/opt/homebrew/bin/agy',
 	];
-
-	for (const candidate of candidates) {
-		try {
-			if (fs.existsSync(candidate)) {
-				return candidate;
-			}
-		} catch {
-			// Ignore inaccessible paths
+	for (const candidate of systemCandidates) {
+		if (safeExists(candidate, existsSync)) {
+			return {
+				source: 'system-cli',
+				binaryPath: candidate,
+				available: true,
+			};
 		}
 	}
 
-	return binName;
+	const fromPath = findInPath(binName, envPath, pathDelimiter, existsSync);
+	if (fromPath) {
+		return {
+			source: 'system-cli',
+			binaryPath: fromPath,
+			available: true,
+		};
+	}
+
+	return {
+		source: 'missing',
+		binaryPath: binName,
+		available: false,
+	};
+}
+
+export function resolveAgyBinary(customPath?: string): string {
+	return detectAgyBackend(customPath).binaryPath;
 }
 
 export function isAgyBinaryAvailable(customPath?: string): boolean {
-	const bin = resolveAgyBinary(customPath);
-	if (bin.includes(path.sep) || bin.includes('/')) {
-		try {
-			return fs.existsSync(bin);
-		} catch {
-			return false;
-		}
-	}
-
-	const pathDirs = (process.env.PATH ?? '').split(path.delimiter);
-	for (const dir of pathDirs) {
-		if (!dir) continue;
-		const full = path.join(dir, bin);
-		try {
-			if (fs.existsSync(full)) {
-				return true;
-			}
-		} catch {
-			// Ignore
-		}
-	}
-	return false;
+	return detectAgyBackend(customPath).available;
 }
 
 export function findExistingAgyBinary(customPath?: string): string | null {
-	return isAgyBinaryAvailable(customPath)
-		? resolveAgyBinary(customPath)
-		: null;
+	const detected = detectAgyBackend(customPath);
+	return detected.available ? detected.binaryPath : null;
 }
 
 interface PendingRpc {

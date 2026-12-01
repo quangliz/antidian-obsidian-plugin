@@ -17,9 +17,12 @@ import {
 	getStagedBinaryPath,
 	isInstallLockStale,
 	isValidReleaseManifest,
+	parseAgyVersionOutput,
 	promoteStagedBinaryIfAny,
+	readAgyBinaryVersion,
 	resolveManifestPlatformArch,
 	resolvePlatformBinaryInfo,
+	updateSystemAgyCli,
 	validateReleaseBaseUrl,
 	withInstallLock,
 } from '../src/core/models/agy-binary-manager.ts';
@@ -35,6 +38,7 @@ import {
 import {
 	AntigravityAcpClient,
 	QUOTA_FRESH_TTL_MS,
+	detectAgyBackend,
 } from '../src/core/models/antigravity-acp.ts';
 
 function sha512Hex(buf) {
@@ -607,4 +611,148 @@ test('diagnostics detect CPU flags, failure categories, suspend drift, CA env, a
 	} finally {
 		fs.rmSync(fakeHome, { recursive: true, force: true });
 	}
+});
+
+test('detectAgyBackend classifies managed, system-cli, custom, and missing', () => {
+	const homeDir = '/home/alice';
+	const managed = path.join(homeDir, '.gemini', 'bin', 'agy');
+	const localCli = path.join(homeDir, '.local', 'bin', 'agy');
+	const customBin = '/opt/custom/agy';
+
+	// Managed takes priority when both managed and system CLI exist.
+	assert.deepEqual(
+		detectAgyBackend(undefined, {
+			platform: 'linux',
+			homeDir,
+			envPath: '/usr/bin',
+			existsSync: (p) => p === managed || p === localCli,
+		}),
+		{ source: 'managed', binaryPath: managed, available: true },
+	);
+
+	// System CLI from ~/.local/bin when managed is absent.
+	assert.deepEqual(
+		detectAgyBackend(undefined, {
+			platform: 'linux',
+			homeDir,
+			envPath: '/usr/bin',
+			existsSync: (p) => p === localCli,
+		}),
+		{ source: 'system-cli', binaryPath: localCli, available: true },
+	);
+
+	// System CLI discovered via PATH returns full path.
+	assert.deepEqual(
+		detectAgyBackend(undefined, {
+			platform: 'linux',
+			homeDir,
+			envPath: '/opt/tools/bin:/usr/bin',
+			existsSync: (p) => p === '/opt/tools/bin/agy',
+		}),
+		{ source: 'system-cli', binaryPath: '/opt/tools/bin/agy', available: true },
+	);
+
+	// Custom path overrides managed/system detection.
+	assert.deepEqual(
+		detectAgyBackend(customBin, {
+			platform: 'linux',
+			homeDir,
+			envPath: '/usr/bin',
+			existsSync: (p) => p === customBin || p === managed,
+		}),
+		{ source: 'custom', binaryPath: customBin, available: true },
+	);
+
+	assert.deepEqual(
+		detectAgyBackend(customBin, {
+			platform: 'linux',
+			homeDir,
+			envPath: '/usr/bin',
+			existsSync: () => false,
+		}),
+		{ source: 'custom', binaryPath: customBin, available: false },
+	);
+
+	// Nothing installed.
+	assert.deepEqual(
+		detectAgyBackend(undefined, {
+			platform: 'linux',
+			homeDir,
+			envPath: '/usr/bin',
+			existsSync: () => false,
+		}),
+		{ source: 'missing', binaryPath: 'agy', available: false },
+	);
+});
+
+test('parseAgyVersionOutput and readAgyBinaryVersion handle CLI output and failures', async () => {
+	assert.equal(parseAgyVersionOutput('1.5.16\n'), '1.5.16');
+	assert.equal(parseAgyVersionOutput('agy v1.5.21-rc.1'), '1.5.21-rc.1');
+	assert.equal(parseAgyVersionOutput('unknown'), null);
+
+	const version = await readAgyBinaryVersion('/nonexistent/agy', {
+		execFile: async (_file, args) => {
+			assert.deepEqual(args, ['--version']);
+			return { stdout: '1.5.16\n', stderr: '' };
+		},
+	});
+	assert.equal(version, '1.5.16');
+
+	const failed = await readAgyBinaryVersion('/nonexistent/agy', {
+		execFile: async () => {
+			throw new Error('spawn ENOENT');
+		},
+	});
+	assert.equal(failed, null);
+});
+
+test('updateSystemAgyCli detects updates, up-to-date state, and permission errors', async () => {
+	let currentVersion = '1.5.16';
+	const progressMessages = [];
+	const updated = await updateSystemAgyCli('/home/alice/.local/bin/agy', {
+		onProgress: (p) => progressMessages.push(p.message),
+		execFile: async (_file, args) => {
+			if (args[0] === '--version') {
+				return { stdout: `${currentVersion}\n`, stderr: '' };
+			}
+			assert.deepEqual(args, ['update']);
+			currentVersion = '1.5.21';
+			return { stdout: 'Updated to 1.5.21\n', stderr: '' };
+		},
+	});
+	assert.deepEqual(updated, {
+		status: 'updated',
+		previousVersion: '1.5.16',
+		version: '1.5.21',
+	});
+	assert.equal(progressMessages.length, 1);
+
+	const upToDate = await updateSystemAgyCli('/home/alice/.local/bin/agy', {
+		execFile: async (_file, args) => {
+			if (args[0] === '--version') {
+				return { stdout: '1.5.21\n', stderr: '' };
+			}
+			return { stdout: 'Already up to date\n', stderr: '' };
+		},
+	});
+	assert.deepEqual(upToDate, {
+		status: 'up_to_date',
+		previousVersion: '1.5.21',
+		version: '1.5.21',
+	});
+
+	const permError = await updateSystemAgyCli('/usr/local/bin/agy', {
+		execFile: async (_file, args) => {
+			if (args[0] === '--version') {
+				return { stdout: '1.5.16\n', stderr: '' };
+			}
+			const err = new Error('Command failed');
+			err.stderr = 'open /usr/local/bin/agy: permission denied\n';
+			throw err;
+		},
+	});
+	assert.equal(permError.status, 'error');
+	assert.equal(permError.previousVersion, '1.5.16');
+	assert.match(permError.error ?? '', /permission denied/i);
+	assert.match(permError.error ?? '', /agy update/i);
 });

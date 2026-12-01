@@ -10,15 +10,19 @@ import {
 } from 'obsidian';
 import type AntidianPlugin from './main';
 import {
+	type AgyBackendSource,
+	type DetectedAgyBackend,
 	type ModelConfig,
 	type CachedProviderMetadata,
+	detectAgyBackend,
 	isAgyBinaryAvailable,
-	resolveAgyBinary,
 } from './core/models/antigravity-acp';
 import {
 	checkAndStageAgyUpdate,
 	getManagedAgyBinaryPath,
+	readAgyBinaryVersion,
 	readValidBinarySidecar,
+	updateSystemAgyCli,
 } from './core/models/agy-binary-manager';
 import {
 	getMcpConfigPath,
@@ -143,7 +147,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 	/** Must stay free of side effects: Obsidian also calls it to index the settings. */
 	private getGroups(): SettingGroupRows[] {
 		const { cliFound, hasCustomPath } = this;
-		const resolvedBin = resolveAgyBinary(this.plugin.settings.cliPath);
+		const backend = detectAgyBackend(this.plugin.settings.cliPath);
 
 		return [
 			{
@@ -154,7 +158,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 						desc: cliFound
 							? 'Checking sign-in status...'
 							: hasCustomPath
-								? `Configured binary not found: ${resolvedBin}`
+								? `Configured binary not found: ${backend.binaryPath}`
 								: 'Backend not installed yet. Click Sign in with Google to download and connect.',
 						render: (setting) => this.renderAccount(setting),
 					},
@@ -204,10 +208,10 @@ export class AntidianSettingTab extends PluginSettingTab {
 				rows: [
 					{
 						name: 'Antigravity backend',
-						desc: cliFound
-							? `Installed at ${resolvedBin}`
+						desc: backend.available
+							? this.formatBackendDesc(backend)
 							: hasCustomPath
-								? `Custom path not found: ${resolvedBin}`
+								? `Custom path not found: ${backend.binaryPath}`
 								: `Not installed yet — will auto-download to ${getManagedAgyBinaryPath()}`,
 						render: (setting) => this.renderBackend(setting),
 					},
@@ -506,28 +510,65 @@ export class AntidianSettingTab extends PluginSettingTab {
 		});
 	}
 
-	private renderBackend(setting: Setting): void {
-		const { cliFound, hasCustomPath } = this;
-		if (hasCustomPath) return;
-		if (cliFound) {
-			const resolvedBin = resolveAgyBinary(this.plugin.settings.cliPath);
-			void readValidBinarySidecar(resolvedBin).then((sidecar) => {
-				const ver = sidecar?.version ? `v${sidecar.version}` : 'installed';
-				const stagedNote = sidecar?.stagedNext
-					? ` · v${sidecar.stagedNext.version} staged for next restart`
-					: '';
-				setting.setDesc(`${ver} (${resolvedBin})${stagedNote}`);
-			});
+	private backendSourceLabel(source: AgyBackendSource): string {
+		switch (source) {
+			case 'managed':
+				return 'Managed binary';
+			case 'system-cli':
+				return 'System CLI';
+			case 'custom':
+				return 'Custom binary';
+			default:
+				return 'Backend';
 		}
+	}
+
+	private formatBackendDesc(
+		backend: DetectedAgyBackend,
+		version?: string | null,
+		stagedVersion?: string | null,
+	): string {
+		const sourceLabel = this.backendSourceLabel(backend.source);
+		const versionPart = version ? ` · v${version}` : '';
+		const stagedNote = stagedVersion
+			? ` · v${stagedVersion} staged for next restart`
+			: '';
+		return `${sourceLabel}${versionPart} (${backend.binaryPath})${stagedNote}`;
+	}
+
+	private updateBackendVersionDesc(
+		setting: Setting,
+		backend: DetectedAgyBackend,
+	): void {
+		if (!backend.available) return;
+		void (async () => {
+			const sidecar =
+				backend.source === 'managed'
+					? await readValidBinarySidecar(backend.binaryPath)
+					: null;
+			const version =
+				sidecar?.version ?? (await readAgyBinaryVersion(backend.binaryPath));
+			setting.setDesc(
+				this.formatBackendDesc(backend, version, sidecar?.stagedNext?.version),
+			);
+		})();
+	}
+
+	private renderBackend(setting: Setting): void {
+		const { hasCustomPath } = this;
+		const backend = detectAgyBackend(this.plugin.settings.cliPath);
+		this.updateBackendVersionDesc(setting, backend);
+		if (hasCustomPath) return;
 
 		setting.addButton((button) => {
 			button
-				.setButtonText(cliFound ? 'Check for updates' : 'Install backend')
+				.setButtonText(backend.available ? 'Check for updates' : 'Install backend')
 				.onClick(async () => {
 					button.setDisabled(true);
 					button.setButtonText('Checking...');
+					const current = detectAgyBackend(this.plugin.settings.cliPath);
 					try {
-						if (!isAgyBinaryAvailable()) {
+						if (!current.available) {
 							const res = await this.plugin.antigravityProvider.ensureBinary(
 								(progress) => {
 									setting.setDesc(progress.message);
@@ -537,6 +578,33 @@ export class AntidianSettingTab extends PluginSettingTab {
 							this.refresh();
 							return;
 						}
+
+						if (current.source === 'system-cli') {
+							const res = await updateSystemAgyCli(current.binaryPath, {
+								caCertificates: this.plugin.settings.caCertificates,
+								onProgress: (progress) => {
+									setting.setDesc(progress.message);
+								},
+							});
+							if (res.status === 'updated') {
+								new Notice(
+									`Updated system CLI to ${res.version ? `v${res.version}` : 'latest'}.`,
+								);
+								this.refresh();
+							} else if (res.status === 'up_to_date') {
+								new Notice(
+									`System CLI${res.version ? ` (v${res.version})` : ''} is already up to date.`,
+								);
+								this.updateBackendVersionDesc(setting, current);
+							} else {
+								new Notice(
+									`System CLI update failed: ${res.error ?? 'unknown error'}`,
+								);
+								this.updateBackendVersionDesc(setting, current);
+							}
+							return;
+						}
+
 						const res = await checkAndStageAgyUpdate({
 							caCertificates: this.plugin.settings.caCertificates,
 							force: true,
@@ -554,13 +622,16 @@ export class AntidianSettingTab extends PluginSettingTab {
 							this.refresh();
 						} else if (res.status === 'up_to_date') {
 							new Notice('Backend is already up to date.');
+							this.updateBackendVersionDesc(setting, current);
 						} else if (res.status === 'error') {
 							new Notice(`Update check failed: ${res.error ?? 'unknown error'}`);
+							this.updateBackendVersionDesc(setting, current);
 						}
 					} catch (err) {
 						new Notice(
 							`Update failed: ${err instanceof Error ? err.message : String(err)}`,
 						);
+						this.updateBackendVersionDesc(setting, current);
 					} finally {
 						button.setDisabled(false);
 						button.setButtonText(
