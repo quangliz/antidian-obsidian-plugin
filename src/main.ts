@@ -27,6 +27,7 @@ import { ObsidianChangeHistoryStorage } from './obsidian/adapters/change-history
 import { ContextCompiler } from './core/context/compiler';
 import {
 	ToolRegistry,
+	createGetVaultOverviewTool,
 	createListNotesTool,
 	createGetNoteOutlineTool,
 	createInspectLinksTool,
@@ -96,6 +97,7 @@ export default class AntidianPlugin extends Plugin {
 		);
 
 		this.toolRegistry = new ToolRegistry();
+		this.toolRegistry.register(createGetVaultOverviewTool(this.vaultAdapter));
 		this.toolRegistry.register(createListNotesTool(this.vaultAdapter));
 		this.toolRegistry.register(
 			createGetNoteOutlineTool(this.vaultAdapter, this.vaultOverlay),

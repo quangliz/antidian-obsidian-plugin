@@ -665,6 +665,7 @@ export class ThinkingStateView {
 		if (searches) clauses.push([{ text: searches === 1 ? 'searched notes' : `searched notes ${searches} times` }]);
 		const webSearches = count(['web_search', 'search_web']);
 		if (webSearches) clauses.push([{ text: webSearches === 1 ? 'searched the web' : `searched the web ${webSearches} times` }]);
+		if (count(['get_vault_overview'])) clauses.push([{ text: 'checked vault overview' }]);
 		if (count(['list_notes'])) clauses.push([{ text: 'listed notes' }]);
 		const linkCalls = count(['inspect_links']);
 		if (linkCalls) clauses.push([{ text: linkCalls === 1 ? 'inspected links' : `inspected links ${linkCalls} times` }]);
@@ -706,7 +707,7 @@ export class ThinkingStateView {
 		else if (askedCount > 1) clauses.push([{ text: `asked ${askedCount} questions` }]);
 
 		const known = new Set([
-			'search_notes', 'web_search', 'search_web', 'list_notes', 'read_note', 'get_note_outline', 'inspect_links',
+			'search_notes', 'web_search', 'search_web', 'get_vault_overview', 'list_notes', 'read_note', 'get_note_outline', 'inspect_links',
 			'create_note', 'edit_note', 'patch_note', 'replace_block', 'append_note', 'update_frontmatter',
 			'move_note', 'delete_note', 'load_skill', 'list_skills', 'ask_question', 'update_steps', 'update_focus',
 		]);
@@ -776,6 +777,19 @@ export class ThinkingStateView {
 			case 'web_search':
 			case 'search_web':
 				return { primary: 'Web search', secondary: quoted(args.query) };
+			case 'get_vault_overview': {
+				const sections = Array.isArray(args.sections)
+					? args.sections.filter((s): s is string => typeof s === 'string' && s.length > 0)
+					: [];
+				const parts = [
+					typeof args.folder === 'string' && args.folder ? args.folder : '',
+					sections.length > 0 && sections.length < 3 ? sections.join(', ') : '',
+				].filter(Boolean);
+				return {
+					primary: 'Vault overview',
+					secondary: parts.length > 0 ? parts.join(' · ') : undefined,
+				};
+			}
 			case 'list_notes': {
 				const where = isRecord(args.where)
 					? Object.entries(args.where)

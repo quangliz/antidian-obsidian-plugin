@@ -1,6 +1,11 @@
 import { extractOfficeText, isOfficeMime } from '../office';
 import { parseNoteFilter, type NoteFilter, type NoteFilterInput } from '../note-filter';
 import { parseInspectLinksParams, type InspectLinksInput } from '../link-graph';
+import {
+	buildVaultOverview,
+	parseVaultOverviewParams,
+	type VaultOverviewInput,
+} from '../vault-overview';
 import type {
 	VaultService,
 	SearchResult,
@@ -12,6 +17,7 @@ import type {
 	NoteListItem,
 	NoteOutline,
 	InspectLinksResult,
+	VaultOverviewResult,
 } from '../types/vault';
 import type { ActiveContext, ContextReference } from '../types/context';
 import type { BlockReplaceEdit } from '../types/changes';
@@ -111,6 +117,64 @@ export class ToolRegistry {
 
 /** `list_notes` arguments as the model sends them (dates as strings). */
 export type ListNotesInput = Omit<ListNotesParams, keyof NoteFilter> & NoteFilterInput;
+
+export function createGetVaultOverviewTool(
+	vaultService: VaultService,
+): Tool<VaultOverviewInput, VaultOverviewResult> {
+	return {
+		name: 'get_vault_overview',
+		mutates: false,
+		description:
+			'Get a fast, zero-disk-read taxonomy overview of the vault (or a subfolder): folder hierarchy with direct/recursive note counts, normalized tag frequencies with nested tag rollups, and discovered frontmatter property keys with observed value types and repeated low-cardinality sample values. Use this to understand large or unfamiliar vaults before filtering with list_notes or updating frontmatter.',
+		schema: {
+			type: 'object',
+			properties: {
+				folder: {
+					type: 'string',
+					description:
+						'Optional folder prefix to scope the overview (e.g. "Projects" or "Daily")',
+				},
+				depth: {
+					type: 'number',
+					description:
+						'Maximum folder depth relative to vault root or scoped folder (default 2, max 5)',
+				},
+				sections: {
+					type: 'array',
+					items: {
+						type: 'string',
+						enum: ['folders', 'tags', 'properties'],
+					},
+					description:
+						'Optional subset of sections to return: "folders", "tags", and/or "properties" (default all three)',
+				},
+				limit: {
+					type: 'number',
+					description:
+						'Maximum entries returned per section (default 30, max 100)',
+				},
+			},
+		},
+		execute: async (
+			input: VaultOverviewInput,
+		): Promise<VaultOverviewResult> => {
+			const parsed = parseVaultOverviewParams(input ?? {});
+			if (
+				parsed.folder &&
+				typeof vaultService.isPathWithinVault === 'function' &&
+				!vaultService.isPathWithinVault(parsed.folder)
+			) {
+				throw new Error(
+					`Invalid folder "${parsed.folder}": folder must stay within the vault.`,
+				);
+			}
+			if (!vaultService.getVaultOverview) {
+				return buildVaultOverview([], parsed);
+			}
+			return await vaultService.getVaultOverview(parsed);
+		},
+	};
+}
 
 export function createListNotesTool(
 	vaultService: VaultService,

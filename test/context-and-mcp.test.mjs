@@ -8,6 +8,7 @@ import { loadedSkillName } from '../src/core/skills/index.ts';
 import {
 	ToolRegistry,
 	createCreateNoteTool,
+	createGetVaultOverviewTool,
 	createInspectLinksTool,
 } from '../src/core/tools/index.ts';
 import { ChangeStagingManager } from '../src/core/transactions/index.ts';
@@ -129,6 +130,32 @@ test('McpToolServer blocks mutating tools in plan mode and allows read tools', a
 			},
 		}),
 	);
+	registry.register(
+		createGetVaultOverviewTool({
+			isPathWithinVault: (p) => !p.includes('..') && !p.startsWith('/'),
+			async getVaultOverview(params) {
+				return {
+					...(params?.folder ? { folder: params.folder } : {}),
+					totalNotes: 2,
+					rootNotes: 1,
+					sections: params?.sections ?? ['folders', 'tags', 'properties'],
+					folders: {
+						depth: params?.depth ?? 2,
+						totalFolders: 1,
+						items: [
+							{
+								path: 'Projects',
+								depth: 1,
+								directNotes: 1,
+								recursiveNotes: 1,
+								subfolderCount: 0,
+							},
+						],
+					},
+				};
+			},
+		}),
+	);
 	registry.register({
 		name: 'read_stub',
 		description: 'Reads',
@@ -197,6 +224,16 @@ test('McpToolServer blocks mutating tools in plan mode and allows read tools', a
 		});
 		const badLinks = await callTool('inspect_links', { path: '../outside.md' });
 		assert.match(badLinks.error, /must stay within the vault/);
+
+		const overview = await callTool('get_vault_overview', {
+			sections: ['folders'],
+		});
+		assert.equal(overview.totalNotes, 2);
+		assert.equal(overview.folders.items[0].path, 'Projects');
+		const badOverview = await callTool('get_vault_overview', {
+			folder: '../outside',
+		});
+		assert.match(badOverview.error, /must stay within the vault/);
 
 		// Aborted turn signal short-circuits tool execution
 		const abortController = new AbortController();

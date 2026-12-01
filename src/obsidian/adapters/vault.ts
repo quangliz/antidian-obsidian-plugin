@@ -21,6 +21,8 @@ import {
 	EmbedLinkItem,
 	NeighborhoodLink,
 	UnlinkedMention,
+	VaultOverviewParams,
+	VaultOverviewResult,
 } from '../../core/types/vault';
 import {
 	AppliedChangeSet,
@@ -55,6 +57,13 @@ import {
 	normalizeFolderPrefix,
 	parseInspectLinksParams,
 } from '../../core/link-graph';
+import {
+	buildVaultOverview,
+	extractNoteTags,
+	isHiddenVaultPath,
+	parseVaultOverviewParams,
+	type VaultOverviewNoteInput,
+} from '../../core/vault-overview';
 import { ObsidianMetadataAdapter } from './metadata';
 
 export class ObsidianVaultAdapter implements VaultService, MutationService {
@@ -457,24 +466,10 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			}
 
 			const cache = this.metadataAdapter.getFileCache(file);
-			const tagSet = new Set<string>();
-			if (cache?.tags) {
-				for (const t of cache.tags) {
-					tagSet.add(t.tag.startsWith('#') ? t.tag : `#${t.tag}`);
-				}
-			}
-			const fmTags: unknown = cache?.frontmatter?.tags;
-			if (Array.isArray(fmTags)) {
-				for (const t of fmTags) {
-					if (typeof t === 'string' && t.trim()) {
-						tagSet.add(t.startsWith('#') ? t : `#${t}`);
-					}
-				}
-			} else if (typeof fmTags === 'string' && fmTags.trim()) {
-				tagSet.add(fmTags.startsWith('#') ? fmTags : `#${fmTags}`);
-			}
-
-			const tags = Array.from(tagSet);
+			const tags = extractNoteTags(
+				cache?.tags?.map((t) => t.tag),
+				cache?.frontmatter,
+			);
 			if (tagFilter) {
 				const matchesTag = tags.some((t) => {
 					const clean = t.replace(/^#/, '').toLowerCase();
@@ -541,18 +536,10 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			}
 		}
 
-		const tagSet = new Set<string>();
-		for (const t of cache?.tags ?? []) {
-			tagSet.add(t.tag.startsWith('#') ? t.tag : `#${t.tag}`);
-		}
-		const fmTags: unknown = frontmatter?.tags;
-		if (Array.isArray(fmTags)) {
-			for (const t of fmTags) {
-				if (typeof t === 'string' && t.trim()) {
-					tagSet.add(t.startsWith('#') ? t : `#${t}`);
-				}
-			}
-		}
+		const tags = extractNoteTags(
+			cache?.tags?.map((t) => t.tag),
+			frontmatter,
+		);
 
 		const outgoingLinks = Array.from(
 			new Set((cache?.links ?? []).map((l) => l.link)),
@@ -563,7 +550,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			path: file.path,
 			headings,
 			frontmatter,
-			tags: Array.from(tagSet),
+			tags,
 			outgoingLinks,
 			backlinks,
 			mtime: file.stat.mtime,
@@ -574,6 +561,34 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 	async getBacklinks(path: string): Promise<string[]> {
 		const file = this.resolveFile(path);
 		return file ? this.metadataAdapter.getBacklinks(file.path) : [];
+	}
+
+	async getVaultOverview(
+		params?: VaultOverviewParams,
+	): Promise<VaultOverviewResult> {
+		const parsed = parseVaultOverviewParams(params ?? {});
+		if (parsed.folder && !this.isPathWithinVault(parsed.folder)) {
+			throw new Error(
+				`Invalid folder "${parsed.folder}": folder must stay within the vault.`,
+			);
+		}
+
+		const folderPrefix = normalizeFolderPrefix(parsed.folder);
+		const notes: VaultOverviewNoteInput[] = [];
+		for (const file of this.app.vault.getMarkdownFiles()) {
+			if (!this.isPathWithinVault(file.path)) continue;
+			if (isHiddenVaultPath(file.path)) continue;
+			if (!isPathInFolder(file.path, folderPrefix)) continue;
+
+			const cache = this.metadataAdapter.getFileCache(file);
+			notes.push({
+				path: file.path,
+				inlineTags: cache?.tags?.map((t) => t.tag),
+				frontmatter: cache?.frontmatter,
+			});
+		}
+
+		return buildVaultOverview(notes, parsed);
 	}
 
 	async inspectLinks(

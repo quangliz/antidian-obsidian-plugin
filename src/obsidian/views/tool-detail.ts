@@ -178,6 +178,67 @@ function resultDetail(input: ToolDetailInput, opts: ToolDetailOptions): Renderer
 				}
 			};
 		}
+		case 'get_vault_overview': {
+			if (!isRecord(output)) return null;
+			const totalNotes = num(output.totalNotes) ?? 0;
+			const foldersRec = isRecord(output.folders) ? output.folders : undefined;
+			const tagsRec = isRecord(output.tags) ? output.tags : undefined;
+			const propsRec = isRecord(output.properties) ? output.properties : undefined;
+
+			const summaryParts = [plural(totalNotes, 'note')];
+			if (foldersRec) {
+				summaryParts.push(plural(num(foldersRec.totalFolders) ?? 0, 'folder'));
+			}
+			if (tagsRec) {
+				summaryParts.push(plural(num(tagsRec.totalUniqueTags) ?? 0, 'tag'));
+			}
+			if (propsRec) {
+				const propCount = num(propsRec.totalUniqueProperties) ?? 0;
+				summaryParts.push(
+					`${propCount.toLocaleString()} ${propCount === 1 ? 'property' : 'properties'}`,
+				);
+			}
+
+			const chips: string[] = [];
+			const folderItems = Array.isArray(foldersRec?.items)
+				? foldersRec.items.filter(isRecord)
+				: [];
+			const tagItems = Array.isArray(tagsRec?.items)
+				? tagsRec.items.filter(isRecord)
+				: [];
+			const propItems = Array.isArray(propsRec?.items)
+				? propsRec.items.filter(isRecord)
+				: [];
+
+			for (const f of folderItems.slice(0, 4)) {
+				const p = str(f.path);
+				const c = num(f.recursiveNotes);
+				if (p && c !== undefined) chips.push(`${p} (${c})`);
+			}
+			for (const t of tagItems.slice(0, 4)) {
+				const tag = str(t.tag);
+				const c = num(t.totalCount);
+				if (tag && c !== undefined) chips.push(`${tag} (${c})`);
+			}
+			for (const p of propItems.slice(0, 4)) {
+				const key = str(p.key);
+				const c = num(p.noteCount);
+				if (key && c !== undefined) chips.push(`${key} (${c})`);
+			}
+
+			return (el) => {
+				meta(el, summaryParts.join(' · '));
+				if (chips.length > 0) {
+					const list = el.createDiv({ cls: 'antidian-tool-detail-list' });
+					for (const chip of chips.slice(0, MAX_LIST_ITEMS)) {
+						list.createSpan({
+							cls: 'antidian-tool-detail-context',
+							text: chip,
+						});
+					}
+				}
+			};
+		}
 		case 'list_notes': {
 			const notes = Array.isArray(output)
 				? output.filter(isRecord).map((n) => str(n.path)).filter((p): p is string => !!p)
@@ -386,6 +447,7 @@ const KNOWN_TOOLS = new Set([
 	'read_note',
 	'get_note_outline',
 	'inspect_links',
+	'get_vault_overview',
 	'list_notes',
 	'search_notes',
 	'web_search',

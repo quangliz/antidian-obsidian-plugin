@@ -193,6 +193,97 @@ export type VaultLinksResult =
 
 export type InspectLinksResult = NoteLinksResult | VaultLinksResult;
 
+export type VaultOverviewSection = 'folders' | 'tags' | 'properties';
+
+export interface VaultOverviewParams {
+	/** Optional folder prefix to scope the overview (e.g. "Projects" or "Daily"). */
+	folder?: string;
+	/** Maximum folder depth relative to scope root (default 2, max 5). */
+	depth?: number;
+	/** Sections to include (default: ['folders', 'tags', 'properties']). */
+	sections?: VaultOverviewSection[];
+	/** Maximum entries returned per section (default 30, max 100). */
+	limit?: number;
+}
+
+export interface FolderOverviewItem {
+	/** Full vault folder path (usable directly with list_notes / get_vault_overview). */
+	path: string;
+	/** Depth relative to the overview scope (1 for immediate child folder). */
+	depth: number;
+	/** Notes directly inside this folder (not in nested subfolders). */
+	directNotes: number;
+	/** Total notes in this folder and all nested subfolders (including beyond depth cap). */
+	recursiveNotes: number;
+	/** Number of immediate child subfolders containing markdown notes. */
+	subfolderCount: number;
+}
+
+export interface TagOverviewItem {
+	/** Normalized tag with leading "#" (e.g. "#project/web"). */
+	tag: string;
+	/** Distinct notes carrying this exact tag. */
+	directCount: number;
+	/** Distinct notes carrying this tag or any nested child tag (e.g. #project includes #project/web). */
+	totalCount: number;
+}
+
+export type PropertyValueType =
+	| 'string'
+	| 'number'
+	| 'boolean'
+	| 'date'
+	| 'array'
+	| 'object'
+	| 'null';
+
+export interface PropertySampleValue {
+	/** Privacy-safe repeated scalar value (capped at 60 characters). */
+	value: string;
+	/** Number of distinct notes carrying this value (>= 2). */
+	count: number;
+}
+
+export interface PropertyOverviewItem {
+	/** Frontmatter property key name. */
+	key: string;
+	/** Distinct notes defining this property key. */
+	noteCount: number;
+	/** Observed value types sorted by frequency descending. */
+	types: PropertyValueType[];
+	/** Low-cardinality scalar values repeating across >= 2 notes (max 8 values, <= 60 chars each). */
+	sampleValues?: PropertySampleValue[];
+	/** True when more than the maximum number of repeated sample values existed. */
+	samplesTruncated?: boolean;
+}
+
+export interface VaultOverviewResult {
+	/** Scoped folder path when `folder` was provided. */
+	folder?: string;
+	/** Total markdown notes in scope. */
+	totalNotes: number;
+	/** Notes directly at the scope root (outside any child subfolder). */
+	rootNotes: number;
+	/** Sections included in this response. */
+	sections: VaultOverviewSection[];
+	folders?: {
+		depth: number;
+		totalFolders: number;
+		truncated?: boolean;
+		items: FolderOverviewItem[];
+	};
+	tags?: {
+		totalUniqueTags: number;
+		truncated?: boolean;
+		items: TagOverviewItem[];
+	};
+	properties?: {
+		totalUniqueProperties: number;
+		truncated?: boolean;
+		items: PropertyOverviewItem[];
+	};
+}
+
 export interface VaultInspectionService {
 	normalizePath(path: string): string;
 	isPathWithinVault(path: string): boolean;
@@ -219,4 +310,6 @@ export interface VaultService
 	getBacklinks?(path: string): Promise<string[]>;
 	/** Inspects note-level or vault-level link graph structure. */
 	inspectLinks?(params: InspectLinksParams): Promise<InspectLinksResult | null>;
+	/** Summarizes vault/folder taxonomy (folders, tags, frontmatter properties) with zero disk I/O. */
+	getVaultOverview?(params?: VaultOverviewParams): Promise<VaultOverviewResult>;
 }
