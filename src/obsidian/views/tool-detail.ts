@@ -187,6 +187,130 @@ function resultDetail(input: ToolDetailInput, opts: ToolDetailOptions): Renderer
 				if (notes.length) noteList(el, notes, opts);
 			};
 		}
+		case 'inspect_links': {
+			if (output === null) {
+				return (el) => meta(el, 'Note not found');
+			}
+			if (!isRecord(output)) return null;
+			if (output.mode === 'note') {
+				const outgoing = Array.isArray(output.outgoing)
+					? output.outgoing.filter(isRecord)
+					: [];
+				const unresolved = Array.isArray(output.unresolved)
+					? output.unresolved.filter(isRecord)
+					: [];
+				const embeds = Array.isArray(output.embeds)
+					? output.embeds.filter(isRecord)
+					: [];
+				const backlinks = Array.isArray(output.backlinks)
+					? output.backlinks.filter(isRecord)
+					: [];
+				const totalBacklinks = num(output.totalBacklinks) ?? backlinks.length;
+				const neighborhood = Array.isArray(output.neighborhood)
+					? output.neighborhood.length
+					: undefined;
+				const unlinked = Array.isArray(output.unlinkedMentions)
+					? output.unlinkedMentions.length
+					: undefined;
+
+				const summary = [
+					plural(outgoing.length, 'link'),
+					...(unresolved.length > 0
+						? [`${unresolved.length.toLocaleString()} unresolved`]
+						: []),
+					...(embeds.length > 0 ? [plural(embeds.length, 'embed')] : []),
+					plural(totalBacklinks, 'backlink'),
+					...(neighborhood !== undefined
+						? [plural(neighborhood, '2-hop neighbor')]
+						: []),
+					...(unlinked !== undefined
+						? [plural(unlinked, 'unlinked mention')]
+						: []),
+				].join(' · ');
+
+				const backlinkPaths = backlinks
+					.map((b) => str(b.path))
+					.filter((p): p is string => !!p);
+				const outgoingPaths = outgoing
+					.map((o) => str(o.path))
+					.filter((p): p is string => !!p);
+				const displayPaths = backlinkPaths.length > 0 ? backlinkPaths : outgoingPaths;
+
+				return (el) => {
+					meta(el, summary);
+					if (displayPaths.length > 0) noteList(el, displayPaths, opts);
+				};
+			}
+			if (output.mode === 'vault') {
+				if (output.view === 'unresolved') {
+					const totalTargets = num(output.totalTargets) ?? 0;
+					const totalOccurrences = num(output.totalOccurrences) ?? 0;
+					const items = Array.isArray(output.items)
+						? output.items.filter(isRecord)
+						: [];
+					return (el) => {
+						meta(
+							el,
+							totalTargets
+								? `${plural(totalTargets, 'unresolved link')} · ${plural(totalOccurrences, 'reference')}`
+								: 'No unresolved links',
+						);
+						if (items.length > 0) {
+							const list = el.createDiv({ cls: 'antidian-tool-detail-list' });
+							for (const item of items.slice(0, MAX_LIST_ITEMS)) {
+								const target = str(item.target);
+								if (!target) continue;
+								const count = num(item.count) ?? 1;
+								list.createSpan({
+									cls: 'antidian-tool-detail-context',
+									text: `${target} (${count})`,
+								});
+							}
+							if (items.length > MAX_LIST_ITEMS) {
+								list.createSpan({
+									cls: 'antidian-tool-detail-context',
+									text: `+${items.length - MAX_LIST_ITEMS} more`,
+								});
+							}
+						}
+					};
+				}
+				if (output.view === 'orphans') {
+					const totalOrphans = num(output.totalOrphans) ?? 0;
+					const notes = Array.isArray(output.notes)
+						? output.notes.filter((p): p is string => typeof p === 'string' && !!p)
+						: [];
+					return (el) => {
+						meta(
+							el,
+							totalOrphans
+								? plural(totalOrphans, 'orphan note')
+								: 'No orphan notes',
+						);
+						if (notes.length > 0) noteList(el, notes, opts);
+					};
+				}
+				if (output.view === 'hubs') {
+					const items = Array.isArray(output.items)
+						? output.items.filter(isRecord)
+						: [];
+					const paths = items
+						.map((i) => str(i.path))
+						.filter((p): p is string => !!p);
+					const totalConnected = num(output.totalConnectedNotes) ?? paths.length;
+					return (el) => {
+						meta(
+							el,
+							paths.length > 0
+								? plural(totalConnected, 'connected note')
+								: 'No connected notes',
+						);
+						if (paths.length > 0) noteList(el, paths, opts);
+					};
+				}
+			}
+			return null;
+		}
 		case 'search_notes':
 		case 'web_search':
 		case 'search_web':
@@ -261,6 +385,7 @@ const KNOWN_TOOLS = new Set([
 	...MUTATING_TOOLS,
 	'read_note',
 	'get_note_outline',
+	'inspect_links',
 	'list_notes',
 	'search_notes',
 	'web_search',

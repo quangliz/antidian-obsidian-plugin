@@ -1,5 +1,6 @@
 import { extractOfficeText, isOfficeMime } from '../office';
 import { parseNoteFilter, type NoteFilter, type NoteFilterInput } from '../note-filter';
+import { parseInspectLinksParams, type InspectLinksInput } from '../link-graph';
 import type {
 	VaultService,
 	SearchResult,
@@ -10,6 +11,7 @@ import type {
 	ListNotesParams,
 	NoteListItem,
 	NoteOutline,
+	InspectLinksResult,
 } from '../types/vault';
 import type { ActiveContext, ContextReference } from '../types/context';
 import type { BlockReplaceEdit } from '../types/changes';
@@ -223,6 +225,91 @@ export function createGetNoteOutlineTool(
 			}
 
 			return outline;
+		},
+	};
+}
+
+export function createInspectLinksTool(
+	vaultService: VaultService,
+): Tool<InspectLinksInput, InspectLinksResult | null> {
+	return {
+		name: 'inspect_links',
+		mutates: false,
+		description:
+			'Inspect the vault link graph. Pass "path" for note mode (resolved/unresolved outgoing links, embeds, contextual backlinks with enclosing heading and snippet, optional depth: 2 neighborhood, and opt-in includeUnlinkedMentions) or "view" ("unresolved" | "orphans" | "hubs") with optional "folder" for vault-level link health.',
+		schema: {
+			type: 'object',
+			properties: {
+				path: {
+					type: 'string',
+					description:
+						'Note mode: vault path or note title to inspect links for (mutually exclusive with "view")',
+				},
+				view: {
+					type: 'string',
+					enum: ['unresolved', 'orphans', 'hubs'],
+					description:
+						'Vault/folder mode: "unresolved" (broken/dangling links), "orphans" (notes with zero links), or "hubs" (most connected notes) (mutually exclusive with "path")',
+				},
+				folder: {
+					type: 'string',
+					description:
+						'Optional folder prefix filter (e.g. "Projects" or "Daily") for vault mode or unlinked mention scans',
+				},
+				depth: {
+					type: 'number',
+					enum: [1, 2],
+					description:
+						'Note mode: traversal depth — 1 (direct links, default) or 2 (include 2-hop neighborhood)',
+				},
+				includeUnlinkedMentions: {
+					type: 'boolean',
+					description:
+						'Note mode: opt-in scan for unlinked mentions of the note title and aliases (default false)',
+				},
+				limit: {
+					type: 'number',
+					description:
+						'Maximum items returned for backlinks, neighborhood, unlinked mentions, or vault views (default 20, max 50)',
+				},
+			},
+		},
+		execute: async (
+			input: InspectLinksInput,
+			ctx?: ToolContext,
+		): Promise<InspectLinksResult | null> => {
+			const parsed = parseInspectLinksParams(input ?? {});
+			if (
+				parsed.path &&
+				typeof vaultService.isPathWithinVault === 'function' &&
+				!vaultService.isPathWithinVault(parsed.path)
+			) {
+				throw new Error(
+					`Invalid path "${parsed.path}": path must stay within the vault.`,
+				);
+			}
+			if (
+				parsed.folder &&
+				typeof vaultService.isPathWithinVault === 'function' &&
+				!vaultService.isPathWithinVault(parsed.folder)
+			) {
+				throw new Error(
+					`Invalid folder "${parsed.folder}": folder must stay within the vault.`,
+				);
+			}
+
+			if (!vaultService.inspectLinks) {
+				return null;
+			}
+
+			const result = await vaultService.inspectLinks(parsed);
+			if (result && result.mode === 'note' && ctx?.recordContext) {
+				ctx.recordContext({
+					path: result.path,
+					reason: 'Inspect links',
+				});
+			}
+			return result;
 		},
 	};
 }

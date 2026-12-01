@@ -29,6 +29,7 @@ import {
 	ToolRegistry,
 	createListNotesTool,
 	createGetNoteOutlineTool,
+	createInspectLinksTool,
 	createSearchNotesTool,
 	createReadNoteTool,
 	createCreateNoteTool,
@@ -99,6 +100,7 @@ export default class AntidianPlugin extends Plugin {
 		this.toolRegistry.register(
 			createGetNoteOutlineTool(this.vaultAdapter, this.vaultOverlay),
 		);
+		this.toolRegistry.register(createInspectLinksTool(this.vaultAdapter));
 		this.toolRegistry.register(createSearchNotesTool(this.vaultAdapter));
 		this.toolRegistry.register(
 			createReadNoteTool(this.vaultAdapter, this.vaultOverlay),

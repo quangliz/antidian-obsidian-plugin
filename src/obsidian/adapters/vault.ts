@@ -1,4 +1,10 @@
-import { App, TFile, arrayBufferToBase64, normalizePath as obsNormalizePath } from 'obsidian';
+import {
+	App,
+	TFile,
+	arrayBufferToBase64,
+	normalizePath as obsNormalizePath,
+	parseLinktext,
+} from 'obsidian';
 import {
 	VaultService,
 	SearchNotesParams,
@@ -9,6 +15,12 @@ import {
 	ListNotesParams,
 	NoteListItem,
 	NoteOutline,
+	InspectLinksParams,
+	InspectLinksResult,
+	BacklinkContext,
+	EmbedLinkItem,
+	NeighborhoodLink,
+	UnlinkedMention,
 } from '../../core/types/vault';
 import {
 	AppliedChangeSet,
@@ -28,6 +40,21 @@ import {
 	matchesNoteFilter,
 	type NoteFilter,
 } from '../../core/note-filter';
+import {
+	MAX_UNLINKED_SCAN_FILES,
+	MAX_UNLINKED_SCAN_MS,
+	buildVaultLinksResult,
+	collectMentionTerms,
+	computeTwoHopNeighborhood,
+	deduplicateEmbeds,
+	extractBacklinkContext,
+	findFirstUnlinkedMention,
+	getNoteOutgoingLinks,
+	getRankedBacklinks,
+	isPathInFolder,
+	normalizeFolderPrefix,
+	parseInspectLinksParams,
+} from '../../core/link-graph';
 import { ObsidianMetadataAdapter } from './metadata';
 
 export class ObsidianVaultAdapter implements VaultService, MutationService {
@@ -547,6 +574,223 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 	async getBacklinks(path: string): Promise<string[]> {
 		const file = this.resolveFile(path);
 		return file ? this.metadataAdapter.getBacklinks(file.path) : [];
+	}
+
+	async inspectLinks(
+		params: InspectLinksParams,
+	): Promise<InspectLinksResult | null> {
+		const parsed = parseInspectLinksParams(params);
+		if (parsed.path && !this.isPathWithinVault(parsed.path)) {
+			throw new Error(
+				`Invalid path "${parsed.path}": path must stay within the vault.`,
+			);
+		}
+		if (parsed.folder && !this.isPathWithinVault(parsed.folder)) {
+			throw new Error(
+				`Invalid folder "${parsed.folder}": folder must stay within the vault.`,
+			);
+		}
+
+		const resolvedLinks = this.metadataAdapter.getResolvedLinks();
+		const unresolvedLinks = this.metadataAdapter.getUnresolvedLinks();
+
+		if (parsed.view) {
+			const notePaths = this.app.vault
+				.getMarkdownFiles()
+				.map((f) => f.path)
+				.filter((p) => this.isPathWithinVault(p));
+			return buildVaultLinksResult({
+				view: parsed.view,
+				folder: parsed.folder,
+				limit: parsed.limit,
+				notePaths,
+				resolvedLinks,
+				unresolvedLinks,
+			});
+		}
+
+		const targetPath = parsed.path ?? '';
+		const targetFile = this.resolveFile(targetPath);
+		if (!targetFile) return null;
+		if (!this.isPathWithinVault(targetFile.path)) {
+			throw new Error(
+				`Invalid path "${targetFile.path}": path must stay within the vault.`,
+			);
+		}
+
+		const { outgoing, unresolved } = getNoteOutgoingLinks(
+			targetFile.path,
+			resolvedLinks,
+			unresolvedLinks,
+		);
+
+		const rawEmbeds: EmbedLinkItem[] = this.metadataAdapter
+			.getEmbeds(targetFile)
+			.map((embed) => {
+				const linkPath = parseLinktext(embed.link).path;
+				const dest = linkPath
+					? this.metadataAdapter.getFirstLinkpathDest(linkPath, targetFile.path)
+					: null;
+				const displayText =
+					embed.displayText && embed.displayText !== embed.link
+						? embed.displayText
+						: undefined;
+				return {
+					link: embed.link,
+					resolvedPath: dest ? dest.path : null,
+					...(displayText ? { displayText } : {}),
+				};
+			});
+		const embeds = deduplicateEmbeds(rawEmbeds);
+
+		const rankedBacklinks = getRankedBacklinks(targetFile.path, resolvedLinks);
+		const totalBacklinks = rankedBacklinks.length;
+		const cappedBacklinks = rankedBacklinks.slice(0, parsed.limit);
+		const backlinksTruncated = totalBacklinks > parsed.limit;
+
+		const backlinks: BacklinkContext[] = [];
+		for (const entry of cappedBacklinks) {
+			const sourceFile = this.app.vault.getAbstractFileByPath(entry.path);
+			if (!(sourceFile instanceof TFile)) {
+				backlinks.push({ path: entry.path, count: entry.count });
+				continue;
+			}
+
+			const sourceCache = this.metadataAdapter.getFileCache(sourceFile);
+			const bodyRefs = [
+				...(sourceCache?.links ?? []),
+				...(sourceCache?.embeds ?? []),
+			];
+			let matchLine: number | undefined;
+			let matchCol: number | undefined;
+			for (const ref of bodyRefs) {
+				const linkPath = parseLinktext(ref.link).path;
+				if (!linkPath) continue;
+				const dest = this.metadataAdapter.getFirstLinkpathDest(
+					linkPath,
+					sourceFile.path,
+				);
+				if (dest?.path === targetFile.path) {
+					const line = ref.position.start.line;
+					if (matchLine === undefined || line < matchLine) {
+						matchLine = line;
+						matchCol = ref.position.start.col;
+					}
+				}
+			}
+
+			let frontmatterKey: string | undefined;
+			let frontmatterOriginal: string | undefined;
+			if (matchLine === undefined && sourceCache?.frontmatterLinks) {
+				for (const fmLink of sourceCache.frontmatterLinks) {
+					const linkPath = parseLinktext(fmLink.link).path;
+					if (!linkPath) continue;
+					const dest = this.metadataAdapter.getFirstLinkpathDest(
+						linkPath,
+						sourceFile.path,
+					);
+					if (dest?.path === targetFile.path) {
+						frontmatterKey = fmLink.key;
+						frontmatterOriginal = fmLink.original;
+						break;
+					}
+				}
+			}
+
+			const sourceContent = await this.app.vault.cachedRead(sourceFile);
+			const headings = sourceCache?.headings?.map((h) => ({
+				heading: h.heading,
+				line: h.position.start.line,
+			}));
+			const context = extractBacklinkContext({
+				content: sourceContent,
+				headings,
+				matchLine,
+				matchCol,
+				frontmatterKey,
+				frontmatterOriginal,
+				targetPath: targetFile.path,
+				targetBasename: targetFile.basename,
+			});
+			backlinks.push({
+				path: entry.path,
+				count: entry.count,
+				...context,
+			});
+		}
+
+		let neighborhood: NeighborhoodLink[] | undefined;
+		let neighborhoodTruncated = false;
+		if (parsed.depth === 2) {
+			const twoHop = computeTwoHopNeighborhood(
+				targetFile.path,
+				resolvedLinks,
+				parsed.limit,
+			);
+			neighborhood = twoHop.neighborhood;
+			neighborhoodTruncated = twoHop.truncated;
+		}
+
+		let unlinkedMentions: UnlinkedMention[] | undefined;
+		let unlinkedMentionsTruncated = false;
+		if (parsed.includeUnlinkedMentions) {
+			const terms = collectMentionTerms(
+				targetFile.basename,
+				this.metadataAdapter.getAliases(targetFile),
+			);
+			unlinkedMentions = [];
+			if (terms.length > 0) {
+				const folderPrefix = normalizeFolderPrefix(parsed.folder);
+				const candidates = this.app.vault
+					.getMarkdownFiles()
+					.filter(
+						(f) =>
+							f.path !== targetFile.path &&
+							this.isPathWithinVault(f.path) &&
+							isPathInFolder(f.path, folderPrefix),
+					)
+					.sort((a, b) => b.stat.mtime - a.stat.mtime);
+
+				const startMs = Date.now();
+				let scanned = 0;
+				for (const candidate of candidates) {
+					if (unlinkedMentions.length >= parsed.limit) {
+						unlinkedMentionsTruncated = true;
+						break;
+					}
+					if (
+						scanned >= MAX_UNLINKED_SCAN_FILES ||
+						Date.now() - startMs >= MAX_UNLINKED_SCAN_MS
+					) {
+						unlinkedMentionsTruncated = true;
+						break;
+					}
+					scanned++;
+					const text = await this.app.vault.cachedRead(candidate);
+					const match = findFirstUnlinkedMention(text, terms);
+					if (match) {
+						unlinkedMentions.push({ path: candidate.path, ...match });
+					}
+				}
+			}
+		}
+
+		return {
+			mode: 'note',
+			path: targetFile.path,
+			outgoing,
+			unresolved,
+			embeds,
+			backlinks,
+			totalBacklinks,
+			...(backlinksTruncated ? { backlinksTruncated: true } : {}),
+			...(neighborhood !== undefined ? { neighborhood } : {}),
+			...(neighborhoodTruncated ? { neighborhoodTruncated: true } : {}),
+			...(unlinkedMentions !== undefined ? { unlinkedMentions } : {}),
+			...(unlinkedMentionsTruncated
+				? { unlinkedMentionsTruncated: true }
+				: {}),
+		};
 	}
 
 	/** The file at a path, or the note a link to it resolves to. */

@@ -8,6 +8,7 @@ import { loadedSkillName } from '../src/core/skills/index.ts';
 import {
 	ToolRegistry,
 	createCreateNoteTool,
+	createInspectLinksTool,
 } from '../src/core/tools/index.ts';
 import { ChangeStagingManager } from '../src/core/transactions/index.ts';
 import { McpToolServer } from '../src/core/models/mcp-tool-server.ts';
@@ -104,6 +105,30 @@ test('McpToolServer blocks mutating tools in plan mode and allows read tools', a
 	staging.startTurn();
 	const registry = new ToolRegistry();
 	registry.register(createCreateNoteTool(staging));
+	registry.register(
+		createInspectLinksTool({
+			isPathWithinVault: (p) => !p.includes('..') && !p.startsWith('/'),
+			async inspectLinks(params) {
+				if (params.view === 'orphans') {
+					return {
+						mode: 'vault',
+						view: 'orphans',
+						totalOrphans: 1,
+						notes: ['Lonely.md'],
+					};
+				}
+				return {
+					mode: 'note',
+					path: params.path ?? '',
+					outgoing: [],
+					unresolved: [],
+					embeds: [],
+					backlinks: [],
+					totalBacklinks: 0,
+				};
+			},
+		}),
+	);
 	registry.register({
 		name: 'read_stub',
 		description: 'Reads',
@@ -164,6 +189,14 @@ test('McpToolServer blocks mutating tools in plan mode and allows read tools', a
 		assert.equal(staging.getActive()?.operations.length, 0);
 
 		assert.deepEqual(await callTool('read_stub', {}), { ok: true });
+		assert.deepEqual(await callTool('inspect_links', { view: 'orphans' }), {
+			mode: 'vault',
+			view: 'orphans',
+			totalOrphans: 1,
+			notes: ['Lonely.md'],
+		});
+		const badLinks = await callTool('inspect_links', { path: '../outside.md' });
+		assert.match(badLinks.error, /must stay within the vault/);
 
 		// Aborted turn signal short-circuits tool execution
 		const abortController = new AbortController();

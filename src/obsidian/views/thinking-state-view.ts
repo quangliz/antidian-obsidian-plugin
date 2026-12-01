@@ -113,6 +113,7 @@ const quoted = (value: unknown): string | undefined =>
 const NOTE_PATH_TOOLS = new Set([
 	'read_note',
 	'get_note_outline',
+	'inspect_links',
 	'create_note',
 	'edit_note',
 	'patch_note',
@@ -620,6 +621,8 @@ export class ThinkingStateView {
 		const webSearches = count(['web_search', 'search_web']);
 		if (webSearches) clauses.push([{ text: webSearches === 1 ? 'searched the web' : `searched the web ${webSearches} times` }]);
 		if (count(['list_notes'])) clauses.push([{ text: 'listed notes' }]);
+		const linkCalls = count(['inspect_links']);
+		if (linkCalls) clauses.push([{ text: linkCalls === 1 ? 'inspected links' : `inspected links ${linkCalls} times` }]);
 		fileClause('read', pathsOf(['read_note', 'get_note_outline']));
 		fileClause('created', pathsOf(['create_note']));
 		const writeTools = ['edit_note', 'patch_note', 'replace_block', 'append_note', 'update_frontmatter'];
@@ -669,7 +672,7 @@ export class ThinkingStateView {
 		else if (askedCount > 1) clauses.push([{ text: `asked ${askedCount} questions` }]);
 
 		const known = new Set([
-			'search_notes', 'web_search', 'search_web', 'list_notes', 'read_note', 'get_note_outline',
+			'search_notes', 'web_search', 'search_web', 'list_notes', 'read_note', 'get_note_outline', 'inspect_links',
 			'create_note', 'edit_note', 'patch_note', 'replace_block', 'append_note', 'update_frontmatter',
 			'move_note', 'delete_note', 'load_skill', 'list_skills', 'ask_question', 'update_steps', 'update_focus',
 		]);
@@ -748,6 +751,27 @@ export class ThinkingStateView {
 				return file('Read');
 			case 'get_note_outline':
 				return file('Outline');
+			case 'inspect_links': {
+				if (typeof args.path === 'string' && args.path) {
+					return file('Inspect links');
+				}
+				const viewLabel =
+					args.view === 'unresolved'
+						? 'Unresolved links'
+						: args.view === 'orphans'
+							? 'Orphan notes'
+							: args.view === 'hubs'
+								? 'Hub notes'
+								: undefined;
+				const parts = [
+					viewLabel,
+					typeof args.folder === 'string' && args.folder ? args.folder : '',
+				].filter(Boolean);
+				return {
+					primary: 'Inspect links',
+					secondary: parts.length > 0 ? parts.join(' · ') : undefined,
+				};
+			}
 			case 'create_note':
 				return file('Create');
 			case 'edit_note':
