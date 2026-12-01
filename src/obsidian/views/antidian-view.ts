@@ -26,6 +26,7 @@ import {
 import { ChangeHistoryModal } from './change-history-modal';
 import type { ConversationNoteInput } from '../../core/sessions/export';
 import { saveConversationNote } from '../conversation-note';
+import { createNoteFromResponse, insertTextIntoActiveNote } from '../response-actions';
 import {
 	formatTokens,
 	AcpSessionSummary,
@@ -392,6 +393,17 @@ export class AntidianView extends ItemView implements HoverParent {
 		return { title, input: { sessionId, savedAt: new Date(), turns } };
 	}
 
+	/** Latest completed assistant response in the open conversation, or null. */
+	getLastAgentResponse(): { text: string; prompt: string } | null {
+		for (let i = this.renderedTurns.length - 1; i >= 0; i--) {
+			const turn = this.renderedTurns[i];
+			if (turn?.agentText?.trim()) {
+				return { text: turn.agentText, prompt: turn.userText };
+			}
+		}
+		return null;
+	}
+
 	private updateSessionTitle(): void {
 		if (!this.sessionTitleEl) return;
 		const provider = this.plugin.antigravityProvider;
@@ -632,6 +644,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				markTableWrappers(answerEl);
 				this.renderAgentFooterRow(agentMsg, {
 					copyText: message.text,
+					promptText: lastTurn?.userText,
 					timestamp: message.timestamp,
 					usage: message.usage,
 					onFork: lastTurn ? () => void this.forkFromTurn(lastTurn) : undefined,
@@ -735,6 +748,9 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.rootEl,
 			this.messagesEl,
 			(text) => this.promptBar?.addQuote(text),
+			(text) => {
+				insertTextIntoActiveNote(this.app, text);
+			},
 		);
 	}
 
@@ -1289,6 +1305,7 @@ export class AntidianView extends ItemView implements HoverParent {
 
 			this.renderAgentFooterRow(agentMsg, {
 				copyText: finalAnswerText,
+				promptText: text,
 				timestamp: new Date().toISOString(),
 				usage: result.usage,
 				onFork: () => void this.forkFromTurn(turnRecord),
@@ -1533,10 +1550,52 @@ export class AntidianView extends ItemView implements HoverParent {
 		});
 	}
 
+	private createInsertButton(parent: HTMLElement, textToInsert: string): void {
+		const insertBtn = parent.createEl('button', {
+			cls: 'antidian-msg-action-btn',
+			attr: { type: 'button', 'aria-label': 'Insert into active note' },
+		});
+		setIcon(insertBtn, 'file-input');
+		setTooltip(insertBtn, 'Insert into active note');
+		insertBtn.addEventListener('click', (e) => {
+			e.stopPropagation();
+			if (insertTextIntoActiveNote(this.app, textToInsert)) {
+				setIcon(insertBtn, 'check');
+				insertBtn.addClass('is-copied');
+				window.setTimeout(() => {
+					setIcon(insertBtn, 'file-input');
+					insertBtn.removeClass('is-copied');
+				}, 1500);
+			}
+		});
+	}
+
+	private createNewNoteButton(
+		parent: HTMLElement,
+		markdown: string,
+		fallbackPrompt?: string,
+	): void {
+		const createBtn = parent.createEl('button', {
+			cls: 'antidian-msg-action-btn',
+			attr: { type: 'button', 'aria-label': 'Create note' },
+		});
+		setIcon(createBtn, 'file-plus');
+		setTooltip(createBtn, 'Create note');
+		createBtn.addEventListener('click', (e) => {
+			e.stopPropagation();
+			if (createBtn.disabled) return;
+			createBtn.disabled = true;
+			void createNoteFromResponse(this.app, markdown, fallbackPrompt).finally(() => {
+				createBtn.disabled = false;
+			});
+		});
+	}
+
 	private renderAgentFooterRow(
 		parent: HTMLElement,
 		opts: {
 			copyText?: string;
+			promptText?: string;
 			timestamp?: string;
 			onFork?: () => void;
 			usage?: {
@@ -1557,6 +1616,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		const left = row.createDiv({ cls: 'antidian-message-meta-left' });
 		if (hasCopy && opts.copyText) {
 			this.createCopyButton(left, opts.copyText);
+			this.createInsertButton(left, opts.copyText);
+			this.createNewNoteButton(left, opts.copyText, opts.promptText);
 		}
 		if (opts.onFork) {
 			const onFork = opts.onFork;

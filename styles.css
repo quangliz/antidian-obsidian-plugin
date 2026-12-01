@@ -3013,6 +3013,13 @@ button.antidian-msg-action-btn.is-copied {
 	color: var(--color-green);
 }
 
+.antidian-msg-action-btn:disabled,
+button.antidian-msg-action-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
+	pointer-events: none;
+}
+
 .antidian-msg-action-btn svg {
 	width: 14px;
 	height: 14px;
@@ -3265,13 +3272,14 @@ button.antidian-msg-action-btn.is-copied {
 	color: var(--text-accent);
 }
 
-/* ── Floating Quote Popover on Response Selection ─────────────────────────── */
+/* ── Floating Selection Actions Popover on Response Selection ─────────────── */
 
 .antidian-quote-popover {
 	position: absolute;
 	z-index: 40;
 	display: flex;
 	align-items: center;
+	gap: 2px;
 	padding: 2px;
 	border-radius: 999px;
 	background: var(--background-primary);
@@ -3279,6 +3287,13 @@ button.antidian-msg-action-btn.is-copied {
 	box-shadow: var(--shadow-s);
 	user-select: none;
 	animation: pop-in 120ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.antidian-quote-popover-sep {
+	width: 1px;
+	height: 14px;
+	background: var(--background-modifier-border);
+	flex-shrink: 0;
 }
 
 .antidian-quote-popover-btn,

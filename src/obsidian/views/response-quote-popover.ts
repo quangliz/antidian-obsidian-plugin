@@ -13,13 +13,14 @@ function toElement(node: Node | null): Element | null {
 }
 
 /**
- * Floating "Quote" popover shown when the user selects text inside an
+ * Floating "Quote | Insert" popover shown when the user selects text inside an
  * Antidian response (`.antidian-answer-body`).
  */
 export class ResponseQuotePopover {
 	private rootEl: HTMLElement;
 	private messagesEl: HTMLElement;
 	private onQuote: (text: string) => void;
+	private onInsert?: (text: string) => void;
 	private popoverEl: HTMLElement;
 	private selectedText = '';
 	private isVisible = false;
@@ -69,38 +70,56 @@ export class ResponseQuotePopover {
 		rootEl: HTMLElement,
 		messagesEl: HTMLElement,
 		onQuote: (text: string) => void,
+		onInsert?: (text: string) => void,
 	) {
 		this.rootEl = rootEl;
 		this.messagesEl = messagesEl;
 		this.onQuote = onQuote;
+		this.onInsert = onInsert;
 
 		this.popoverEl = this.rootEl.createDiv({
 			cls: 'antidian-quote-popover antidian-hidden',
-			attr: { role: 'toolbar', 'aria-label': 'Quote selection' },
-		});
-
-		const btnEl = this.popoverEl.createEl('button', {
-			cls: 'antidian-quote-popover-btn',
-			text: 'Quote',
-			attr: { type: 'button' },
+			attr: { role: 'toolbar', 'aria-label': 'Selection actions' },
 		});
 
 		const keepSelection = (e: Event) => {
 			e.preventDefault();
 			e.stopPropagation();
 		};
-		btnEl.addEventListener('pointerdown', keepSelection);
-		btnEl.addEventListener('mousedown', keepSelection);
-		btnEl.addEventListener('click', (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			const text = this.getAnswerSelection()?.text || this.selectedText;
-			if (text) {
-				this.applyQuote(text);
-			} else {
-				this.hide();
-			}
-		});
+
+		const addActionButton = (
+			label: string,
+			ariaLabel: string,
+			action: (text: string) => void,
+		) => {
+			const btnEl = this.popoverEl.createEl('button', {
+				cls: 'antidian-quote-popover-btn',
+				text: label,
+				attr: { type: 'button', 'aria-label': ariaLabel },
+			});
+			btnEl.addEventListener('pointerdown', keepSelection);
+			btnEl.addEventListener('mousedown', keepSelection);
+			btnEl.addEventListener('click', (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				const text = this.getAnswerSelection()?.text || this.selectedText;
+				if (text) {
+					this.applyAction(text, action);
+				} else {
+					this.hide();
+				}
+			});
+		};
+
+		addActionButton('Quote', 'Quote selection in chat', this.onQuote);
+		if (this.onInsert) {
+			const onInsert = this.onInsert;
+			this.popoverEl.createSpan({
+				cls: 'antidian-quote-popover-sep',
+				attr: { 'aria-hidden': 'true' },
+			});
+			addActionButton('Insert', 'Insert selection into active note', onInsert);
+		}
 
 		const doc = this.rootEl.doc;
 		this.messagesEl.addEventListener('mousedown', this.onMessagesMouseDown);
@@ -216,9 +235,9 @@ export class ResponseQuotePopover {
 		});
 	}
 
-	private applyQuote(text: string): void {
+	private applyAction(text: string, action: (text: string) => void): void {
 		this.messagesEl.win.getSelection()?.removeAllRanges();
 		this.hide();
-		this.onQuote(text);
+		action(text);
 	}
 }

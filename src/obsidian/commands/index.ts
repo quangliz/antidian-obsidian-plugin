@@ -4,6 +4,7 @@ import { mediaMimeForName } from '../../core/files';
 import { ANTIDIAN_ICON } from '../icon';
 import { ChangeHistoryModal } from '../views/change-history-modal';
 import { saveConversationNote } from '../conversation-note';
+import { createNoteFromResponse, insertTextIntoActiveNote } from '../response-actions';
 import { openVaultInstructions } from '../vault-instructions';
 
 export function registerCommands(plugin: AntidianPlugin): void {
@@ -162,6 +163,32 @@ export function registerCommands(plugin: AntidianPlugin): void {
 			const view = plugin.findView();
 			if (!view?.getConversationExport()) return false;
 			if (!checking) void saveConversationNote(plugin.app, view);
+			return true;
+		},
+	});
+
+	plugin.addCommand({
+		id: 'insert-last-response-into-active-note',
+		name: 'Insert last response into active note',
+		checkCallback: (checking) => {
+			const last = plugin.findView()?.getLastAgentResponse();
+			if (!last) return false;
+			if (!checking) {
+				insertTextIntoActiveNote(plugin.app, last.text);
+			}
+			return true;
+		},
+	});
+
+	plugin.addCommand({
+		id: 'create-note-from-last-response',
+		name: 'Create note from last response',
+		checkCallback: (checking) => {
+			const last = plugin.findView()?.getLastAgentResponse();
+			if (!last) return false;
+			if (!checking) {
+				void createNoteFromResponse(plugin.app, last.text, last.prompt);
+			}
 			return true;
 		},
 	});
