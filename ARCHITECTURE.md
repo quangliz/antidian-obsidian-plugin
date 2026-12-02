@@ -14,7 +14,7 @@ AntidianView (Obsidian Sidebar UI)
       → ContextCompiler (active note outline/selection, mode notice)
       → AntigravityProvider / AntigravityAcpClient (spawns `agy acp`)
       → McpToolServer (127.0.0.1 HTTP MCP server `antidian-vault`)
-          → ToolRegistry (13 vault tools + `update_focus`)
+          → ToolRegistry (14 vault tools + `update_focus`)
               → ObsidianVaultAdapter / StagedVaultOverlay / ChangeStagingManager
 ```
 
@@ -26,18 +26,19 @@ Antidian enforces a strict one-way dependency boundary (`src/main.ts` → `src/o
   - `agent/` — Agent orchestration loop and default system prompt.
   - `context/` — `ContextCompiler` (deduplicated active note outline/selection, Plan Mode notice, forked context handling).
   - `link-graph.ts` — Pure vault link graph traversal, backlink context extraction, 2-hop neighborhood BFS, vault topology views (`unresolved`, `orphans`, `hubs`), and opt-in unlinked mention matching.
+  - `vault-overview.ts` — Pure zero-disk-I/O vault taxonomy rollup (depth-capped folder direct/recursive counts, normalized nested tag frequencies, and frontmatter property types with privacy-safe repeated-only sample values).
   - `models/` — ACP client (`antigravity-acp.ts`), tool permission policy (`tool-permissions.ts`), ACP form elicitation parser/encoder (`elicitation.ts`), plan/focus progress parser (`plan.ts`), provider wrapper (`antigravity-provider.ts`), local HTTP MCP server (`mcp-tool-server.ts`), managed binary downloader/updater (`agy-binary-manager.ts`), and diagnostics (`agy-diagnostics.ts`).
   - `sessions/` — Trace recording and replay merging (`trace.ts`, including rebuilding image-only turns the CLI does not replay), `agy` transcript loading (`transcript.ts`), conversation export (`export.ts`), and response-to-note helpers (`response-note.ts`).
   - `skills/` — Recognizes skill reads in tool traces (`agy` itself discovers and loads skills).
   - `tools/` — `ToolRegistry` and the tool definitions.
-  - `transactions/` — `ChangeStagingManager`, `StagedVaultOverlay`, `ChangeSetValidator`, `ChangeSetDiffGenerator`, `MutationGate`, `ChangeSetApplicator`, pending review queue helpers (`pending-review.ts`), and Markdown structural helpers (including atomic multi-hunk `applyMultiBlockReplace`).
+  - `transactions/` — `ChangeStagingManager`, `StagedVaultOverlay`, `ChangeSetValidator`, `ChangeSetDiffGenerator`, `MutationGate`, `ChangeSetApplicator`, `ChangeHistory` (with content hashing, conflict-aware undo, and redo snapshots), pending review queue helpers (`pending-review.ts`), and Markdown structural helpers (including atomic multi-hunk `applyMultiBlockReplace`).
   - `types/` — Core domain and service interfaces (`vault`, `context`, `changes`, `model`, `sessions`, `elicitation`, `plan`, `permissions`).
 - `src/obsidian/` — Obsidian SDK integration:
   - `adapters/` — `Vault`, `MetadataCache`, `Workspace`, and `Editor` adapters.
   - `commands/` — Command palette registrations and editor context menu hooks.
   - `editor/` — CodeMirror 6 `InlineDiffController` for inline write approvals and `revealPendingReview` navigation in open Markdown views.
   - `response-actions.ts` — Insert-at-cursor (via `editor.replaceSelection` with native undo) and create-note handlers for assistant responses.
-  - `views/` — Sidebar view, sign-in screen shown instead of the prompt bar until the backend is usable (`sign-in-view.ts`), prompt bar (autocomplete chips, selection chips, drag-and-drop/clipboard media attachments, media preview modal), docked pending-changes review bar (`pending-changes-bar-view.ts`), docked interactive question/poll card (`elicitation-card-view.ts`), tool permission card (`permission-card-view.ts`), floating response selection popover (`response-quote-popover.ts`), thinking trace, diff renderer, model menu, and resizable session drawer.
+  - `views/` — Sidebar view (with sticky auto-scroll state in `scroll-anchor.ts` and permission mode cycling in `mode-cycle.ts`), sign-in screen shown instead of the prompt bar until the backend is usable (`sign-in-view.ts`), prompt bar (autocomplete chips, selection chips, drag-and-drop/clipboard media attachments, media preview modal), docked pending-changes review bar (`pending-changes-bar-view.ts`), docked interactive question/poll card (`elicitation-card-view.ts`), tool permission card (`permission-card-view.ts`), floating response selection popover (`response-quote-popover.ts`), thinking trace, diff renderer, model menu, conflict-aware change history modal, and resizable recency-grouped session drawer.
 - `src/main.ts` — Thin composition root that wires services, registers tools/views/commands, and handles lifecycle cleanup.
 - `src/settings.ts` — Persisted plugin settings and `AntidianSettingTab`.
 
@@ -47,10 +48,12 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 
 | Category | Tools |
 | --- | --- |
-| **Read & Explore** | `list_notes`, `get_note_outline`, `inspect_links`, `search_notes`, `read_note` |
+| **Read & Explore** | `get_vault_overview`, `list_notes`, `get_note_outline`, `inspect_links`, `search_notes`, `read_note` |
 | **Structural Mutations** | `replace_block`, `patch_note`, `append_note`, `update_frontmatter`, `create_note`, `edit_note` |
 | **File Operations** | `move_note` (move or rename; Obsidian updates links per the user's settings), `delete_note` (text files only, to the trash) |
 | **Progress Tracking** | `update_focus` (intercepted into live focus UI; hidden from trace rows) |
+
+`get_vault_overview` is a zero-disk-I/O discovery tool backed by `src/core/vault-overview.ts`, `Vault.getMarkdownFiles()`, and `MetadataCache.getFileCache()`. It accepts optional `folder` (vault-boundary checked, excluding hidden paths), `depth` (`1`–`5`, default `2`), `sections` (`folders`, `tags`, `properties`), and `limit` (`1`–`100`, default `30`), returning folder direct/recursive note counts, normalized nested tag rollups (without double-counting per note), and discovered frontmatter property types with privacy-safe sample values emitted only when exact values repeat across `>= 2` distinct notes (capped at 8 values, `<= 60` chars each).
 
 `list_notes` filters by folder, tag, frontmatter properties (`where`: wanted values, compared as text ignoring case, matching one item of a list and the target of a `[[link]]`; `hasProperties`: non-empty keys), and modification dates (`modifiedAfter` inclusive, `modifiedBefore` exclusive, `YYYY-MM-DD` as local midnight). The matching is pure (`src/core/note-filter.ts`); each listed note carries the values of the properties it was filtered on.
 
@@ -153,9 +156,9 @@ In Ask mode the gate does not hold the MCP request open while the user decides: 
 
 Applied operations keep before-state snapshots in `ChangeHistory` (`src/core/transactions/history.ts`), so they can be reverted individually, via `Undo last agent change`, or from the **Agent changes** window (history button in the sidebar, or `Show agent change history`):
 
-- **Persistence**: `ObsidianChangeHistoryStorage` writes the history to `change-history.json` in the plugin folder after every change, so undo works after Obsidian restarts. Entries recorded before the file finishes loading are kept. Stored entries are parsed as untrusted data; malformed entries or snapshots are skipped.
-- **Limits**: the newest 200 entries are kept. Past 5 million characters of snapshot content, the oldest entries lose their snapshot: they stay listed as too old to undo.
-- **Undo**: an undone entry stays listed but drops its snapshot, and undoing it again is refused.
+- **Persistence**: `ObsidianChangeHistoryStorage` writes the history to `change-history.json` in the plugin folder after every change, so undo works after Obsidian restarts. Entries recorded before the file finishes loading are kept. Stored entries are parsed as untrusted data (backwards-compatible with older entries lacking post-apply hashes, `diffSummary`, or `redoSnapshot`); malformed entries or snapshots are skipped.
+- **Limits**: the newest 200 entries are kept. Past 5 million characters of combined undo and redo snapshot content, the oldest snapshots are pruned while keeping entries listed as too old to undo/redo.
+- **Conflict-aware undo & redo**: `ChangeSetApplicator.apply()` records deterministic 64-bit `afterHash` (and `move.afterHashes` for link-rewritten notes) plus optional `+N/-M` `diffSummary`. Before reverting, `Undo last agent change`, sidebar trace undo, and **Agent changes** (`ChangeHistoryModal`) run `inspectRollback(id)` via exact-path `ObsidianVaultAdapter.readCurrentFile` and present a `ConfirmActionModal` listing any modified, deleted, recreated, or moved files before force-undoing. Undoing captures the pre-undo state into `redoSnapshot` (when within the size cap) and exposes a conflict-checked **Redo** button (`inspectRedo` / `redo`) in **Agent changes** that restores the reverted state and refreshes the undo snapshot so changes can be undone again.
 
 Moves and deletes follow the same pipeline:
 
@@ -172,7 +175,8 @@ Moves and deletes follow the same pipeline:
 - **Saving to a note**: `Save conversation to note` (command or sidebar button) writes the open conversation to the user's default folder for new notes and opens it. `buildConversationNote` (`src/core/sessions/export.ts`, pure) puts each prompt in a `[!question]` callout, keeps replies as Markdown, and lists the notes the turns used (`ThinkingStateView.notePaths()`: the active note, reads, and applied writes; rejected changes and deletions are left out). Only files that still exist are linked. Frontmatter holds `created` and `antidian-session`.
 - **Response-to-note actions**: Each assistant message footer provides **Insert into active note** (inserts raw Markdown at the active editor's cursor/selection via `editor.replaceSelection()` with native `Ctrl+Z` undo, resolving the most recent Markdown leaf even while the sidebar has focus) and **Create note** (creates a clean standalone note in `fileManager.getNewFileParent` using a heading/prompt-derived title with collision numbering and no injected frontmatter). Highlighting text inside an assistant response opens `ResponseQuotePopover` with **Quote | Insert**. Command palette commands `Insert last response into active note` and `Create note from last response` run the same helpers (`src/core/sessions/response-note.ts` and `src/obsidian/response-actions.ts`) against `AntidianView.getLastAgentResponse()`.
 - **Rewinding**: `Undo to before this message` reverts that turn's and later turns' changes and continues in a new session. When earlier turns remain, the new session is seeded with them like a fork (and recorded as one), so the agent still knows what stays on screen.
-- **Forking & organization**: Forked sessions preserve prior conversation context and store parent–child metadata, custom titles, pinned order, deleted IDs, and drawer width in plugin settings.
+- **Forking & organization**: Forked sessions preserve prior conversation context and store parent–child metadata, custom titles, pinned order, deleted IDs, and drawer width in plugin settings. Unpinned conversations are grouped by recency (`Today`, `Yesterday`, `Previous 7 days`, `Previous 30 days`, `Older`) via `groupSessionTreeByRecency` while keeping fork trees intact, and pressing `/` inside the drawer reveals and focuses search.
+- **Sticky auto-scroll & keyboard workflows**: `ScrollAnchor` (`src/obsidian/views/scroll-anchor.ts`) keeps the message feed pinned only while near the bottom; scrolling up detaches and surfaces a floating **Jump to latest** button (`prefers-reduced-motion`-aware smooth scroll). `Open sidebar` focuses the composer, `Shift+Tab` in the composer cycles permission mode (`Ask → Plan → Auto` via `mode-cycle.ts`), and command palette commands expose `New conversation`, `Search conversations`, `Cycle permission mode`, and `Toggle active note context`.
 
 ## Backend Management & Enterprise Settings
 
