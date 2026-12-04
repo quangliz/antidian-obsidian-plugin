@@ -1962,6 +1962,8 @@ input[type='range'].antidian-effort-input::-webkit-slider-thumb {
 .antidian-message-user p {
 	margin: 0;
 	font-size: var(--font-ui-small);
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
 }
 
 .antidian-message-agent {
