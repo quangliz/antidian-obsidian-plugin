@@ -427,7 +427,9 @@ async function defaultExtractTarGz(
 	archivePath: string,
 	destDir: string,
 ): Promise<void> {
-	await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir]);
+	await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir], {
+		windowsHide: true,
+	});
 }
 
 export async function computeFileChecksum(
@@ -1246,6 +1248,9 @@ const defaultExecFileRunner: ExecFileRunner = async (file, args, options) => {
 		timeout: options.timeout,
 		env: options.env,
 		windowsHide: true,
+		...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(file)
+			? { shell: true }
+			: {}),
 	});
 	return {
 		stdout: String(result.stdout ?? ''),

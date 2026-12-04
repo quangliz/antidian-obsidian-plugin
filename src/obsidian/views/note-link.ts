@@ -6,6 +6,8 @@ import {
 	Keymap,
 	Notice,
 	PaneType,
+	setIcon,
+	setTooltip,
 } from 'obsidian';
 
 /** Hover source id registered in main.ts via `registerHoverLinkSource`. */
@@ -155,5 +157,34 @@ export function registerInternalLinkHandlers(
 export function markTableWrappers(el: HTMLElement): void {
 	for (const table of Array.from(el.querySelectorAll(':scope > div > table'))) {
 		table.parentElement?.addClass('antidian-answer-table');
+	}
+}
+
+/** Ensures every rendered code block `<pre>` has a clean copy button. */
+export function enhanceCodeBlocks(el: HTMLElement): void {
+	for (const pre of Array.from(el.querySelectorAll('pre'))) {
+		if (pre.querySelector('.copy-code-button, .antidian-code-copy-btn')) continue;
+		const codeEl = pre.querySelector('code');
+		const text = codeEl?.textContent ?? pre.textContent ?? '';
+		if (!text.trim()) continue;
+		pre.addClass('antidian-code-block');
+		const btn = pre.createEl('button', {
+			cls: 'antidian-code-copy-btn',
+			attr: { type: 'button', 'aria-label': 'Copy code' },
+		});
+		setIcon(btn, 'copy');
+		setTooltip(btn, 'Copy code');
+		btn.addEventListener('click', (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			void navigator.clipboard.writeText(text).then(() => {
+				setIcon(btn, 'check');
+				btn.addClass('is-copied');
+				window.setTimeout(() => {
+					setIcon(btn, 'copy');
+					btn.removeClass('is-copied');
+				}, 1500);
+			});
+		});
 	}
 }

@@ -145,6 +145,25 @@ export class Agent {
 		this.provider.cancel();
 	}
 
+	async steer(
+		userMessage: string,
+		context?: ActiveContext,
+		media?: MediaInput[],
+		permissionMode: HarnessPermissionMode = 'ask',
+	): Promise<boolean> {
+		const compiled = await this.contextCompiler.compile(
+			userMessage,
+			context,
+			permissionMode,
+		);
+		const reviewNotes = isCompactCommand(userMessage)
+			? undefined
+			: this.mutationGate?.takeReviewNotes({ includeAwaiting: true });
+		const turnContextText =
+			[compiled.context, reviewNotes].filter(Boolean).join('\n\n') || undefined;
+		return this.provider.steerTurn(userMessage, media, turnContextText);
+	}
+
 	async resetSession(): Promise<void> {
 		this.cancel();
 		this.contextCompiler.reset();

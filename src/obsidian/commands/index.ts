@@ -1,4 +1,4 @@
-import { Notice, TAbstractFile, TFile } from 'obsidian';
+import { Notice, MarkdownView, TAbstractFile, TFile } from 'obsidian';
 import type AntidianPlugin from '../../main';
 import { mediaMimeForName } from '../../core/files';
 import { ANTIDIAN_ICON } from '../icon';
@@ -19,9 +19,48 @@ export function registerCommands(plugin: AntidianPlugin): void {
 	});
 
 	plugin.addCommand({
+		id: 'toggle-zen-mode',
+		name: 'Toggle zen mode',
+		checkCallback: (checking) => {
+			if (!plugin.zenModeController) return false;
+			if (!checking) {
+				if (!plugin.zenModeController.toggleVisibility()) {
+					new Notice('Collapse the sidebar to use zen mode.');
+				}
+			}
+			return true;
+		},
+	});
+
+	plugin.addCommand({
+		id: 'toggle-zen-mode-history',
+		name: 'Toggle zen mode history',
+		checkCallback: (checking) => {
+			if (!plugin.zenModeController?.hasHistory()) return false;
+			if (!checking) {
+				plugin.zenModeController.toggleHistory();
+			}
+			return true;
+		},
+	});
+
+	plugin.addCommand({
+		id: 'focus-zen-mode-input',
+		name: 'Focus zen mode input',
+		checkCallback: (checking) => {
+			if (!plugin.zenModeController?.hasActivePanel()) return false;
+			if (!checking) {
+				plugin.zenModeController.focusInput();
+			}
+			return true;
+		},
+	});
+
+	plugin.addCommand({
 		id: 'new-conversation',
 		name: 'New conversation',
 		callback: () => {
+			if (plugin.zenModeController?.startNewSession()) return;
 			void plugin.activateView().then((view) => {
 				view?.startNewSession();
 			});
@@ -32,9 +71,22 @@ export function registerCommands(plugin: AntidianPlugin): void {
 		id: 'search-conversations',
 		name: 'Search conversations',
 		callback: () => {
+			if (plugin.zenModeController?.openSessionSearch()) return;
 			void plugin.activateView({ focusPrompt: false }).then((view) => {
 				view?.openSessionSearch();
 			});
+		},
+	});
+
+	plugin.addCommand({
+		id: 'cycle-zen-mode-window',
+		name: 'Switch zen mode chat window',
+		checkCallback: (checking) => {
+			if (!plugin.zenModeController?.hasActivePanel()) return false;
+			if (!checking && !plugin.zenModeController.cycleSource()) {
+				new Notice('Only one antidian view is in the collapsed sidebar.');
+			}
+			return true;
 		},
 	});
 
@@ -89,8 +141,38 @@ export function registerCommands(plugin: AntidianPlugin): void {
 		},
 	});
 
+	plugin.addCommand({
+		id: 'inline-edit',
+		name: 'Inline edit',
+		editorCheckCallback: (checking, editor, ctx) => {
+			const view =
+				ctx instanceof MarkdownView
+					? ctx
+					: plugin.app.workspace.getActiveViewOfType(MarkdownView);
+			if (!view || view.getMode() === 'preview') return false;
+			if (!checking) {
+				plugin.inlineEditController.open(editor, view);
+			}
+			return true;
+		},
+	});
+
 	plugin.registerEvent(
 		plugin.app.workspace.on('editor-menu', (menu, editor, info) => {
+			const view =
+				info instanceof MarkdownView
+					? info
+					: plugin.app.workspace.getActiveViewOfType(MarkdownView);
+			if (view && view.getMode() !== 'preview') {
+				menu.addItem((item) => {
+					item
+						.setTitle(`Inline edit with ${plugin.manifest.name}`)
+						.setIcon(ANTIDIAN_ICON)
+						.onClick(() => {
+							plugin.inlineEditController.open(editor, view);
+						});
+				});
+			}
 			const selected = editor.getSelection();
 			if (!selected || !selected.trim()) return;
 			const from = editor.getCursor('from');

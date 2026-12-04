@@ -91,6 +91,20 @@ test('parseSessionList validates entries and keeps only the vault cwd', () => {
 		{ sessionId: 'c', title: undefined, updatedAt: undefined },
 	]);
 	assert.deepEqual(parseSessionList({ nope: true }, '/vault'), []);
+
+	// agy acp on Windows returns cwd as "/D:/Path/To/Vault" while Obsidian passes "D:\\Path\\To\\Vault".
+	const winSessions = parseSessionList(
+		[
+			{ sessionId: 'w1', cwd: '/D:/GoogleDrive/obsidian/wxd_life', title: 'Life note' },
+			{ sessionId: 'w2', cwd: '/d:/GoogleDrive/obsidian/wxd_life/', title: 'Lower drive' },
+			{ sessionId: 'w3', cwd: '/D:/GoogleDrive/obsidian/other', title: 'Other vault' },
+		],
+		'D:\\GoogleDrive\\obsidian\\wxd_life',
+	);
+	assert.deepEqual(winSessions, [
+		{ sessionId: 'w1', title: 'Life note', updatedAt: undefined },
+		{ sessionId: 'w2', title: 'Lower drive', updatedAt: undefined },
+	]);
 });
 
 test('appendReplayChunk merges consecutive chunks per role', () => {

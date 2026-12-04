@@ -555,6 +555,31 @@ export function getAgyTranscriptPaths(
 	];
 }
 
+function resolveStoredLocalPath(rawPath: string): string {
+	let p = rawPath.trim();
+	if (/^file:\/\//i.test(p)) {
+		try {
+			p = fileURLToPath(p);
+		} catch {
+			// Fall back to path.resolve if URI decoding fails
+		}
+	}
+	if (/^\/[A-Za-z]:\//.test(p)) {
+		p = p.slice(1);
+	}
+	return path.resolve(p);
+}
+
+function isWithinPrefix(resolvedPath: string, allowedPrefix: string): boolean {
+	if (
+		process.platform === 'win32' ||
+		(/^[A-Za-z]:[\\/]/.test(resolvedPath) && /^[A-Za-z]:[\\/]/.test(allowedPrefix))
+	) {
+		return resolvedPath.toLowerCase().startsWith(allowedPrefix.toLowerCase());
+	}
+	return resolvedPath.startsWith(allowedPrefix);
+}
+
 function createScopedStepOutputReader(
 	sessionId: string,
 	appDataDir: string,
@@ -572,8 +597,8 @@ function createScopedStepOutputReader(
 	const allowedPrefix = `${allowedRoot}${path.sep}`;
 
 	return (filePath: string): string | undefined => {
-		const resolved = path.resolve(filePath);
-		if (!resolved.startsWith(allowedPrefix)) return undefined;
+		const resolved = resolveStoredLocalPath(filePath);
+		if (!isWithinPrefix(resolved, allowedPrefix)) return undefined;
 		try {
 			return fs.readFileSync(resolved, 'utf8');
 		} catch {
@@ -605,8 +630,8 @@ async function loadTurnMedia(
 		turns
 			.flatMap((turn) => turn.media ?? [])
 			.map(async (item) => {
-				const resolved = path.resolve(item.uri ?? '');
-				if (!resolved.startsWith(allowedPrefix)) return;
+				const resolved = resolveStoredLocalPath(item.uri ?? '');
+				if (!isWithinPrefix(resolved, allowedPrefix)) return;
 				try {
 					const base64 = await fs.promises.readFile(resolved, 'base64');
 					item.data = `data:${item.mimeType};base64,${base64}`;
