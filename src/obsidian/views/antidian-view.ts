@@ -78,6 +78,9 @@ import { ANTIDIAN_ICON } from '../icon';
 
 export const ANTIDIAN_VIEW_TYPE = 'antidian-sidebar';
 
+/** User messages taller than this many lines auto-collapse with a toggle. */
+const USER_MESSAGE_MAX_LINES = 5;
+
 interface RenderedTurn {
 	userGroupEl: HTMLElement;
 	agentEl?: HTMLElement;
@@ -816,6 +819,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				if (!this.messagesEl || this.rootEl?.hasClass('is-empty-session')) {
 					return;
 				}
+				this.syncUserMessageClamps();
 				if (this.scrollAnchor.isSticky()) {
 					this.scrollToBottom();
 				} else {
@@ -1573,7 +1577,7 @@ export class AntidianView extends ItemView implements HoverParent {
 					...this.promptBar.getKnownChipLabels(),
 					isNote: (name) => this.app.metadataCache.getFirstLinkpathDest(name, '') !== null,
 				});
-		const p = userMsg.createEl('p');
+		const p = userMsg.createEl('p', { cls: 'antidian-message-user-text' });
 		for (const segment of segmentPrompt(body, bodyChips)) {
 			if (!segment.chip) {
 				p.appendText(segment.text);
@@ -1591,6 +1595,71 @@ export class AntidianView extends ItemView implements HoverParent {
 				});
 			}
 		}
+		const toggleBtn = userMsg.createEl('button', {
+			cls: 'antidian-user-expand-btn is-hidden',
+			attr: { type: 'button', 'aria-expanded': 'false' },
+		});
+		const toggleLabel = toggleBtn.createSpan({
+			cls: 'antidian-user-expand-label',
+			text: 'Show more',
+		});
+		const toggleIcon = toggleBtn.createSpan({ cls: 'antidian-user-expand-icon' });
+		setIcon(toggleIcon, 'chevron-down');
+		toggleBtn.addEventListener('click', () => {
+			const expanded = !p.hasClass('is-expanded');
+			p.toggleClass('is-expanded', expanded);
+			this.updateUserExpandButton(toggleBtn, toggleLabel, toggleIcon, expanded);
+			this.syncUserMessageClamp(p);
+		});
+		this.syncUserMessageClamp(p);
+		p.win.requestAnimationFrame(() => this.syncUserMessageClamp(p));
+	}
+
+	private updateUserExpandButton(
+		btn: HTMLElement,
+		label: HTMLElement | null,
+		icon: HTMLElement | null,
+		expanded: boolean,
+	): void {
+		btn.setAttribute('aria-expanded', String(expanded));
+		label?.setText(expanded ? 'Show less' : 'Show more');
+		if (icon) setIcon(icon, expanded ? 'chevron-up' : 'chevron-down');
+	}
+
+	/** Re-checks auto-collapse state on all rendered user messages (e.g. after resize). */
+	private syncUserMessageClamps(): void {
+		if (!this.messagesEl) return;
+		const nodes = this.messagesEl.querySelectorAll<HTMLElement>('.antidian-message-user-text');
+		for (const p of Array.from(nodes)) {
+			this.syncUserMessageClamp(p);
+		}
+	}
+
+	/** Collapses a user message paragraph if it exceeds `USER_MESSAGE_MAX_LINES`. */
+	private syncUserMessageClamp(p: HTMLElement): void {
+		const btn = p.parentElement?.querySelector<HTMLElement>('.antidian-user-expand-btn');
+		if (!btn || !p.isShown() || p.clientWidth === 0) return;
+		const lineHeight = parseFloat(p.win.getComputedStyle(p).lineHeight);
+		if (!Number.isFinite(lineHeight) || lineHeight <= 0) return;
+		const maxHeight = lineHeight * USER_MESSAGE_MAX_LINES;
+		const overflows = p.scrollHeight > maxHeight + 4;
+		if (!overflows) {
+			p.removeClass('is-clamped');
+			if (p.hasClass('is-expanded')) {
+				p.removeClass('is-expanded');
+				this.updateUserExpandButton(
+					btn,
+					btn.querySelector<HTMLElement>('.antidian-user-expand-label'),
+					btn.querySelector<HTMLElement>('.antidian-user-expand-icon'),
+					false,
+				);
+			}
+			btn.addClass('is-hidden');
+			return;
+		}
+		const expanded = p.hasClass('is-expanded');
+		p.toggleClass('is-clamped', !expanded);
+		btn.removeClass('is-hidden');
 	}
 
 	private renderSentSelectionChip(row: HTMLElement, selection: SentSelection): void {

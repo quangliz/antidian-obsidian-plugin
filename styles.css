@@ -1962,8 +1962,58 @@ input[type='range'].antidian-effort-input::-webkit-slider-thumb {
 .antidian-message-user p {
 	margin: 0;
 	font-size: var(--font-ui-small);
+	line-height: 1.5;
 	white-space: pre-wrap;
 	overflow-wrap: break-word;
+}
+
+.antidian-message-user p.is-clamped {
+	max-height: 7.5em;
+	overflow: hidden;
+	-webkit-mask-image: linear-gradient(to bottom, black 62%, transparent);
+	mask-image: linear-gradient(to bottom, black 62%, transparent);
+}
+
+.antidian-message-user button.antidian-user-expand-btn,
+.antidian-message-user button.antidian-user-expand-btn:focus,
+.antidian-message-user button.antidian-user-expand-btn:active {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	margin-top: 4px;
+	margin-left: -4px;
+	padding: 2px 4px;
+	height: auto;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	box-shadow: none;
+	outline: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-family: inherit;
+	line-height: 1.2;
+	cursor: pointer;
+	transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.antidian-message-user button.antidian-user-expand-btn:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.antidian-message-user button.antidian-user-expand-btn:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}
+
+.antidian-message-user button.antidian-user-expand-btn.is-hidden {
+	display: none;
+}
+
+.antidian-user-expand-icon {
+	display: inline-flex;
+	align-items: center;
+	--icon-size: 13px;
 }
 
 .antidian-message-agent {
