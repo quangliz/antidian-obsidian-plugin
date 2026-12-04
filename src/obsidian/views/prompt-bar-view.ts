@@ -2458,10 +2458,8 @@ export class PromptBarView {
 		let allSessions: AcpSessionSummary[] = [];
 
 		const updateGlider = () => {
-			if (rowEls.length === 0) {
-				gliderEl.setCssProps({ opacity: '0' });
-				return;
-			}
+			gliderEl.toggleClass('antidian-hidden', rowEls.length === 0);
+			if (rowEls.length === 0) return;
 			const target = rowEls[activeIdx];
 			if (!target) return;
 			gliderEl.setCssProps({

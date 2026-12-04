@@ -296,7 +296,7 @@ class ActiveInlineEditSession {
 
 		textarea.addEventListener('input', () => {
 			this.lastInstruction = textarea.value;
-			textarea.setCssProps({ height: 'auto' });
+			textarea.style.removeProperty('height');
 			textarea.setCssProps({ height: `${Math.min(textarea.scrollHeight, 140)}px` });
 			this.updateAutocomplete();
 		});
