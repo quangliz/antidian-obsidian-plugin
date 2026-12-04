@@ -106,7 +106,7 @@ interface ElectronClipboard {
  */
 function readClipboardFilePaths(): string[] {
 	try {
-		// eslint-disable-next-line @typescript-eslint/no-require-imports -- electron is provided by Obsidian at runtime and has no ES module entry here
+		// electron is provided by Obsidian at runtime and has no ES module entry here
 		const { clipboard } = require('electron') as { clipboard?: ElectronClipboard };
 		if (!clipboard) return [];
 		const formats = clipboard.availableFormats();
@@ -1333,7 +1333,7 @@ export class PromptBarView {
 		const input = this.inputEl;
 		if (!input) return;
 
-		input.setCssProps({ height: 'auto' });
+		input.style.removeProperty('height');
 		const scrollH = input.scrollHeight;
 		const isZen = Boolean(this.rootEl.closest('.antidian-zen'));
 		const minH = isZen ? 22 : 28;
