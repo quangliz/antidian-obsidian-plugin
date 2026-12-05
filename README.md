@@ -20,7 +20,6 @@
 <p align="center">
   <a href="obsidian://show-plugin?id=antidian"><strong>Install in Obsidian</strong></a> ·
   <a href="https://quangliz.github.io/antidian-obsidian-plugin/">Website</a> ·
-  <a href="ARCHITECTURE.md">Architecture</a> ·
   <a href="https://github.com/quangliz/antidian-obsidian-plugin/issues">Report an issue</a>
 </p>
 
@@ -29,17 +28,17 @@
   <img alt="Antidian in Obsidian: the agent reads the Lease note, works out the renewal deadline, and proposes a new task in Weekly plan, shown inline with Accept and Reject buttons." src="assets/screenshot-light.png">
 </picture>
 
-Antidian runs the official **Antigravity CLI (`agy`)** in the background and gives it careful, reviewable access to your vault. It works with the vault you already have: no folder migration, schema, or note format required.
+Antidian brings Google's Antigravity agent into Obsidian and gives it careful, reviewable access to your vault. It works with the vault you already have: no folder migration, schema, or note format required.
 
 ## Features
 
 - **Chat in the sidebar.** Ask about the open note, `@`-mention other notes, attach images, video, audio, or files, and pick the model and thinking level per conversation. Scroll up freely while the agent streams — a **Jump to latest** button brings you back — and press `Shift+Tab` in the composer to cycle permission modes.
-- **Edits you review inline.** Proposed changes appear as a diff inside the note with **Accept** and **Reject** — including multi-hunk edits in one atomic approval — while a docked pending-changes bar lets you jump between waiting edits or decide them all. Choose how much to trust the agent with three modes (see [Permission modes](#permission-modes)).
+- **Edits you review inline.** Proposed changes appear as a diff inside the note with **Accept** and **Reject**. Several changes to one note are approved together, and a bar at the bottom lets you jump between waiting edits or decide them all at once. Choose how much to trust the agent with three modes (see [Permission modes](#permission-modes)).
 - **Conflict-aware undo and redo.** Every applied change is recorded with a snapshot of the note before it, even after a restart. Before reverting, Antidian warns if a file was edited since the agent touched it, and undone changes can be re-applied with **Redo** from the **Agent changes** window.
 - **Vault-aware tools.** The agent discovers your vault's folders, tags, and properties without imposing schemas, searches and reads notes, inspects links and backlinks, and edits, moves, or deletes notes through Obsidian itself: moves update links, and deletions follow your trash setting.
-- **Slash commands and skills.** Everything `agy` offers shows up after `/`, and each command also appears in the command palette as `Antidian: Run /<name>`, so you can bind it to a hotkey. It runs on the selected text, if any.
+- **Slash commands and skills.** Every command and skill the agent offers shows up after `/`, and each command also appears in the command palette as `Antidian: Run /<name>`, so you can bind it to a hotkey. It runs on the selected text, if any.
 - **Your rules, per vault.** Describe how your vault is organized in `AGENTS.md` and the agent follows it in every conversation.
-- **Extensible with MCP.** Add your own MCP servers, or enable companion plugins that plug in automatically.
+- **More tools when you need them.** Companion plugins such as Excalidraw MCP connect on their own, and you can add other tool servers (MCP) in Settings.
 - **Keep the conversation.** Insert any response (or highlighted excerpt) into your active note, turn a response into a new note, save a full conversation as a note, browse conversations grouped by recency or search them, and undo a turn to try again.
 
 <p align="center">
@@ -112,21 +111,16 @@ To tell the agent how to work in your vault (how it is organized, naming and lin
 
 Add more tools in **Settings → Antidian → MCP servers**:
 
-- **Companion plugins (zero setup)**: enabled Obsidian plugins whose id ends with `-antidian` (such as **Excalidraw MCP**, `excalidraw-mcp-antidian`) are detected automatically over local loopback HTTP (`127.0.0.1` / `localhost`) and can be turned on or off individually.
-- **Custom MCP servers**: add, edit, toggle, or remove local `stdio` or remote `HTTP` servers in Settings (shared with `mcp_config.json`). Changes apply to new conversations.
+- **Companion plugins**: Obsidian plugins made to work with Antidian, such as **Excalidraw MCP**, are found automatically once enabled. Turn each one on or off in this list.
+- **Your own MCP servers**: add, edit, turn on or off, or remove servers, whether they run on your computer or online. The Antigravity CLI uses the same list. Changes apply to new conversations.
 
 ## How it works
 
 <p align="center">
-  <img src="assets/how-it-works.svg" alt="Your vault is reached only through Antidian. Antidian runs agy and talks to it over ACP; agy calls Antidian's local MCP server for vault tools and sends requests to Google's Antigravity backend." width="920">
+  <img src="assets/how-it-works.svg" alt="Your vault is reached only through Antidian. Antidian runs the Antigravity CLI, which asks Antidian for vault tools and sends requests to Google's Antigravity backend." width="920">
 </p>
 
-Antidian runs `agy` in the background and talks to it over the **Agent Client Protocol (ACP)**.
-
-- **From `agy`**: the agent itself, its models, conversations, slash commands, and skills.
-- **From Antidian**: a local **MCP server** that gives the agent tools to work on your vault through Obsidian, plus the chat interface, attachments, inline edit review, the undo history, and saving conversations as notes.
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
+Antidian runs Google's official Antigravity CLI (`agy`) in the background. The agent, its models, conversations, commands, and skills come from Antigravity. Antidian adds the chat sidebar and the only way the agent can reach your vault: tools that work through Obsidian itself, so every edit can be reviewed and undone.
 
 ## Privacy and network use
 
@@ -147,17 +141,9 @@ Antidian drives a local agent process, so Obsidian's automated review lists thes
 
 </details>
 
-## Development
+## Contributing
 
-```bash
-npm install     # install dependencies
-npm run dev     # watch build
-npm test        # core unit tests (no Obsidian needed)
-npm run lint    # ESLint with the Obsidian rules
-npm run build   # typecheck and production bundle
-```
-
-To try a build, copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/antidian/`. Read [AGENTS.md](AGENTS.md) for the project's rules and [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit together. Bug reports and pull requests are welcome in [Issues](https://github.com/quangliz/antidian-obsidian-plugin/issues).
+Bug reports and ideas are welcome in [Issues](https://github.com/quangliz/antidian-obsidian-plugin/issues). To work on the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
