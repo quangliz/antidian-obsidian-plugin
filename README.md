@@ -107,12 +107,37 @@ In every mode, an edit is only applied if it targets a path inside your vault, t
 
 To tell the agent how to work in your vault (how it is organized, naming and linking conventions, the language of your notes), write them in `AGENTS.md` at the vault root. Run `Antidian: Edit vault instructions` to create or open it. The agent reads it, or `GEMINI.md` and rules in `.agents/rules/`, at the start of every conversation. Each file is cut off after 24 KB.
 
+### Your own skills
+
+A skill teaches the agent a workflow you repeat, such as a weekly review or a reading note template. Create a folder in `.agents/skills/` in your vault with a `SKILL.md` file inside:
+
+```markdown
+---
+name: weekly-review
+description: Summarize this week's daily notes into a weekly review.
+---
+Read the daily notes from the last 7 days, then write a review with three sections: Done, Open, and Next.
+```
+
+Start a new conversation and the skill appears after `/` and in the command palette as `Antidian: Run /weekly-review`. Skills in `~/.agents/skills/` work in every vault.
+
 ### MCP servers and companion plugins
 
 Add more tools in **Settings → Antidian → MCP servers**:
 
 - **Companion plugins**: Obsidian plugins made to work with Antidian, such as **Excalidraw MCP**, are found automatically once enabled. Turn each one on or off in this list.
 - **Your own MCP servers**: add, edit, turn on or off, or remove servers, whether they run on your computer or online. The Antigravity CLI uses the same list. Changes apply to new conversations.
+
+## Settings
+
+In **Settings → Antidian** you can:
+
+- sign in with your Google account, and pick the default model and permission mode;
+- turn off **Inline editor diff** to review edits in the sidebar instead of inside the note;
+- turn on **Include open tabs** (see [Privacy](#privacy-and-network-use));
+- open or create your vault instructions;
+- manage MCP servers and companion plugins, and check for updates to the Antigravity CLI;
+- under **Advanced**: use your own copy of the Antigravity CLI, trust a company certificate (for a corporate proxy or VPN), or show raw tool data for troubleshooting.
 
 ## How it works
 

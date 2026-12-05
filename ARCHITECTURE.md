@@ -2,7 +2,7 @@
 
 This document covers the internal architecture, MCP tool surface, mutation pipeline, session storage, backend management, and development workflow for **Antidian**.
 
-For a user-facing overview, see [README.md](./README.md). For contributor and coding rules, see [AGENTS.md](./AGENTS.md).
+For a user-facing overview, see [README.md](./README.md). For setup and pull requests, see [CONTRIBUTING.md](./CONTRIBUTING.md); for coding rules, see [AGENTS.md](./AGENTS.md).
 
 ## Runtime & Transport Architecture
 
@@ -32,7 +32,7 @@ Antidian enforces a strict one-way dependency boundary (`src/main.ts` → `src/o
   - `skills/` — Recognizes skill reads in tool traces (`agy` itself discovers and loads skills).
   - `tools/` — `ToolRegistry` and the tool definitions.
   - `transactions/` — `ChangeStagingManager`, `StagedVaultOverlay`, `ChangeSetValidator`, `ChangeSetDiffGenerator`, `MutationGate`, `ChangeSetApplicator`, `ChangeHistory` (with content hashing, conflict-aware undo, and redo snapshots), pending review queue helpers (`pending-review.ts`), and Markdown structural helpers (including atomic multi-hunk `applyMultiBlockReplace`).
-  - `types/` — Core domain and service interfaces (`vault`, `context`, `changes`, `model`, `sessions`, `elicitation`, `plan`, `permissions`).
+  - `types/` — Core domain and service interfaces (`vault`, `context`, `changes`, `model`, `sessions`, `elicitation`, `plan`, `permissions`, `companion-mcp`).
 - `src/obsidian/` — Obsidian SDK integration:
   - `adapters/` — `Vault`, `MetadataCache`, `Workspace`, and `Editor` adapters.
   - `commands/` — Command palette registrations and editor context menu hooks.
@@ -73,6 +73,15 @@ Note access goes through `ToolRegistry` exposed over `McpToolServer` so the mode
 - The CLI runs a command or skill that starts the prompt; attached context (below) does not get in its way.
 - **Obsidian commands**: `SlashCommandRegistry` (`src/obsidian/commands/slash-commands.ts`) keeps one `Run /<name>` command per advertised command or skill, so each can get a hotkey. `planSlashCommandSync` (pure) adds and removes commands as the list changes; names whose command ids collide keep the first. The list is saved in `cachedMetadata.commands` (and validated again on load), so the commands exist, and the `/` menu is filled, before a session starts. Running one opens the sidebar and sends `/<name>`, followed by the editor's selection as a quoted block (`slashCommandPrompt`), since the CLI only runs a command that starts the prompt. While an answer is coming, it shows a notice instead.
 - `/compact` is sent without context, and the active note is re-sent on the next turn. The CLI completes it without a reply, so replay inserts one to keep it apart from the next prompt.
+
+## MCP Servers & Companion Plugins
+
+Besides `antidian-vault`, the agent can use two kinds of extra MCP servers:
+
+- **User servers**: `agy` reads them itself from `~/.gemini/config/mcp_config.json`, the same file the terminal CLI uses. The **MCP servers** settings rows and `McpServerModal` list, add, edit, toggle (`disabled`), and remove entries through `src/core/models/mcp-config.ts` (`stdio` with command, args, and env, or HTTP with URL and headers). Changes apply to new conversations.
+- **Companion plugins**: `discoverCompanionMcpServers` (`src/obsidian/adapters/companion-mcp.ts`) looks for enabled Obsidian plugins whose id ends in `-antidian` and that expose `getAntidianMcpServer()`. `normalizeCompanionMcpServer` (`src/core/types/companion-mcp.ts`, pure) accepts only a valid server name that is not reserved, and a plain `http:` URL on `127.0.0.1` or `localhost`. Accepted servers are added to `session/new` as HTTP servers (`toAcpHttpMcpServer`); names already used are skipped. Each can be turned off in settings (`disabledCompanionMcps`).
+
+Both kinds are allowed without asking, except in Plan mode (see [Tool Permissions](#tool-permissions)).
 
 ## Vault Instructions
 
@@ -188,10 +197,4 @@ Moves and deletes follow the same pipeline:
 
 ## Development
 
-```bash
-npm install     # Install dependencies
-npm run dev     # Watch mode build (esbuild)
-npm test        # Run core unit tests (Node native test runner, no Obsidian runtime required)
-npm run lint    # Run ESLint + eslint-plugin-obsidianmd rules
-npm run build   # Typecheck (tsc -noEmit) + production esbuild bundle
-```
+Setup commands, how to try a build, and the pull request checklist are in [CONTRIBUTING.md](./CONTRIBUTING.md).

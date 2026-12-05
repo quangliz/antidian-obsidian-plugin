@@ -143,13 +143,13 @@
 					<div class="section-head">
 						<h2>How it works</h2>
 						<p>
-							Antidian runs <code>agy</code> in the background and talks to it over
-							the Agent Client Protocol (ACP).
+							Antidian runs Google’s official Antigravity CLI (<code>agy</code>) in the
+							background, and is the only way it can reach your vault.
 						</p>
 					</div>
 					<figure class="shot diagram">
 						<img src="./assets/how-it-works.svg" width="920" height="300" loading="lazy"
-							alt="Your vault is reached only through Antidian. Antidian runs agy and talks to it over ACP; agy calls Antidian's local MCP server for vault tools and sends requests to Google's Antigravity backend." />
+							alt="Your vault is reached only through Antidian. Antidian runs the Antigravity CLI, which asks Antidian for vault tools and sends requests to Google's Antigravity backend." />
 					</figure>
 					<div class="two-col ledger">
 						<div>
@@ -163,7 +163,7 @@
 						<div>
 							<h3>From Antidian</h3>
 							<ul>
-								<li>An MCP server with tools to search, read and edit your vault through Obsidian</li>
+								<li>Tools to search, read and edit your vault through Obsidian</li>
 								<li>The chat sidebar</li>
 								<li>Edit review and undo</li>
 							</ul>
@@ -293,10 +293,11 @@
 							</p>
 						</div>
 						<div>
-							<h3>Undo, one edit at a time</h3>
+							<h3>Undo and redo, even after a restart</h3>
 							<p>
-								Undo puts a note back to the moment before that edit, so later changes
-								to the same note can be lost. Undo history clears when Obsidian closes.
+								Every applied edit can be undone, also after Obsidian restarts. If you
+								changed the note since, Antidian warns you first, and an undone edit
+								can be brought back with Redo.
 							</p>
 						</div>
 					</div>
@@ -366,7 +367,7 @@
 						Community plugins → Browse, or use its
 						<a href="https://community.obsidian.md/plugins/antidian">plugin page</a>.
 						To build it yourself, follow the
-						<a href="https://github.com/quangliz/antidian-obsidian-plugin/blob/main/ARCHITECTURE.md#development">development guide</a>.
+						<a href="https://github.com/quangliz/antidian-obsidian-plugin/blob/main/CONTRIBUTING.md">contributing guide</a>.
 					</p>
 					<p class="fine">
 						Using Anti-dian? Antidian is its new name, as a separate plugin. Install
