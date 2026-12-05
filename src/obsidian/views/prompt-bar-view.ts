@@ -13,6 +13,9 @@ import {
 } from 'obsidian';
 import type AntidianPlugin from '../../main';
 import { ActiveContext } from '../../core/types/context';
+import { PromptHistoryNavigator } from '../../core/context/prompt-history';
+import { formatSelectionPillLabel } from '../../core/context/selection';
+import type { QueuedTurnPayload } from '../../core/context/turn-queue';
 import { MediaInput } from '../../core/types/model';
 import type { PermissionMode } from '../../settings';
 import { MenuGlider, attachNativeMenuGlider } from './menu-glider';
@@ -38,6 +41,13 @@ import {
 } from './prompt-chips';
 import { formatSelectionBlock } from './user-message-format';
 import { nextPermissionMode, permissionModeLabel } from './mode-cycle';
+import type { AcpSessionSummary } from '../../core/models/antigravity-acp';
+import {
+	formatForkedTitle,
+	formatRelativeTime,
+	searchSessions,
+	type SessionForkRelation,
+} from './session-format';
 
 export interface SelectionSnippet {
 	text: string;
@@ -49,17 +59,30 @@ export interface SelectionSnippet {
 export interface PromptBarCallbacks {
 	/** `chips` are ranges of `text` inserted from autocomplete (@note, @source, /command). */
 	onSend: (text: string, media: MediaInput[], chips: PromptChip[]) => void | Promise<void>;
+	onQueue?: (item: QueuedTurnPayload) => void;
+	onSteer?: (item: QueuedTurnPayload) => void | Promise<void>;
+	onSteerQueued?: () => void | Promise<void>;
+	onWithdrawQueued?: () => void;
+	onClearQueued?: () => void;
 	onCancel?: () => void;
 	onOpenModelMenu: (anchorEl: HTMLElement) => void;
 	onPermissionChange: (mode: PermissionMode) => void;
 	getCurrentModelLabel: () => { name: string; effort?: string };
 	getActiveContext: () => ActiveContext;
+	getPromptHistory?: () => readonly string[];
 	onStartNewSession?: () => void;
+	listSessions?: () => Promise<AcpSessionSummary[]>;
+	getCurrentSessionId?: () => string | null;
+	getSessionForks?: () => Record<string, SessionForkRelation>;
+	getSessionTitles?: () => Record<string, string>;
+	getArchivedSessions?: () => string[];
+	onSelectSession?: (session: AcpSessionSummary) => void | Promise<void>;
 }
 
 interface AutocompleteItem {
 	key: string;
 	name: string;
+	aliases?: string[];
 	desc: string;
 	icon?: string;
 	type: 'source' | 'file' | 'command';
@@ -132,6 +155,24 @@ const OBSIDIAN_CRYSTAL_STOPS = [
 	'rgba(69, 27, 158, 0.85)',   // Inner fold shadow
 ];
 
+const SESSIONS_COMMAND: AutocompleteItem = {
+	key: 'sessions',
+	name: '/sessions',
+	aliases: ['resume'],
+	desc: 'Switch or resume a past conversation',
+	icon: 'history',
+	type: 'command',
+};
+
+const NEW_COMMAND: AutocompleteItem = {
+	key: 'new',
+	name: '/new',
+	aliases: ['clear'],
+	desc: 'Start a fresh conversation',
+	icon: 'square-pen',
+	type: 'command',
+};
+
 const CLEAR_COMMAND: AutocompleteItem = {
 	key: 'clear',
 	name: '/clear',
@@ -149,6 +190,7 @@ export class PromptBarView {
 	private composerAnchorEl!: HTMLElement;
 	private cardEl!: HTMLElement;
 	private canvasEl!: HTMLCanvasElement;
+	private queueStripEl!: HTMLElement;
 	private mediaTrayEl!: HTMLElement;
 	private inputEl!: HTMLTextAreaElement;
 	/** Paints chip backgrounds behind the textarea text (same metrics as the textarea). */
@@ -166,6 +208,12 @@ export class PromptBarView {
 	private modelPillLabelEl!: HTMLElement;
 	private activeNotePillEl!: HTMLElement;
 	private activeNoteLabelEl!: HTMLElement;
+	private selectionContextPillEl!: HTMLElement;
+	private selectionContextLabelEl!: HTMLElement;
+	private canvasContextPillEl!: HTMLElement;
+	private canvasContextLabelEl!: HTMLElement;
+	private browserContextPillEl!: HTMLElement;
+	private browserContextLabelEl!: HTMLElement;
 	private permissionPillEl!: HTMLElement;
 	private permissionIconEl!: HTMLElement;
 	private permissionLabelEl!: HTMLElement;
@@ -188,11 +236,19 @@ export class PromptBarView {
 		) {
 			this.closeAutocompleteMenu();
 		}
+		if (
+			this.sessionPickerEl &&
+			!target.closest('.antidian-session-picker')
+		) {
+			this.closeSessionPicker();
+		}
 	};
+	private queueActionBtnEl!: HTMLButtonElement;
 	private sendBtnEl!: HTMLButtonElement;
 
 	private contextMenuEl: HTMLElement | null = null;
 	private menuContainerEl: HTMLElement | null = null;
+	private sessionPickerEl: HTMLElement | null = null;
 	private gliderEl: HTMLElement | null = null;
 	private menuRowEls: HTMLElement[] = [];
 
@@ -206,7 +262,11 @@ export class PromptBarView {
 	private activeRowIndex = 0;
 	private isGliderEngaged = false;
 	private includeActiveNote = true;
+	private includeSelectionContext = true;
+	private includeCanvasContext = true;
+	private includeBrowserContext = true;
 	private isSending = false;
+	private promptHistory: PromptHistoryNavigator;
 
 	private animFrameId: number | null = null;
 	private isSweeping = false;
@@ -221,6 +281,9 @@ export class PromptBarView {
 		this.plugin = plugin;
 		this.callbacks = callbacks;
 		this.rootEl = containerEl;
+		this.promptHistory = new PromptHistoryNavigator(
+			() => this.callbacks.getPromptHistory?.() ?? [],
+		);
 
 		this.render();
 		this.setupEventListeners();
@@ -238,6 +301,7 @@ export class PromptBarView {
 		this.rootEl.doc.removeEventListener('pointerdown', this.onDocPointerDown);
 		this.closePlusMenu();
 		this.closeAutocompleteMenu();
+		this.closeSessionPicker();
 		this.closePermissionMenu();
 	}
 
@@ -307,8 +371,104 @@ export class PromptBarView {
 		}
 	}
 
+	public resetPromptHistory(): void {
+		this.promptHistory.reset();
+	}
+
+	public restoreDraft(item: QueuedTurnPayload): void {
+		if (!this.inputEl) return;
+		const existing = this.inputEl.value;
+		const nextDraft = existing.trim() && item.rawDraft.trim()
+			? `${item.rawDraft}\n\n${existing}`
+			: item.rawDraft || existing;
+		this.inputEl.value = nextDraft;
+		this.chips = [];
+		this.syncChips();
+		if (item.media.length > 0) {
+			this.stagedMedia.push(...item.media);
+		}
+		if (item.selections.length > 0) {
+			this.stagedSelections.push(...item.selections);
+		}
+		this.renderMediaTray();
+		this.adjustTextareaHeight();
+		this.updateSendButtonState();
+		this.focus();
+	}
+
+	public setQueuedPrompt(item: QueuedTurnPayload | null): void {
+		if (!this.queueStripEl) return;
+		this.queueStripEl.empty();
+		if (!item) {
+			this.queueStripEl.addClass('antidian-hidden');
+			return;
+		}
+		this.queueStripEl.removeClass('antidian-hidden');
+		const badge = this.queueStripEl.createSpan({
+			cls: 'antidian-queue-badge',
+			text: 'Queued',
+		});
+		setTooltip(badge, 'Will send automatically after the current response finishes');
+
+		const previewParts: string[] = [];
+		const trimmed = item.rawDraft.replace(/\s+/g, ' ').trim();
+		if (trimmed) previewParts.push(trimmed);
+		if (item.media.length > 0) {
+			previewParts.push(
+				`${item.media.length} attachment${item.media.length === 1 ? '' : 's'}`,
+			);
+		}
+		if (item.selections.length > 0) {
+			previewParts.push(
+				`${item.selections.length} selection${item.selections.length === 1 ? '' : 's'}`,
+			);
+		}
+		this.queueStripEl.createSpan({
+			cls: 'antidian-queue-preview',
+			text: previewParts.join(' · ') || 'Message',
+		});
+
+		const actions = this.queueStripEl.createDiv({ cls: 'antidian-queue-actions' });
+		const steerBtn = actions.createEl('button', {
+			cls: 'antidian-queue-btn',
+			attr: { type: 'button', 'aria-label': 'Steer running response with this message' },
+		});
+		setIcon(steerBtn, 'corner-down-right');
+		setTooltip(steerBtn, 'Steer now');
+		steerBtn.onclick = (e) => {
+			e.stopPropagation();
+			void this.callbacks.onSteerQueued?.();
+		};
+
+		const editBtn = actions.createEl('button', {
+			cls: 'antidian-queue-btn',
+			attr: { type: 'button', 'aria-label': 'Edit queued message' },
+		});
+		setIcon(editBtn, 'pencil');
+		setTooltip(editBtn, 'Move back to input');
+		editBtn.onclick = (e) => {
+			e.stopPropagation();
+			this.callbacks.onWithdrawQueued?.();
+		};
+
+		const clearBtn = actions.createEl('button', {
+			cls: 'antidian-queue-btn',
+			attr: { type: 'button', 'aria-label': 'Discard queued message' },
+		});
+		setIcon(clearBtn, 'x');
+		setTooltip(clearBtn, 'Cancel queued message');
+		clearBtn.onclick = (e) => {
+			e.stopPropagation();
+			this.callbacks.onClearQueued?.();
+		};
+	}
+
 	public focus(): void {
 		this.inputEl?.focus();
+	}
+
+	public refreshLayout(): void {
+		this.adjustTextareaHeight();
 	}
 
 	public setRunning(running: boolean): void {
@@ -327,8 +487,8 @@ export class PromptBarView {
 			setIcon(this.sendBtnEl, 'arrow-right');
 			setTooltip(this.sendBtnEl, 'Send message');
 			this.sendBtnEl.setAttribute('aria-label', 'Send message');
-			this.updateSendButtonState();
 		}
+		this.updateSendButtonState();
 	}
 
 	public updateModelLabel(): void {
@@ -362,30 +522,105 @@ export class PromptBarView {
 			this.activeNotePillEl.removeClass('is-active');
 			this.activeNotePillEl.removeClass('is-inactive');
 			this.activeNotePillEl.setAttribute('aria-label', 'No active note opened');
-			return;
+		} else {
+			this.activeNotePillEl.removeClass('is-empty');
+
+			if (this.includeActiveNote) {
+				this.activeNotePillEl.addClass('is-active');
+				this.activeNotePillEl.removeClass('is-inactive');
+				this.activeNotePillEl.setAttribute(
+					'aria-label',
+					'Active note included in context (click to exclude)',
+				);
+			} else {
+				this.activeNotePillEl.addClass('is-inactive');
+				this.activeNotePillEl.removeClass('is-active');
+				this.activeNotePillEl.setAttribute(
+					'aria-label',
+					'Active note excluded from context (click to include)',
+				);
+			}
 		}
 
-		this.activeNotePillEl.removeClass('is-empty');
+		this.updateExternalContextPills(ctx);
+	}
 
-		if (this.includeActiveNote) {
-			this.activeNotePillEl.addClass('is-active');
-			this.activeNotePillEl.removeClass('is-inactive');
-			this.activeNotePillEl.setAttribute(
-				'aria-label',
-				'Active note included in context (click to exclude)',
-			);
-		} else {
-			this.activeNotePillEl.addClass('is-inactive');
-			this.activeNotePillEl.removeClass('is-active');
-			this.activeNotePillEl.setAttribute(
-				'aria-label',
-				'Active note excluded from context (click to include)',
-			);
+	private updateExternalContextPills(ctx: ActiveContext): void {
+		if (this.selectionContextPillEl && this.selectionContextLabelEl) {
+			const selected = ctx.selection?.trim() ? ctx.selection : undefined;
+			if (selected) {
+				this.selectionContextPillEl.removeClass('antidian-hidden');
+				this.selectionContextLabelEl.setText(formatSelectionPillLabel(selected));
+				this.selectionContextPillEl.toggleClass('is-active', this.includeSelectionContext);
+				this.selectionContextPillEl.toggleClass('is-inactive', !this.includeSelectionContext);
+				const preview = selected.length > 160 ? `${selected.slice(0, 160)}…` : selected;
+				setTooltip(
+					this.selectionContextPillEl,
+					this.includeSelectionContext
+						? `Editor selection included (click to exclude):\n${preview}`
+						: 'Editor selection excluded (click to include)',
+				);
+			} else {
+				this.selectionContextPillEl.addClass('antidian-hidden');
+			}
+		}
+
+		if (this.canvasContextPillEl && this.canvasContextLabelEl) {
+			const canvas = ctx.canvasSelection;
+			if (canvas && canvas.nodeIds.length > 0) {
+				this.canvasContextPillEl.removeClass('antidian-hidden');
+				this.canvasContextLabelEl.setText(
+					`Canvas (${canvas.nodeIds.length})`,
+				);
+				this.canvasContextPillEl.toggleClass('is-active', this.includeCanvasContext);
+				this.canvasContextPillEl.toggleClass('is-inactive', !this.includeCanvasContext);
+				setTooltip(
+					this.canvasContextPillEl,
+					this.includeCanvasContext
+						? `${canvas.canvasPath}: ${canvas.nodeIds.length} selected node(s) included (click to exclude)`
+						: 'Canvas selection excluded (click to include)',
+				);
+			} else {
+				this.canvasContextPillEl.addClass('antidian-hidden');
+			}
+		}
+
+		if (this.browserContextPillEl && this.browserContextLabelEl) {
+			const browser = ctx.browserSelection;
+			if (browser && browser.text.trim()) {
+				this.browserContextPillEl.removeClass('antidian-hidden');
+				const label = browser.title?.trim() || 'Browser selection';
+				this.browserContextLabelEl.setText(
+					label.length > 22 ? `${label.slice(0, 22)}…` : label,
+				);
+				this.browserContextPillEl.toggleClass('is-active', this.includeBrowserContext);
+				this.browserContextPillEl.toggleClass('is-inactive', !this.includeBrowserContext);
+				setTooltip(
+					this.browserContextPillEl,
+					this.includeBrowserContext
+						? `Selected browser text included${browser.url ? ` (${browser.url})` : ''} (click to exclude)`
+						: 'Browser selection excluded (click to include)',
+				);
+			} else {
+				this.browserContextPillEl.addClass('antidian-hidden');
+			}
 		}
 	}
 
 	public isContextIncluded(): boolean {
 		return this.includeActiveNote;
+	}
+
+	public isSelectionContextIncluded(): boolean {
+		return this.includeSelectionContext;
+	}
+
+	public isCanvasContextIncluded(): boolean {
+		return this.includeCanvasContext;
+	}
+
+	public isBrowserContextIncluded(): boolean {
+		return this.includeBrowserContext;
 	}
 
 	private getObsidianThemeStops(): string[] {
@@ -518,7 +753,7 @@ export class PromptBarView {
 		});
 		this.setupDropZone(shellEl);
 
-		// Top context bar (active note toggle)
+		// Top context bar (active note + canvas + browser toggles)
 		const contextBarEl = shellEl.createDiv({
 			cls: 'antidian-promptbar-context-bar',
 		});
@@ -549,6 +784,102 @@ export class PromptBarView {
 			}
 		};
 
+		this.selectionContextPillEl = contextBarEl.createDiv({
+			cls: 'antidian-promptbar-note-pill antidian-promptbar-ext-pill antidian-promptbar-selection-pill antidian-hidden',
+			attr: {
+				role: 'button',
+				tabindex: '0',
+				'aria-label': 'Toggle editor selection context',
+			},
+		});
+		const selectionIcon = this.selectionContextPillEl.createSpan({
+			cls: 'antidian-promptbar-note-icon',
+		});
+		setIcon(selectionIcon, 'text-select');
+		this.selectionContextLabelEl = this.selectionContextPillEl.createSpan({
+			cls: 'antidian-promptbar-note-label',
+		});
+		const selectionClose = this.selectionContextPillEl.createSpan({
+			cls: 'antidian-promptbar-ext-close',
+		});
+		setIcon(selectionClose, 'x');
+		this.selectionContextPillEl.onclick = (e) => {
+			e.stopPropagation();
+			this.includeSelectionContext = !this.includeSelectionContext;
+			this.updateActiveNotePill();
+		};
+		this.selectionContextPillEl.onkeydown = (e) => {
+			if (e.key === 'Enter' || e.key === ' ') {
+				e.preventDefault();
+				this.includeSelectionContext = !this.includeSelectionContext;
+				this.updateActiveNotePill();
+			}
+		};
+
+		this.canvasContextPillEl = contextBarEl.createDiv({
+			cls: 'antidian-promptbar-note-pill antidian-promptbar-ext-pill antidian-hidden',
+			attr: {
+				role: 'button',
+				tabindex: '0',
+				'aria-label': 'Toggle canvas selection context',
+			},
+		});
+		const canvasIcon = this.canvasContextPillEl.createSpan({
+			cls: 'antidian-promptbar-note-icon',
+		});
+		setIcon(canvasIcon, 'layout-dashboard');
+		this.canvasContextLabelEl = this.canvasContextPillEl.createSpan({
+			cls: 'antidian-promptbar-note-label',
+		});
+		const canvasClose = this.canvasContextPillEl.createSpan({
+			cls: 'antidian-promptbar-ext-close',
+		});
+		setIcon(canvasClose, 'x');
+		this.canvasContextPillEl.onclick = (e) => {
+			e.stopPropagation();
+			this.includeCanvasContext = !this.includeCanvasContext;
+			this.updateActiveNotePill();
+		};
+		this.canvasContextPillEl.onkeydown = (e) => {
+			if (e.key === 'Enter' || e.key === ' ') {
+				e.preventDefault();
+				this.includeCanvasContext = !this.includeCanvasContext;
+				this.updateActiveNotePill();
+			}
+		};
+
+		this.browserContextPillEl = contextBarEl.createDiv({
+			cls: 'antidian-promptbar-note-pill antidian-promptbar-ext-pill antidian-hidden',
+			attr: {
+				role: 'button',
+				tabindex: '0',
+				'aria-label': 'Toggle browser selection context',
+			},
+		});
+		const browserIcon = this.browserContextPillEl.createSpan({
+			cls: 'antidian-promptbar-note-icon',
+		});
+		setIcon(browserIcon, 'globe');
+		this.browserContextLabelEl = this.browserContextPillEl.createSpan({
+			cls: 'antidian-promptbar-note-label',
+		});
+		const browserClose = this.browserContextPillEl.createSpan({
+			cls: 'antidian-promptbar-ext-close',
+		});
+		setIcon(browserClose, 'x');
+		this.browserContextPillEl.onclick = (e) => {
+			e.stopPropagation();
+			this.includeBrowserContext = !this.includeBrowserContext;
+			this.updateActiveNotePill();
+		};
+		this.browserContextPillEl.onkeydown = (e) => {
+			if (e.key === 'Enter' || e.key === ' ') {
+				e.preventDefault();
+				this.includeBrowserContext = !this.includeBrowserContext;
+				this.updateActiveNotePill();
+			}
+		};
+
 		this.updateActiveNotePill();
 
 		// The PromptBar Composer Card
@@ -566,6 +897,11 @@ export class PromptBarView {
 		this.measureEl = this.cardEl.createSpan({
 			cls: 'antidian-promptbar-measure',
 			attr: { 'aria-hidden': 'true' },
+		});
+
+		// Queued follow-up strip
+		this.queueStripEl = this.cardEl.createDiv({
+			cls: 'antidian-queue-strip antidian-hidden',
 		});
 
 		// Media tray (chips for attachments)
@@ -676,6 +1012,21 @@ export class PromptBarView {
 			}
 		};
 
+		// Queue / Steer button (shown while a turn is running and draft is non-empty)
+		this.queueActionBtnEl = rightControls.createEl('button', {
+			cls: 'antidian-promptbar-btn-queue antidian-hidden',
+			attr: { type: 'button', 'aria-label': 'Queue message' },
+		});
+		setIcon(this.queueActionBtnEl, 'list-plus');
+		setTooltip(this.queueActionBtnEl, 'Queue message (Enter) · Steer now (Ctrl/Cmd+Enter)');
+		this.queueActionBtnEl.onclick = (e) => {
+			if (e.ctrlKey || e.metaKey || e.shiftKey) {
+				void this.triggerSteer();
+			} else {
+				this.triggerQueue();
+			}
+		};
+
 		// Circular Send / Stop button
 		this.sendBtnEl = rightControls.createEl('button', {
 			cls: 'antidian-promptbar-btn-send',
@@ -700,6 +1051,7 @@ export class PromptBarView {
 		});
 
 		this.inputEl.addEventListener('input', () => {
+			this.promptHistory.reset();
 			this.syncChips();
 			this.isMenuDismissed = false;
 			this.closePlusMenu();
@@ -774,6 +1126,36 @@ export class PromptBarView {
 				return;
 			}
 
+			if (
+				!this.menuContainerEl &&
+				!this.contextMenuEl &&
+				!this.permissionMenu &&
+				!e.isComposing &&
+				!e.ctrlKey &&
+				!e.metaKey &&
+				!e.altKey &&
+				!e.shiftKey &&
+				(e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Escape')
+			) {
+				const wasRecalling = this.promptHistory.isRecalling(this.inputEl.value);
+				const historyResult = this.promptHistory.handleKey(e.key, {
+					value: this.inputEl.value,
+					selectionStart: this.inputEl.selectionStart,
+					selectionEnd: this.inputEl.selectionEnd,
+				});
+				if (historyResult.handled) {
+					e.preventDefault();
+					const next = historyResult.nextValue ?? '';
+					this.setText(next);
+					this.inputEl.setSelectionRange(next.length, next.length);
+					return;
+				}
+				if (e.key === 'Escape' && wasRecalling) {
+					e.preventDefault();
+					return;
+				}
+			}
+
 			if (e.key === 'Escape' && this.isSending) {
 				e.preventDefault();
 				this.callbacks.onCancel?.();
@@ -784,11 +1166,22 @@ export class PromptBarView {
 				e.preventDefault();
 				if (!this.isSending) {
 					void this.triggerSend();
+				} else if (e.ctrlKey || e.metaKey) {
+					void this.triggerSteer();
+				} else {
+					this.triggerQueue();
 				}
 			}
 		});
 
+		this.inputEl.addEventListener('copy', (event: ClipboardEvent) => {
+			event.stopPropagation();
+		});
+		this.inputEl.addEventListener('cut', (event: ClipboardEvent) => {
+			event.stopPropagation();
+		});
 		this.inputEl.addEventListener('paste', (event: ClipboardEvent) => {
+			event.stopPropagation();
 			const data = event.clipboardData;
 			if (!data) return;
 			// Screenshots and files copied by apps that put real files on the clipboard.
@@ -858,7 +1251,7 @@ export class PromptBarView {
 		}
 	}
 
-	private togglePermissionMenu(): void {
+	private togglePermissionMenu(anchorEl: HTMLElement = this.permissionPillEl): void {
 		if (this.permissionMenu) {
 			this.closePermissionMenu();
 			return;
@@ -894,10 +1287,16 @@ export class PromptBarView {
 
 		this.permissionMenu = menu;
 		this.permissionPillEl.setAttribute('aria-expanded', 'true');
-		const rect = this.permissionPillEl.getBoundingClientRect();
+		const rect = anchorEl.getBoundingClientRect();
+		const alignLeft = anchorEl === this.permissionPillEl;
 		menu.showAtPosition(
-			{ x: rect.right, y: rect.bottom + 4, width: rect.width, left: true },
-			this.permissionPillEl.doc,
+			{
+				x: alignLeft ? rect.right : rect.left,
+				y: rect.bottom + 4,
+				width: rect.width,
+				left: alignLeft,
+			},
+			anchorEl.doc,
 		);
 	}
 
@@ -917,8 +1316,11 @@ export class PromptBarView {
 	}
 
 	private updateSendButtonState(): void {
-		if (!this.sendBtnEl || this.isSending) return;
 		const ready = this.canSend();
+		if (this.queueActionBtnEl) {
+			this.queueActionBtnEl.toggleClass('antidian-hidden', !(this.isSending && ready));
+		}
+		if (!this.sendBtnEl || this.isSending) return;
 		this.sendBtnEl.disabled = !ready;
 		if (ready) {
 			this.sendBtnEl.addClass('is-active');
@@ -933,7 +1335,8 @@ export class PromptBarView {
 
 		input.style.removeProperty('height');
 		const scrollH = input.scrollHeight;
-		const minH = 28;
+		const isZen = Boolean(this.rootEl.closest('.antidian-zen'));
+		const minH = isZen ? 22 : 28;
 		const maxH = 120;
 		const nextH = Math.min(Math.max(scrollH, minH), maxH);
 		input.setCssProps({
@@ -956,8 +1359,8 @@ export class PromptBarView {
 		}
 	}
 
-	private async triggerSend(): Promise<void> {
-		if (!this.canSend() || this.isSending) return;
+	private captureComposerPayload(): QueuedTurnPayload | null {
+		if (!this.canSend()) return null;
 
 		this.syncChips();
 		const rawValue = this.inputEl.value;
@@ -972,7 +1375,8 @@ export class PromptBarView {
 						.join('\n\n')
 				: typedText;
 		// Typed text is last in `text`; move chips from the raw input to it.
-		const shift = text.length - typedText.length - (rawValue.length - rawValue.trimStart().length);
+		const shift =
+			text.length - typedText.length - (rawValue.length - rawValue.trimStart().length);
 		const sentChips = typedText
 			? this.chips
 					.map((c) => ({ ...c, start: c.start + shift, end: c.end + shift }))
@@ -982,6 +1386,7 @@ export class PromptBarView {
 		this.inputEl.value = '';
 		this.chips = [];
 		this.syncChips();
+		this.promptHistory.reset();
 		this.stagedMedia = [];
 		this.stagedSelections = [];
 		this.renderMediaTray();
@@ -989,7 +1394,58 @@ export class PromptBarView {
 		this.closeAutocompleteMenu();
 		this.updateSendButtonState();
 
-		await this.callbacks.onSend(text, media, sentChips);
+		return {
+			text,
+			rawDraft: rawValue,
+			media,
+			chips: sentChips,
+			selections,
+		};
+	}
+
+	private async triggerSend(): Promise<void> {
+		if (this.isSending) return;
+		const exactCmd =
+			this.stagedMedia.length === 0 && this.stagedSelections.length === 0
+				? this.inputEl?.value.trim().toLowerCase()
+				: '';
+		if (exactCmd === '/new' || exactCmd === '/clear') {
+			this.clearInputForAction();
+			this.callbacks.onStartNewSession?.();
+			return;
+		}
+		if (exactCmd === '/sessions' || exactCmd === '/resume') {
+			this.clearInputForAction();
+			await this.openSessionPicker();
+			return;
+		}
+		const payload = this.captureComposerPayload();
+		if (!payload) return;
+		await this.callbacks.onSend(payload.text, payload.media, payload.chips);
+	}
+
+	private clearInputForAction(): void {
+		this.inputEl.value = '';
+		this.chips = [];
+		this.syncChips();
+		this.promptHistory.reset();
+		this.closeAutocompleteMenu();
+		this.adjustTextareaHeight();
+		this.updateSendButtonState();
+	}
+
+	private triggerQueue(): void {
+		if (!this.isSending) return;
+		const payload = this.captureComposerPayload();
+		if (!payload) return;
+		this.callbacks.onQueue?.(payload);
+	}
+
+	private async triggerSteer(): Promise<void> {
+		if (!this.isSending) return;
+		const payload = this.captureComposerPayload();
+		if (!payload) return;
+		await this.callbacks.onSteer?.(payload);
 	}
 
 	/** Labels that autocomplete can insert as chips (for messages replayed from history). */
@@ -1564,6 +2020,33 @@ export class PromptBarView {
 			},
 		];
 
+		if (this.rootEl.closest('.antidian-zen')) {
+			const permMode = this.plugin.settings.permissionMode ?? 'ask';
+			const permOption = PERMISSION_MODES.find((o) => o.value === permMode);
+			items.push({
+				key: 'permission',
+				label: 'Permission',
+				icon: permOption?.icon ?? 'shield',
+				badge: permOption?.label ?? 'Ask',
+				action: () => {
+					this.closePlusMenu();
+					this.togglePermissionMenu(this.plusBtnEl);
+				},
+			});
+			if (this.callbacks.listSessions) {
+				items.push({
+					key: 'sessions',
+					label: 'Conversations',
+					icon: 'panel-left',
+					badge: '/sessions',
+					action: () => {
+						this.closePlusMenu();
+						void this.openSessionPicker();
+					},
+				});
+			}
+		}
+
 		const menuEl = this.composerAnchorEl.createDiv({
 			cls: 'antidian-context-menu',
 			attr: { role: 'menu', 'aria-label': 'Add context' },
@@ -1636,12 +2119,23 @@ export class PromptBarView {
 		const fuzzy = query ? prepareFuzzySearch(query) : null;
 
 		if (kind === 'slash') {
-			const commands = [CLEAR_COMMAND, ...this.getAgentCommands()];
+			const commands = [
+				...(this.callbacks.listSessions ? [SESSIONS_COMMAND] : []),
+				NEW_COMMAND,
+				CLEAR_COMMAND,
+				...this.getAgentCommands(),
+			];
 			if (!fuzzy) return commands;
-			return commands.flatMap((c) => {
-				const match = fuzzy(c.name.slice(1));
-				return match ? [{ ...c, match }] : [];
-			}).sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0));
+			return commands
+				.flatMap((c) => {
+					const nameMatch = fuzzy(c.name.slice(1));
+					if (nameMatch) return [{ ...c, match: nameMatch }];
+					for (const alias of c.aliases ?? []) {
+						if (fuzzy(alias)) return [{ ...c }];
+					}
+					return [];
+				})
+				.sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0));
 		}
 
 		// '@' Sources and Vault Notes
@@ -1823,13 +2317,22 @@ export class PromptBarView {
 		const token = this.parseToken(this.inputEl.value);
 		const currentVal = this.inputEl.value;
 
-		if (item.key === 'clear') {
-			this.inputEl.value = '';
+		if (item.key === 'clear' || item.key === 'new') {
+			this.clearInputForAction();
+			this.callbacks.onStartNewSession?.();
+			this.inputEl.focus();
+			return;
+		}
+
+		if (item.key === 'sessions') {
+			const beforeToken = token ? currentVal.slice(0, token.start).trimEnd() : '';
+			this.inputEl.value = beforeToken;
 			this.chips = [];
 			this.syncChips();
-			this.callbacks.onStartNewSession?.();
 			this.closeAutocompleteMenu();
-			this.inputEl.focus();
+			this.adjustTextareaHeight();
+			this.updateSendButtonState();
+			void this.openSessionPicker();
 			return;
 		}
 
@@ -1905,5 +2408,200 @@ export class PromptBarView {
 			this.menuContainerEl = null;
 		}
 		this.menuRowEls = [];
+	}
+
+	public closeSessionPicker(): void {
+		if (this.sessionPickerEl) {
+			this.sessionPickerEl.remove();
+			this.sessionPickerEl = null;
+		}
+	}
+
+	/** Opens an inline session switcher anchored to the composer (for `/sessions`). */
+	public async openSessionPicker(): Promise<void> {
+		if (!this.callbacks.listSessions) return;
+		this.closePlusMenu();
+		this.closeAutocompleteMenu();
+		this.closePermissionMenu();
+		this.closeSessionPicker();
+
+		const pickerEl = this.composerAnchorEl.createDiv({
+			cls: 'antidian-promptbar-autocomplete antidian-session-picker',
+			attr: { role: 'dialog', 'aria-label': 'Switch conversation' },
+		});
+		this.sessionPickerEl = pickerEl;
+
+		const filterWrap = pickerEl.createDiv({ cls: 'antidian-session-picker-search' });
+		const searchIcon = filterWrap.createSpan({ cls: 'antidian-session-picker-search-icon' });
+		setIcon(searchIcon, 'search');
+		const filterInput = filterWrap.createEl('input', {
+			type: 'text',
+			cls: 'antidian-session-picker-input',
+			attr: { placeholder: 'Filter conversations…', spellcheck: 'false' },
+		});
+
+		const listEl = pickerEl.createDiv({
+			cls: 'antidian-promptbar-menu-list antidian-session-picker-list',
+		});
+		const gliderEl = listEl.createSpan({
+			cls: 'antidian-promptbar-glider',
+			attr: { 'aria-hidden': 'true' },
+		});
+		listEl.createDiv({
+			cls: 'antidian-promptbar-menu-empty',
+			text: 'Loading conversations…',
+		});
+
+		let rowEls: HTMLElement[] = [];
+		let activeIdx = 0;
+		let gliderEngaged = false;
+		let allSessions: AcpSessionSummary[] = [];
+
+		const updateGlider = () => {
+			gliderEl.toggleClass('antidian-hidden', rowEls.length === 0);
+			if (rowEls.length === 0) return;
+			const target = rowEls[activeIdx];
+			if (!target) return;
+			gliderEl.setCssProps({
+				top: `${target.offsetTop}px`,
+				height: `${target.offsetHeight}px`,
+				opacity: gliderEngaged ? '1' : '0.5',
+			});
+			target.scrollIntoView({ block: 'nearest' });
+		};
+
+		const renderRows = () => {
+			for (const row of rowEls) row.remove();
+			listEl.querySelectorAll('.antidian-promptbar-menu-empty').forEach((el) => el.remove());
+			rowEls = [];
+			activeIdx = 0;
+			gliderEngaged = false;
+
+			const query = filterInput.value.trim();
+			const forks = this.callbacks.getSessionForks?.() ?? {};
+			const customTitles = this.callbacks.getSessionTitles?.() ?? {};
+			const archived = new Set(this.callbacks.getArchivedSessions?.() ?? []);
+			const currentId = this.callbacks.getCurrentSessionId?.() ?? null;
+
+			const visible = query
+				? allSessions
+				: allSessions.filter((s) => !archived.has(s.sessionId));
+			const prepared = visible.map((s) => ({
+				...s,
+				title: formatForkedTitle(s, forks[s.sessionId], customTitles[s.sessionId]),
+			}));
+			const hits = searchSessions(prepared, query);
+
+			// Always offer "+ New conversation" at top when not filtered away.
+			if (!query || 'new conversation'.includes(query.toLowerCase())) {
+				const newRow = listEl.createEl('button', {
+					cls: 'antidian-promptbar-menu-row',
+					attr: { type: 'button' },
+				});
+				const iconWrap = newRow.createSpan({ cls: 'antidian-promptbar-menu-icon' });
+				setIcon(iconWrap, 'square-pen');
+				newRow.createSpan({
+					cls: 'antidian-promptbar-menu-name',
+					text: 'New conversation',
+				});
+				newRow.createSpan({
+					cls: 'antidian-promptbar-menu-desc',
+					text: 'Start fresh',
+				});
+				const idx = rowEls.length;
+				newRow.onmouseenter = () => {
+					activeIdx = idx;
+					gliderEngaged = true;
+					updateGlider();
+				};
+				newRow.onclick = (e) => {
+					e.stopPropagation();
+					this.closeSessionPicker();
+					this.callbacks.onStartNewSession?.();
+					this.inputEl.focus();
+				};
+				rowEls.push(newRow);
+			}
+
+			for (const hit of hits.slice(0, 20)) {
+				const isCurrent = hit.session.sessionId === currentId;
+				const row = listEl.createEl('button', {
+					cls: `antidian-promptbar-menu-row${isCurrent ? ' is-current' : ''}`,
+					attr: { type: 'button' },
+				});
+				const iconWrap = row.createSpan({ cls: 'antidian-promptbar-menu-icon' });
+				setIcon(iconWrap, isCurrent ? 'check' : 'message-square');
+				row.createSpan({
+					cls: 'antidian-promptbar-menu-name antidian-session-picker-title',
+					text: hit.session.title,
+				});
+				const time = formatRelativeTime(hit.session.updatedAt);
+				if (time) {
+					row.createSpan({
+						cls: 'antidian-promptbar-menu-desc',
+						text: time,
+					});
+				}
+				const idx = rowEls.length;
+				row.onmouseenter = () => {
+					activeIdx = idx;
+					gliderEngaged = true;
+					updateGlider();
+				};
+				row.onclick = (e) => {
+					e.stopPropagation();
+					this.closeSessionPicker();
+					void this.callbacks.onSelectSession?.(hit.session);
+				};
+				rowEls.push(row);
+			}
+
+			if (rowEls.length === 0) {
+				listEl.createDiv({
+					cls: 'antidian-promptbar-menu-empty',
+					text: 'No matching conversations',
+				});
+			}
+			updateGlider();
+		};
+
+		filterInput.addEventListener('input', () => renderRows());
+		filterInput.addEventListener('keydown', (e: KeyboardEvent) => {
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				e.stopPropagation();
+				this.closeSessionPicker();
+				this.inputEl.focus();
+				return;
+			}
+			if (rowEls.length === 0) return;
+			if (e.key === 'ArrowDown') {
+				e.preventDefault();
+				gliderEngaged = true;
+				activeIdx = (activeIdx + 1) % rowEls.length;
+				updateGlider();
+			} else if (e.key === 'ArrowUp') {
+				e.preventDefault();
+				gliderEngaged = true;
+				activeIdx = (activeIdx - 1 + rowEls.length) % rowEls.length;
+				updateGlider();
+			} else if (e.key === 'Enter') {
+				e.preventDefault();
+				rowEls[activeIdx]?.click();
+			}
+		});
+
+		window.setTimeout(() => {
+			if (this.sessionPickerEl === pickerEl) filterInput.focus();
+		}, 0);
+
+		try {
+			allSessions = await this.callbacks.listSessions();
+		} catch {
+			allSessions = [];
+		}
+		if (this.sessionPickerEl === pickerEl) {
+			renderRows();
+		}
 	}
 }

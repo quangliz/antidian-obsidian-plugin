@@ -45,6 +45,8 @@ export class ContextCompiler {
 	private lastSelection: string | undefined;
 	/** Open tabs last described, as a key; undefined when none were. */
 	private lastOpenFiles: string | undefined;
+	private lastCanvasSelectionKey: string | undefined;
+	private lastBrowserSelectionKey: string | undefined;
 	private pendingForkTurns: ForkedTurn[] | null = null;
 
 	constructor(options: ContextCompilerOptions = {}) {
@@ -55,6 +57,8 @@ export class ContextCompiler {
 		this.lastActiveFile = undefined;
 		this.lastSelection = undefined;
 		this.lastOpenFiles = undefined;
+		this.lastCanvasSelectionKey = undefined;
+		this.lastBrowserSelectionKey = undefined;
 		this.pendingForkTurns = null;
 	}
 
@@ -81,6 +85,8 @@ export class ContextCompiler {
 			this.lastActiveFile = undefined;
 			this.lastSelection = undefined;
 			this.lastOpenFiles = undefined;
+			this.lastCanvasSelectionKey = undefined;
+			this.lastBrowserSelectionKey = undefined;
 			return { contextRefs: [] };
 		}
 
@@ -110,7 +116,7 @@ export class ContextCompiler {
 		const fileChanged = activeFile !== this.lastActiveFile;
 		const selectionChanged = selection !== this.lastSelection;
 
-		if (activeFile && (fileChanged || selectionChanged)) {
+		if (activeFile && (fileChanged || (selection && selectionChanged))) {
 			const noteName = activeFile
 				.replace(/\.md$/, '')
 				.split('/')
@@ -145,6 +151,13 @@ export class ContextCompiler {
 					snippet: selection.length > 200 ? `${selection.slice(0, 200)}…` : selection,
 				});
 			}
+		} else if (selection && selectionChanged) {
+			blocks.push(`[Selected Text in Editor:\n${selection}\n]`);
+			contextRefs.push({
+				path: 'Editor selection',
+				reason: 'Selection',
+				snippet: selection.length > 200 ? `${selection.slice(0, 200)}…` : selection,
+			});
 		}
 
 		this.lastActiveFile = activeFile;
@@ -162,6 +175,48 @@ export class ContextCompiler {
 			for (const path of openFiles) contextRefs.push({ path, reason: 'Open tab' });
 		}
 		this.lastOpenFiles = openKey;
+
+		// 5. Canvas selection (deduplicated)
+		const canvasSel = context?.canvasSelection;
+		const canvasKey =
+			canvasSel && canvasSel.nodeIds.length > 0
+				? `${canvasSel.canvasPath}::${canvasSel.nodeIds.join(',')}`
+				: undefined;
+		if (canvasSel && canvasKey && canvasKey !== this.lastCanvasSelectionKey) {
+			const lines =
+				canvasSel.nodeSummaries && canvasSel.nodeSummaries.length > 0
+					? canvasSel.nodeSummaries
+					: canvasSel.nodeIds.map((id) => `- Node ${id}`);
+			blocks.push(
+				`[Selected Canvas Nodes in ${canvasSel.canvasPath} (${canvasSel.nodeIds.length}):\n${lines.join('\n')}\n]`,
+			);
+			contextRefs.push({
+				path: canvasSel.canvasPath,
+				reason: 'Canvas selection',
+				snippet: `${canvasSel.nodeIds.length} node${canvasSel.nodeIds.length === 1 ? '' : 's'}`,
+			});
+		}
+		this.lastCanvasSelectionKey = canvasKey;
+
+		// 6. Browser / Webview selection (deduplicated)
+		const browserSel = context?.browserSelection;
+		const browserText = browserSel?.text.trim() ?? '';
+		const browserKey = browserText
+			? `${browserSel?.url ?? ''}::${browserSel?.title ?? ''}::${browserText}`
+			: undefined;
+		if (browserSel && browserKey && browserKey !== this.lastBrowserSelectionKey) {
+			const headerParts: string[] = [];
+			if (browserSel.title) headerParts.push(browserSel.title);
+			if (browserSel.url) headerParts.push(browserSel.url);
+			const meta = headerParts.length > 0 ? ` (${headerParts.join(' — ')})` : '';
+			blocks.push(`[Selected Text in Browser${meta}:\n${browserText}\n]`);
+			contextRefs.push({
+				path: browserSel.url || browserSel.title || 'Browser',
+				reason: 'Browser selection',
+				snippet: browserText.length > 200 ? `${browserText.slice(0, 200)}…` : browserText,
+			});
+		}
+		this.lastBrowserSelectionKey = browserKey;
 
 		return {
 			context: blocks.length > 0 ? blocks.join('\n\n') : undefined,

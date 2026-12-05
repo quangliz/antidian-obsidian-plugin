@@ -32,9 +32,15 @@ import {
 	type McpServerListItem,
 } from './core/models/mcp-config';
 import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
+import {
+	resolveDeviceHostKey,
+	resolveHostMappedValue,
+	updateHostMappedValue,
+} from './core/models/host-settings';
 import { McpServerModal } from './obsidian/views/mcp-server-modal';
 import { findInstructionFiles, openVaultInstructions } from './obsidian/vault-instructions';
 import { describeInstructionFiles } from './core/vault-instructions';
+import { SkillsSettingsPanel } from './obsidian/views/skills-settings-view';
 
 export type PermissionMode = 'ask' | 'plan' | 'auto';
 
@@ -44,10 +50,20 @@ export interface AntidianSettings {
 	thoughtLevel?: string;
 	permissionMode?: PermissionMode;
 	cliPath?: string;
+	/** Per-device overrides for the agy binary path, keyed by hostname. */
+	cliPathsByHost?: Record<string, string>;
 	/** Optional PEM-encoded CA certificate path for corporate TLS/VPN proxies. */
 	caCertificates?: string;
+	/** Per-device overrides for CA certificates, keyed by hostname. */
+	caCertificatesByHost?: Record<string, string>;
 	/** Highlight pending write approvals inline in open Markdown editors. */
 	enableInlineDiff?: boolean;
+	/** Float a compact chat bar at the bottom of the workspace when the sidebar collapses. */
+	enableZenMode?: boolean;
+	/** Dragged offset of the floating Zen panel (null = docked). */
+	zenModePosition?: { x: number; y: number } | null;
+	/** Automatically generate a short title after the first turn if agy didn't supply one. */
+	enableAutoTitleGeneration?: boolean;
 	/** Send the outlines (not the text) of other notes open in tabs with each prompt. */
 	includeOpenTabs?: boolean;
 	/** Show raw tool arguments and output in the thinking trace (for debugging). */
@@ -65,6 +81,8 @@ export interface AntidianSettings {
 	sessionDrawerWidth?: number;
 	/** Pinned session IDs, in the order shown at the top of the conversation drawer. */
 	pinnedSessions?: string[];
+	/** Archived session IDs (hidden from the main list and viewable under Archived). */
+	archivedSessions?: string[];
 	/** Session IDs deleted by the user (filtered from the conversation list). */
 	deletedSessions?: string[];
 	/** Companion `*-antidian` plugin IDs whose auto-detected MCP server is disabled. */
@@ -77,6 +95,9 @@ export const DEFAULT_SETTINGS: AntidianSettings = {
 	cliPath: '',
 	caCertificates: '',
 	enableInlineDiff: true,
+	enableZenMode: true,
+	zenModePosition: null,
+	enableAutoTitleGeneration: true,
 	includeOpenTabs: false,
 	showRawToolData: false,
 };
@@ -136,18 +157,33 @@ export class AntidianSettingTab extends PluginSettingTab {
 		}
 	}
 
+	private get effectiveCliPath(): string {
+		return resolveHostMappedValue(
+			this.plugin.settings.cliPathsByHost,
+			this.plugin.settings.cliPath,
+		);
+	}
+
+	private get effectiveCaCertificates(): string {
+		return resolveHostMappedValue(
+			this.plugin.settings.caCertificatesByHost,
+			this.plugin.settings.caCertificates,
+		);
+	}
+
 	private get cliFound(): boolean {
-		return isAgyBinaryAvailable(this.plugin.settings.cliPath);
+		return isAgyBinaryAvailable(this.effectiveCliPath || undefined);
 	}
 
 	private get hasCustomPath(): boolean {
-		return Boolean(this.plugin.settings.cliPath?.trim());
+		return Boolean(this.effectiveCliPath);
 	}
 
 	/** Must stay free of side effects: Obsidian also calls it to index the settings. */
 	private getGroups(): SettingGroupRows[] {
 		const { cliFound, hasCustomPath } = this;
-		const backend = detectAgyBackend(this.plugin.settings.cliPath);
+		const backend = detectAgyBackend(this.effectiveCliPath || undefined);
+		const hostKey = resolveDeviceHostKey();
 
 		return [
 			{
@@ -183,6 +219,16 @@ export class AntidianSettingTab extends PluginSettingTab {
 						render: (setting) => this.renderInlineDiff(setting),
 					},
 					{
+						name: 'Zen mode',
+						desc: 'Show a compact floating chat bar in the central workspace when the sidebar holding Antidian is collapsed.',
+						render: (setting) => this.renderZenMode(setting),
+					},
+					{
+						name: 'Auto-generate conversation titles',
+						desc: 'Generate a short conversation title after the first reply if the backend did not assign one.',
+						render: (setting) => this.renderAutoTitle(setting),
+					},
+					{
 						name: 'Include open tabs',
 						desc: 'Also send the names, headings, and tags (not the text) of other notes open in tabs, so the agent knows what you are working on.',
 						render: (setting) => this.renderIncludeOpenTabs(setting),
@@ -192,9 +238,14 @@ export class AntidianSettingTab extends PluginSettingTab {
 						desc: 'The agent reads AGENTS.md or GEMINI.md at the vault root, and rules in .agents/rules/, at the start of every conversation.',
 						render: (setting) => this.renderVaultInstructions(setting),
 					},
+				],
+			},
+			{
+				heading: 'Vault skills',
+				rows: [
 					{
-						name: 'Vault skills',
-						desc: 'Add a folder with a SKILL.md file to .agents/skills/ to teach your own workflows. Type / in the prompt to run one.',
+						name: 'Manage vault skills',
+						desc: 'Create, edit, repair, or remove SKILL.md workflows under .agents/skills/. Type / in the prompt to run one.',
 						render: (setting) => this.renderVaultSkills(setting),
 					},
 				],
@@ -222,12 +273,12 @@ export class AntidianSettingTab extends PluginSettingTab {
 				rows: [
 					{
 						name: 'Custom binary path',
-						desc: `Optional override for the agy binary. Leave blank to auto-manage at ${getManagedAgyBinaryPath()}.`,
+						desc: `Optional override for this device (${hostKey}). Leave blank to auto-manage at ${getManagedAgyBinaryPath()}.`,
 						render: (setting) => this.renderBinaryPath(setting),
 					},
 					{
 						name: 'Custom root certificates',
-						desc: 'Optional path to a certificate bundle trusted when downloading or running the backend behind a corporate proxy.',
+						desc: `Optional certificate bundle path for this device (${hostKey}) behind a corporate proxy.`,
 						render: (setting) => this.renderCertificates(setting),
 					},
 					{
@@ -341,6 +392,29 @@ export class AntidianSettingTab extends PluginSettingTab {
 		});
 	}
 
+	private renderZenMode(setting: Setting): void {
+		setting.addToggle((toggle) => {
+			toggle
+				.setValue(this.plugin.settings.enableZenMode ?? true)
+				.onChange(async (value) => {
+					this.plugin.settings.enableZenMode = value;
+					await this.plugin.saveSettings();
+					this.plugin.zenModeController?.reconcile();
+				});
+		});
+	}
+
+	private renderAutoTitle(setting: Setting): void {
+		setting.addToggle((toggle) => {
+			toggle
+				.setValue(this.plugin.settings.enableAutoTitleGeneration ?? true)
+				.onChange(async (value) => {
+					this.plugin.settings.enableAutoTitleGeneration = value;
+					await this.plugin.saveSettings();
+				});
+		});
+	}
+
 	private renderIncludeOpenTabs(setting: Setting): void {
 		setting.addToggle((toggle) =>
 			toggle.setValue(this.plugin.settings.includeOpenTabs === true).onChange(async (value) => {
@@ -363,12 +437,15 @@ export class AntidianSettingTab extends PluginSettingTab {
 	}
 
 	private renderVaultSkills(setting: Setting): void {
+		setting.settingEl.addClass('antidian-skills-setting-item');
 		void this.app.vault.adapter.exists('.anti-dian/skills').then((legacy) => {
 			if (!legacy) return;
 			setting.setDesc(
 				'Skills in .anti-dian/skills/ are no longer loaded. Move each one to .agents/skills/<name>/SKILL.md.',
 			);
 		});
+		const panelHost = setting.settingEl.createDiv({ cls: 'antidian-skills-setting-host' });
+		new SkillsSettingsPanel(this.app, panelHost);
 	}
 
 	private getMcpServerRows(): SettingRow[] {
@@ -556,7 +633,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 
 	private renderBackend(setting: Setting): void {
 		const { hasCustomPath } = this;
-		const backend = detectAgyBackend(this.plugin.settings.cliPath);
+		const backend = detectAgyBackend(this.effectiveCliPath || undefined);
 		this.updateBackendVersionDesc(setting, backend);
 		if (hasCustomPath) return;
 
@@ -566,7 +643,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 				.onClick(async () => {
 					button.setDisabled(true);
 					button.setButtonText('Checking...');
-					const current = detectAgyBackend(this.plugin.settings.cliPath);
+					const current = detectAgyBackend(this.effectiveCliPath || undefined);
 					try {
 						if (!current.available) {
 							const res = await this.plugin.antigravityProvider.ensureBinary(
@@ -581,7 +658,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 
 						if (current.source === 'system-cli') {
 							const res = await updateSystemAgyCli(current.binaryPath, {
-								caCertificates: this.plugin.settings.caCertificates,
+								caCertificates: this.effectiveCaCertificates || undefined,
 								onProgress: (progress) => {
 									setting.setDesc(progress.message);
 								},
@@ -606,7 +683,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 						}
 
 						const res = await checkAndStageAgyUpdate({
-							caCertificates: this.plugin.settings.caCertificates,
+							caCertificates: this.effectiveCaCertificates || undefined,
 							force: true,
 							onProgress: (progress) => {
 								setting.setDesc(progress.message);
@@ -645,12 +722,20 @@ export class AntidianSettingTab extends PluginSettingTab {
 	private renderBinaryPath(setting: Setting): void {
 		setting.addText((text) => {
 			text.setPlaceholder(getManagedAgyBinaryPath()).setValue(
-				this.plugin.settings.cliPath ?? '',
+				this.effectiveCliPath,
 			);
 			text.inputEl.addEventListener('blur', () => {
 				const next = text.getValue().trim();
-				if (next !== (this.plugin.settings.cliPath ?? '')) {
-					this.plugin.settings.cliPath = next;
+				if (next !== this.effectiveCliPath) {
+					this.plugin.settings.cliPathsByHost = updateHostMappedValue(
+						this.plugin.settings.cliPathsByHost,
+						next,
+						undefined,
+						this.plugin.settings.cliPath,
+					);
+					if (!this.plugin.settings.cliPathsByHost) {
+						this.plugin.settings.cliPath = next;
+					}
 					void this.plugin.saveSettings().then(() => this.refresh());
 				}
 			});
@@ -660,12 +745,20 @@ export class AntidianSettingTab extends PluginSettingTab {
 	private renderCertificates(setting: Setting): void {
 		setting.addText((text) => {
 			text.setPlaceholder('/path/to/corporate-ca.pem').setValue(
-				this.plugin.settings.caCertificates ?? '',
+				this.effectiveCaCertificates,
 			);
 			text.inputEl.addEventListener('blur', () => {
 				const next = text.getValue().trim();
-				if (next !== (this.plugin.settings.caCertificates ?? '')) {
-					this.plugin.settings.caCertificates = next;
+				if (next !== this.effectiveCaCertificates) {
+					this.plugin.settings.caCertificatesByHost = updateHostMappedValue(
+						this.plugin.settings.caCertificatesByHost,
+						next,
+						undefined,
+						this.plugin.settings.caCertificates,
+					);
+					if (!this.plugin.settings.caCertificatesByHost) {
+						this.plugin.settings.caCertificates = next;
+					}
 					void this.plugin.saveSettings();
 				}
 			});

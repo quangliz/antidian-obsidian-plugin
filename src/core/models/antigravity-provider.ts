@@ -166,6 +166,14 @@ export class AntigravityProvider {
 		return this.client.prompt(prompt, media, callbacks, signal, context);
 	}
 
+	async steerTurn(
+		prompt: string,
+		media?: MediaInput[],
+		context?: string,
+	): Promise<boolean> {
+		return this.client.steer(prompt, media, context);
+	}
+
 	async destroy(): Promise<void> {
 		return this.client.destroy();
 	}

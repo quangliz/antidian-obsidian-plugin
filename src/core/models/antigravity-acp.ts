@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
+import { fileURLToPath } from 'url';
 import {
 	setTimeout as nodeSetTimeout,
 	clearTimeout as nodeClearTimeout,
@@ -395,6 +396,106 @@ export function findExistingAgyBinary(customPath?: string): string | null {
 	return detected.available ? detected.binaryPath : null;
 }
 
+const QUOTA_COMMAND_TIMEOUT_MS = 10_000;
+
+export function parseAgyQuotaOutput(stdout: string): QuotaGroupInfo[] {
+	const parsed = JSON.parse(stdout) as {
+		response?: unknown;
+		command?: {
+			data?: {
+				groups?: {
+					name: string;
+					description?: string;
+					buckets?: {
+						id: string;
+						name: string;
+						description?: string;
+						window?: string;
+						remaining_fraction?: number;
+						reset_time?: string;
+					}[];
+				}[];
+			};
+		};
+	};
+
+	const legacyGroups = parsed.command?.data?.groups;
+	if (Array.isArray(legacyGroups) && legacyGroups.length > 0) {
+		return legacyGroups.map((g) => ({
+			name: g.name,
+			description: g.description,
+			buckets: (g.buckets ?? []).map((b) => ({
+				id: b.id,
+				name: b.name,
+				description: b.description,
+				window: b.window,
+				remainingFraction: b.remaining_fraction ?? 1,
+				resetTime: b.reset_time,
+			})),
+		}));
+	}
+
+	if (typeof parsed.response !== 'string' || !parsed.response.trim()) {
+		return [];
+	}
+	const grouped = new Map<string, QuotaGroupInfo>();
+	for (const line of parsed.response.split(/\r?\n/)) {
+		const cols = line.split('\t').map((c) => c.trim());
+		if (cols.length < 3 || !cols[0] || !cols[1] || !cols[2]) continue;
+		const groupName = cols[0];
+		const bucketName = cols[1];
+		const pctMatch = /(\d+(?:\.\d+)?)%/.exec(cols[2]);
+		if (!pctMatch) continue;
+		const remainingFraction = Math.max(0, Math.min(1, Number(pctMatch[1]) / 100));
+		const resetTime = cols[3] || undefined;
+		let group = grouped.get(groupName);
+		if (!group) {
+			group = { name: groupName, buckets: [] };
+			grouped.set(groupName, group);
+		}
+		group.buckets.push({
+			id: `${groupName}:${bucketName}`,
+			name: bucketName,
+			remainingFraction,
+			resetTime,
+		});
+	}
+	return [...grouped.values()];
+}
+
+export function resolveDirectWindowsCmdTarget(
+	bin: string,
+	args: string[],
+	env: NodeJS.ProcessEnv,
+): { command: string; args: string[]; env: NodeJS.ProcessEnv; shell?: boolean } {
+	if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(bin)) {
+		return { command: bin, args, env };
+	}
+	try {
+		const contents = fs.readFileSync(bin, 'utf8');
+		for (const rawLine of contents.split(/\r?\n/)) {
+			const line = rawLine.trim();
+			const relMatch = /"%(?:~dp0|dp0%)\\?([^"\r\n]+?)"\s+%\*\s*$/i.exec(line);
+			if (relMatch?.[1] && /\bnode(?:\.exe)?["']?\s*$/i.test(line.slice(0, relMatch.index))) {
+				const scriptPath = path.resolve(
+					path.dirname(bin),
+					relMatch[1].replace(/[\\/]/g, path.sep),
+				);
+				if (fs.existsSync(scriptPath)) {
+					return {
+						command: process.execPath,
+						args: [scriptPath, ...args],
+						env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+					};
+				}
+			}
+		}
+	} catch {
+		// Fall back to hidden cmd shell if shim cannot be read.
+	}
+	return { command: bin, args, env, shell: true };
+}
+
 interface PendingRpc {
 	resolve: (value: unknown) => void;
 	reject: (err: Error) => void;
@@ -496,6 +597,11 @@ export class AntigravityAcpClient {
 	private promptInFlight = false;
 	private turnCancelled = false;
 	private activePromptRpcId: number | null = null;
+	private latestPromptIndex = 0;
+	private promptRecords = new Map<
+		number,
+		{ rpcId: number | null; promise: Promise<AcpPromptResponse>; settled: boolean }
+	>();
 	private cancelFallbackTimer: ReturnType<typeof nodeSetTimeout> | null = null;
 
 	constructor(options: AntigravityAcpOptions = {}) {
@@ -745,61 +851,68 @@ export class AntigravityAcpClient {
 
 	private async spawnQuotaCommand(): Promise<UserQuotaResponse | null> {
 		const bin = resolveAgyBinary(this.cliPath);
+		const launch = resolveDirectWindowsCmdTarget(
+			bin,
+			['--print', '/usage', '--output-format', 'json'],
+			this.buildEnv(),
+		);
 		const stdout = await new Promise<string>((resolve, reject) => {
-			const child = spawn(
-				bin,
-				['--print', '/usage', '--output-format', 'json'],
-				{
-					cwd: this.cwd,
-					stdio: ['ignore', 'pipe', 'pipe'],
-					env: this.buildEnv(),
-				},
-			);
+			const child = spawn(launch.command, launch.args, {
+				cwd: this.cwd,
+				stdio: ['pipe', 'pipe', 'pipe'],
+				env: launch.env,
+				windowsHide: true,
+				...(launch.shell ? { shell: true } : {}),
+			});
+			child.stdin?.end();
 
+			let settled = false;
 			let out = '';
+			const timer = nodeSetTimeout(() => {
+				if (settled) return;
+				settled = true;
+				try {
+					child.kill();
+				} catch {
+					// ignore
+				}
+				if (out.trim()) resolve(out);
+				else reject(new Error('agy /usage timed out'));
+			}, QUOTA_COMMAND_TIMEOUT_MS);
+			timer.unref?.();
+
+			const finish = (err?: Error) => {
+				if (settled) return;
+				settled = true;
+				nodeClearTimeout(timer);
+				try {
+					if (!child.killed) child.kill();
+				} catch {
+					// ignore
+				}
+				if (err) reject(err);
+				else resolve(out);
+			};
+
 			child.stdout?.on('data', (chunk: Buffer | string) => {
 				out += chunk.toString();
+				// `agy --print` can leave child handles open after printing the JSON line.
+				const newlineIdx = out.indexOf('\n');
+				if (newlineIdx !== -1) {
+					const firstLine = out.slice(0, newlineIdx).trim();
+					if (firstLine.startsWith('{') && firstLine.endsWith('}')) {
+						finish();
+					}
+				}
 			});
-			child.on('error', reject);
+			child.on('error', (err) => finish(err));
 			child.on('close', (code) => {
-				if (code === 0) resolve(out);
-				else reject(new Error(`agy /usage exited with code ${code}`));
+				if (code === 0 || out.trim().startsWith('{')) finish();
+				else finish(new Error(`agy /usage exited with code ${code}`));
 			});
 		});
 
-		const parsed = JSON.parse(stdout) as {
-			command?: {
-				data?: {
-					groups?: {
-						name: string;
-						description?: string;
-						buckets?: {
-							id: string;
-							name: string;
-							description?: string;
-							window?: string;
-							remaining_fraction?: number;
-							reset_time?: string;
-						}[];
-					}[];
-				};
-			};
-		};
-
-		const groups: QuotaGroupInfo[] = (
-			parsed.command?.data?.groups ?? []
-		).map((g) => ({
-			name: g.name,
-			description: g.description,
-			buckets: (g.buckets ?? []).map((b) => ({
-				id: b.id,
-				name: b.name,
-				description: b.description,
-				window: b.window,
-				remainingFraction: b.remaining_fraction ?? 1,
-				resetTime: b.reset_time,
-			})),
-		}));
+		const groups = parseAgyQuotaOutput(stdout);
 
 		return {
 			groups,
@@ -1080,6 +1193,171 @@ export class AntigravityAcpClient {
 		}
 	}
 
+	private buildPromptBlocks(
+		text: string,
+		media?: MediaInput[],
+		context?: string,
+	): Record<string, unknown>[] {
+		const promptBlocks: Record<string, unknown>[] = [];
+		if (context) {
+			promptBlocks.push({
+				type: 'resource',
+				resource: {
+					uri: CONTEXT_RESOURCE_URI,
+					mimeType: 'text/markdown',
+					text: context,
+				},
+			});
+		}
+		if (text) {
+			promptBlocks.push({ type: 'text', text });
+		}
+		if (media) {
+			for (const m of media) {
+				if (m.type === 'image' && m.data) {
+					const mimeType =
+						m.mimeType ??
+						(m.data.startsWith('data:')
+							? m.data.split(';')[0]?.slice(5) || 'image/png'
+							: 'image/png');
+					const base64Data = m.data.includes(',')
+						? m.data.split(',')[1] || ''
+						: m.data;
+					promptBlocks.push({
+						type: 'image',
+						mimeType,
+						data: base64Data,
+					});
+				}
+			}
+		}
+		return promptBlocks;
+	}
+
+	private sendTurnPrompt(promptBlocks: Record<string, unknown>[]): number {
+		const index = ++this.latestPromptIndex;
+		const record: {
+			rpcId: number | null;
+			promise: Promise<AcpPromptResponse>;
+			settled: boolean;
+		} = {
+			rpcId: null,
+			settled: false,
+			promise: Promise.resolve({}),
+		};
+		const promise = this.sendRequest(
+			'session/prompt',
+			{
+				sessionId: this.sessionId,
+				prompt: promptBlocks,
+			},
+			(id) => {
+				record.rpcId = id;
+				this.activePromptRpcId = id;
+			},
+		) as Promise<AcpPromptResponse>;
+		record.promise = promise;
+		void promise.then(
+			() => {
+				record.settled = true;
+			},
+			() => {
+				record.settled = true;
+			},
+		);
+		this.promptRecords.set(index, record);
+		return index;
+	}
+
+	private async waitForLatestPrompt(): Promise<AcpPromptResponse> {
+		for (;;) {
+			const index = this.latestPromptIndex;
+			const record = this.promptRecords.get(index);
+			if (!record) {
+				return { stopReason: 'cancelled' };
+			}
+			try {
+				const response = await record.promise;
+				if (index === this.latestPromptIndex) {
+					return response;
+				}
+			} catch (err) {
+				if (index !== this.latestPromptIndex) {
+					continue;
+				}
+				const prevIndices = [...this.promptRecords.keys()].filter((k) => k < index);
+				const prevIndex = prevIndices.length > 0 ? Math.max(...prevIndices) : 0;
+				const prevRecord = prevIndex > 0 ? this.promptRecords.get(prevIndex) : undefined;
+				if (!prevRecord || prevRecord.settled) {
+					throw err;
+				}
+				this.promptRecords.delete(index);
+				this.latestPromptIndex = prevIndex;
+				this.activePromptRpcId = prevRecord.rpcId;
+			}
+		}
+	}
+
+	/**
+	 * Steers a running turn by sending a follow-up `session/prompt` on the active
+	 * session. `agy` hands the turn over from the earlier prompt to this one.
+	 */
+	async steer(
+		text: string,
+		media?: MediaInput[],
+		context?: string,
+	): Promise<boolean> {
+		if (
+			!this.promptInFlight ||
+			this.turnCancelled ||
+			!this.sessionId ||
+			!this.proc ||
+			this.proc.killed ||
+			this.latestPromptIndex === 0
+		) {
+			return false;
+		}
+		const prevIndex = this.latestPromptIndex;
+		const previous = this.promptRecords.get(prevIndex);
+		if (!previous || previous.settled) {
+			return false;
+		}
+
+		const promptBlocks = this.buildPromptBlocks(text, media, context);
+		const steerIndex = this.sendTurnPrompt(promptBlocks);
+		const steerRecord = this.promptRecords.get(steerIndex)!;
+		const never = new Promise<never>(() => {});
+		const handedOff = previous.promise.then(
+			(res) => (res?.stopReason === 'cancelled' ? never : ('handoff' as const)),
+			() => never,
+		);
+
+		try {
+			const outcome = await Promise.race([
+				handedOff,
+				steerRecord.promise,
+			]);
+			if (outcome === 'handoff') {
+				return true;
+			}
+			if (outcome?.stopReason === 'cancelled' && this.turnCancelled) {
+				return false;
+			}
+			return true;
+		} catch {
+			const rejectedBeforeHandoff = !previous.settled && steerRecord.settled;
+			if (rejectedBeforeHandoff) {
+				this.promptRecords.delete(steerIndex);
+				if (this.latestPromptIndex === steerIndex) {
+					this.latestPromptIndex = prevIndex;
+					this.activePromptRpcId = previous.rpcId;
+				}
+				return false;
+			}
+			return false;
+		}
+	}
+
 	async prompt(
 		text: string,
 		media?: MediaInput[],
@@ -1094,6 +1372,8 @@ export class AntigravityAcpClient {
 		this.promptInFlight = true;
 		this.turnCancelled = false;
 		this.activePromptRpcId = null;
+		this.latestPromptIndex = 0;
+		this.promptRecords.clear();
 		this.activeCallbacks = callbacks ?? null;
 		this.activeAnswerChunks = [];
 		this.activeToolNames.clear();
@@ -1116,51 +1396,11 @@ export class AntigravityAcpClient {
 				return { answer: '', stopReason: 'cancelled' };
 			}
 
-			const promptBlocks: Record<string, unknown>[] = [];
-			if (context) {
-				promptBlocks.push({
-					type: 'resource',
-					resource: {
-						uri: CONTEXT_RESOURCE_URI,
-						mimeType: 'text/markdown',
-						text: context,
-					},
-				});
-			}
-			if (text) {
-				promptBlocks.push({ type: 'text', text });
-			}
-			if (media) {
-				for (const m of media) {
-					if (m.type === 'image' && m.data) {
-						const mimeType =
-							m.mimeType ??
-							(m.data.startsWith('data:')
-								? m.data.split(';')[0]?.slice(5) || 'image/png'
-								: 'image/png');
-						const base64Data = m.data.includes(',')
-							? m.data.split(',')[1] || ''
-							: m.data;
-						promptBlocks.push({
-							type: 'image',
-							mimeType,
-							data: base64Data,
-						});
-					}
-				}
-			}
+			const promptBlocks = this.buildPromptBlocks(text, media, context);
 
 			this.conversationId = this.sessionId;
-			const result = (await this.sendRequest(
-				'session/prompt',
-				{
-					sessionId: this.sessionId,
-					prompt: promptBlocks,
-				},
-				(id) => {
-					this.activePromptRpcId = id;
-				},
-			)) as AcpPromptResponse;
+			this.sendTurnPrompt(promptBlocks);
+			const result = await this.waitForLatestPrompt();
 
 			const usage: TokenUsage | undefined = result?.usage
 				? {
@@ -1221,6 +1461,8 @@ export class AntigravityAcpClient {
 			this.promptInFlight = false;
 			this.turnCancelled = false;
 			this.activePromptRpcId = null;
+			this.latestPromptIndex = 0;
+			this.promptRecords.clear();
 			this.activeCallbacks = null;
 			this.activeAnswerChunks = [];
 			this.activeToolNames.clear();
@@ -1399,7 +1641,6 @@ export class AntigravityAcpClient {
 			this.model = undefined;
 		}
 		this.emitCacheUpdate();
-		this.prefetchQuota();
 		this.emitSessionInfo();
 	}
 
@@ -1537,10 +1778,17 @@ export class AntigravityAcpClient {
 		this.procSpawnedAtWallMs = Date.now();
 		this.procSpawnedAtUptimeMs = process.uptime() * 1000;
 
-		const proc = spawn(bin, ['acp', ...this.appDataDirArgs()], {
+		const launch = resolveDirectWindowsCmdTarget(
+			bin,
+			['acp', ...this.appDataDirArgs()],
+			this.buildEnv(),
+		);
+		const proc = spawn(launch.command, launch.args, {
 			cwd: this.cwd,
 			stdio: ['pipe', 'pipe', 'pipe'],
-			env: this.buildEnv(),
+			env: launch.env,
+			windowsHide: true,
+			...(launch.shell ? { shell: true } : {}),
 		});
 		this.proc = proc;
 
@@ -2179,18 +2427,55 @@ export function parseAvailableCommands(raw: unknown): AvailableCommand[] {
 	return out;
 }
 
+/**
+ * Normalizes a vault/session `cwd` string for cross-platform comparison.
+ * `agy acp` reports Windows working directories as `/D:/Path/To/Vault` while
+ * Obsidian's `basePath` is `D:\Path\To\Vault` (and drive letters may differ in case).
+ */
+export function normalizeCwdForComparison(rawPath: string): string {
+	let p = rawPath.trim();
+	if (/^file:\/\//i.test(p)) {
+		try {
+			p = fileURLToPath(p);
+		} catch {
+			p = p.slice('file://'.length);
+		}
+	}
+	p = p.replace(/\\/g, '/');
+	if (/^\/[A-Za-z]:(?:\/|$)/.test(p)) {
+		p = p.slice(1);
+	}
+	if (/^[A-Za-z]:$/.test(p)) {
+		p = `${p}/`;
+	}
+	if (p.length > 1 && !/^[A-Za-z]:\/$/.test(p)) {
+		p = p.replace(/\/+$/, '');
+	}
+	if (/^[A-Za-z]:(?:\/|$)/.test(p)) {
+		p = p.toLowerCase();
+	}
+	return p;
+}
+
 /** Validates untrusted `session/list` entries and keeps only this vault's sessions. */
 export function parseSessionList(
 	raw: unknown,
 	cwd: string,
 ): AcpSessionSummary[] {
 	if (!Array.isArray(raw)) return [];
+	const normalizedTargetCwd = cwd ? normalizeCwdForComparison(cwd) : '';
 	const out: AcpSessionSummary[] = [];
 	for (const entry of raw) {
 		if (!entry || typeof entry !== 'object') continue;
 		const e = entry as Record<string, unknown>;
 		if (typeof e.sessionId !== 'string' || !e.sessionId) continue;
-		if (typeof e.cwd === 'string' && e.cwd !== cwd) continue;
+		if (
+			normalizedTargetCwd &&
+			typeof e.cwd === 'string' &&
+			normalizeCwdForComparison(e.cwd) !== normalizedTargetCwd
+		) {
+			continue;
+		}
 		out.push({
 			sessionId: e.sessionId,
 			title:

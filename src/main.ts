@@ -47,6 +47,12 @@ import { Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
 import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
+import { InlineEditController } from './obsidian/editor/inline-edit';
+import { getSelectionHighlightExtension } from './obsidian/editor/selection-highlight';
+import { InlineEditService } from './core/inline-edit/service';
+import { resolveHostMappedValue } from './core/models/host-settings';
+import { SessionTitleService } from './core/sessions/title-service';
+import { ZenModeController } from './obsidian/views/zen-mode';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
 import { ANTIDIAN_ICON, registerAntidianIcon } from './obsidian/icon';
@@ -64,6 +70,10 @@ export default class AntidianPlugin extends Plugin {
 	mcpToolServer!: McpToolServer;
 	antigravityProvider!: AntigravityProvider;
 	inlineDiffController!: InlineDiffController;
+	inlineEditService!: InlineEditService;
+	inlineEditController!: InlineEditController;
+	sessionTitleService!: SessionTitleService;
+	zenModeController!: ZenModeController;
 	toolRegistry!: ToolRegistry;
 	agent!: Agent;
 
@@ -125,9 +135,12 @@ export default class AntidianPlugin extends Plugin {
 			this.app.vault.adapter as { basePath?: string }
 		).basePath;
 
+		const effectiveCliPath = this.getEffectiveCliPath();
+		const effectiveCaCertificates = this.getEffectiveCaCertificates();
+
 		this.antigravityProvider = new AntigravityProvider({
-			cliPath: this.settings.cliPath,
-			caCertificates: this.settings.caCertificates,
+			cliPath: effectiveCliPath,
+			caCertificates: effectiveCaCertificates,
 			cwd: vaultBasePath,
 			model: this.settings.model || undefined,
 			thoughtLevel: this.settings.thoughtLevel,
@@ -150,6 +163,47 @@ export default class AntidianPlugin extends Plugin {
 		this.registerEditorExtension(
 			this.inlineDiffController.getEditorExtension(),
 		);
+
+		const readOnlyTools = new ToolRegistry();
+		readOnlyTools.register(createGetVaultOverviewTool(this.vaultAdapter));
+		readOnlyTools.register(createListNotesTool(this.vaultAdapter));
+		readOnlyTools.register(createGetNoteOutlineTool(this.vaultAdapter));
+		readOnlyTools.register(createInspectLinksTool(this.vaultAdapter));
+		readOnlyTools.register(createSearchNotesTool(this.vaultAdapter));
+		readOnlyTools.register(createReadNoteTool(this.vaultAdapter));
+
+		this.inlineEditService = new InlineEditService({
+			cliPath: effectiveCliPath,
+			caCertificates: effectiveCaCertificates,
+			cwd: vaultBasePath,
+			model: this.settings.model || undefined,
+			thoughtLevel: this.settings.thoughtLevel,
+			readOnlyTools,
+		});
+		this.sessionTitleService = new SessionTitleService({
+			cliPath: effectiveCliPath,
+			caCertificates: effectiveCaCertificates,
+			cwd: vaultBasePath,
+			model: this.settings.model || undefined,
+		});
+		this.inlineEditController = new InlineEditController({
+			app: this.app,
+			service: this.inlineEditService,
+			getAvailableCommands: () => this.antigravityProvider.getAvailableCommands(),
+			getModelLabel: () => {
+				const cfg = this.antigravityProvider.getModelConfig();
+				const currentVal = this.settings.model || cfg?.model.current || '';
+				const matched = cfg?.model.options.find((o) => o.value === currentVal);
+				return {
+					name: matched?.name || currentVal || 'Default',
+					effort: this.settings.thoughtLevel || cfg?.thoughtLevel?.current,
+				};
+			},
+		});
+		this.registerEditorExtension(
+			this.inlineEditController.getEditorExtension(),
+		);
+		this.registerEditorExtension(getSelectionHighlightExtension());
 
 		this.agent = new Agent({
 			provider: this.antigravityProvider,
@@ -190,13 +244,45 @@ export default class AntidianPlugin extends Plugin {
 
 		this.addSettingTab(new AntidianSettingTab(this.app, this));
 
+		this.zenModeController = new ZenModeController({
+			app: this.app,
+			viewType: ANTIDIAN_VIEW_TYPE,
+			isEnabled: () => this.settings.enableZenMode ?? true,
+			getPosition: () => this.settings.zenModePosition ?? null,
+			savePosition: (pos) => {
+				this.settings.zenModePosition = pos;
+				void this.saveData(this.settings);
+			},
+		});
+		this.zenModeController.start();
+
 		this.antigravityProvider.warmup();
 	}
 
 	onunload(): void {
+		this.zenModeController?.dispose();
 		this.inlineDiffController?.clearAll();
+		this.inlineEditController?.dismiss(false);
 		this.workspaceAdapter?.destroy();
+		void this.sessionTitleService?.destroy();
+		void this.inlineEditService?.destroy();
 		void this.antigravityProvider?.destroy();
+	}
+
+	getEffectiveCliPath(): string | undefined {
+		const resolved = resolveHostMappedValue(
+			this.settings?.cliPathsByHost,
+			this.settings?.cliPath,
+		);
+		return resolved || undefined;
+	}
+
+	getEffectiveCaCertificates(): string | undefined {
+		const resolved = resolveHostMappedValue(
+			this.settings?.caCertificatesByHost,
+			this.settings?.caCertificates,
+		);
+		return resolved || undefined;
 	}
 
 	/** The open sidebar view, without opening one. */
@@ -231,20 +317,31 @@ export default class AntidianPlugin extends Plugin {
 		return null;
 	}
 
+	private findZenActiveView(): AntidianView | null {
+		const source = this.zenModeController?.getActiveSource();
+		return source instanceof AntidianView ? source : null;
+	}
+
+	private async resolveTargetView(): Promise<AntidianView | null> {
+		return this.findZenActiveView() ?? (await this.activateView());
+	}
+
 	/** Sends `/name` in the sidebar, with an editor selection as its input. */
 	async runSlashCommand(name: string, selection?: SelectionSnippet): Promise<void> {
-		const view = await this.activateView();
+		const view = await this.resolveTargetView();
 		await view?.runSlashCommand(name, selection);
 	}
 
 	async addSelectionToChat(snippet: SelectionSnippet): Promise<void> {
-		const view = await this.activateView();
+		const view = await this.resolveTargetView();
 		view?.addSelectionToPrompt(snippet);
+		view?.focusPrompt();
 	}
 
 	async addFilesToChat(files: TFile[]): Promise<void> {
-		const view = await this.activateView();
+		const view = await this.resolveTargetView();
 		await view?.addFilesToPrompt(files);
+		view?.focusPrompt();
 	}
 
 	async loadSettings(): Promise<void> {
@@ -252,11 +349,20 @@ export default class AntidianPlugin extends Plugin {
 		const legacy = stored ? null : await loadLegacySettings(this.app);
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, stored ?? legacy);
 		if (legacy) await this.saveData(this.settings);
+		this.applyRuntimeSettings();
+	}
+
+	async saveSettings(): Promise<void> {
+		await this.saveData(this.settings);
+		this.applyRuntimeSettings();
+	}
+
+	private applyRuntimeSettings(): void {
+		const cliPath = this.getEffectiveCliPath();
+		const caCertificates = this.getEffectiveCaCertificates();
 		if (this.antigravityProvider) {
-			this.antigravityProvider.setCliPath(this.settings.cliPath);
-			this.antigravityProvider.setCaCertificates(
-				this.settings.caCertificates,
-			);
+			this.antigravityProvider.setCliPath(cliPath);
+			this.antigravityProvider.setCaCertificates(caCertificates);
 			if (this.settings.model) {
 				this.antigravityProvider.setModel(this.settings.model);
 			}
@@ -264,21 +370,16 @@ export default class AntidianPlugin extends Plugin {
 				this.antigravityProvider.setThoughtLevel(this.settings.thoughtLevel);
 			}
 		}
-	}
-
-	async saveSettings(): Promise<void> {
-		await this.saveData(this.settings);
-		if (this.antigravityProvider) {
-			this.antigravityProvider.setCliPath(this.settings.cliPath);
-			this.antigravityProvider.setCaCertificates(
-				this.settings.caCertificates,
-			);
-			if (this.settings.model) {
-				this.antigravityProvider.setModel(this.settings.model);
-			}
-			if (this.settings.thoughtLevel) {
-				this.antigravityProvider.setThoughtLevel(this.settings.thoughtLevel);
-			}
+		if (this.inlineEditService) {
+			this.inlineEditService.setCliPath(cliPath);
+			this.inlineEditService.setCaCertificates(caCertificates);
+			this.inlineEditService.setModel(this.settings.model || undefined);
+			this.inlineEditService.setThoughtLevel(this.settings.thoughtLevel);
+		}
+		if (this.sessionTitleService) {
+			this.sessionTitleService.setCliPath(cliPath);
+			this.sessionTitleService.setCaCertificates(caCertificates);
+			this.sessionTitleService.setModel(this.settings.model || undefined);
 		}
 	}
 }

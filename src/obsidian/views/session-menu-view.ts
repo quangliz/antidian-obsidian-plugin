@@ -30,6 +30,9 @@ export interface SessionMenuOptions {
 	/** Pinned session IDs, in display order. */
 	getPinnedSessions?: () => string[];
 	setPinnedSessions?: (ids: string[]) => void;
+	/** Archived session IDs (hidden from the active list until toggled). */
+	getArchivedSessions?: () => string[];
+	setArchivedSessions?: (ids: string[]) => void;
 }
 
 const MIN_DRAWER_WIDTH = 200;
@@ -65,6 +68,7 @@ export class SessionMenuController {
 	private error: string | null = null;
 	private loadToken = 0;
 	private showAll = false;
+	private showArchived = false;
 	private collapsedParents = new Set<string>();
 	private editingSessionId: string | null = null;
 	private confirmDeleteSessionId: string | null = null;
@@ -74,6 +78,12 @@ export class SessionMenuController {
 		private hostEl: HTMLElement,
 		private options: SessionMenuOptions,
 	) {}
+
+	setHostEl(hostEl: HTMLElement): void {
+		if (this.hostEl === hostEl) return;
+		this.close();
+		this.hostEl = hostEl;
+	}
 
 	isOpen(): boolean {
 		return this.rootEl !== null;
@@ -285,7 +295,14 @@ export class SessionMenuController {
 		this.items = this.items.filter((item) => item.kind === 'new');
 
 		const query = this.searchEl?.value.trim() ?? '';
-		const all = this.sessions ?? [];
+		const rawAll = this.sessions ?? [];
+		const archivedSet = new Set(this.options.getArchivedSessions?.() ?? []);
+		const all = query
+			? rawAll
+			: rawAll.filter((s) => !archivedSet.has(s.sessionId));
+		const archivedList = query
+			? []
+			: rawAll.filter((s) => archivedSet.has(s.sessionId));
 		const forks = this.options.getSessionForks?.() ?? {};
 		const customTitles = this.options.getSessionTitles?.() ?? {};
 		const currentId = this.options.getCurrentSessionId();
@@ -413,6 +430,36 @@ export class SessionMenuController {
 			});
 		}
 
+		if (!query && archivedList.length > 0) {
+			const archiveToggle = list.createDiv({
+				cls: 'antidian-session-archive-toggle',
+				attr: { role: 'button', 'aria-expanded': String(this.showArchived) },
+			});
+			const archIcon = archiveToggle.createSpan({ cls: 'antidian-session-archive-icon' });
+			setIcon(archIcon, this.showArchived ? 'chevron-down' : 'chevron-right');
+			archiveToggle.createSpan({ text: `Archived (${archivedList.length})` });
+			archiveToggle.addEventListener('click', (e) => {
+				e.stopPropagation();
+				this.showArchived = !this.showArchived;
+				this.renderList();
+			});
+			if (this.showArchived) {
+				for (const s of archivedList) {
+					this.renderSessionRow(list, {
+						session: s,
+						displayTitle: formatForkedTitle(s, forks[s.sessionId], customTitles[s.sessionId]),
+						ranges: [],
+						isCurrent: s.sessionId === currentId,
+						depth: 0,
+						hasChildren: false,
+						isExpanded: false,
+						isPinned: false,
+						isArchived: true,
+					});
+				}
+			}
+		}
+
 		// While searching, preselect the best match so Enter opens it.
 		if (query && this.activeIndex === -1 && this.items.length > 1) this.activeIndex = 1;
 		list.toggleClass('is-refreshing', this.loading && this.sessions !== null);
@@ -431,6 +478,7 @@ export class SessionMenuController {
 			hasChildren: boolean;
 			isExpanded: boolean;
 			isPinned: boolean;
+			isArchived?: boolean;
 		},
 	): void {
 		const row = list.createDiv({
@@ -529,7 +577,11 @@ export class SessionMenuController {
 		const canRename = Boolean(this.options.onRenameSession);
 		const canDelete = Boolean(this.options.onDeleteSession);
 		// Forks are pinned via their own row only when they are top-level.
-		const canPin = Boolean(this.options.setPinnedSessions) && opts.depth === 0;
+		const canPin =
+			Boolean(this.options.setPinnedSessions) &&
+			opts.depth === 0 &&
+			!opts.isArchived;
+		const canArchive = Boolean(this.options.setArchivedSessions);
 		const togglePin = () => {
 			const pinned = this.getPinnedIds();
 			this.setPinnedIds(
@@ -537,6 +589,19 @@ export class SessionMenuController {
 					? pinned.filter((id) => id !== sessionId)
 					: [...pinned.filter((id) => id !== sessionId), sessionId],
 			);
+			this.renderList();
+		};
+		const toggleArchive = () => {
+			const archived = new Set(this.options.getArchivedSessions?.() ?? []);
+			if (opts.isArchived) {
+				archived.delete(sessionId);
+			} else {
+				archived.add(sessionId);
+				if (opts.isPinned) {
+					this.setPinnedIds(this.getPinnedIds().filter((id) => id !== sessionId));
+				}
+			}
+			this.options.setArchivedSessions?.(Array.from(archived));
 			this.renderList();
 		};
 
@@ -578,7 +643,7 @@ export class SessionMenuController {
 					text: formatRelativeTime(opts.session.updatedAt),
 				});
 
-				if (canPin || canRename || canDelete) {
+				if (canPin || canRename || canArchive || canDelete) {
 					const actions = row.createSpan({ cls: 'antidian-session-actions' });
 					if (canPin) {
 						const pinBtn = actions.createEl('button', {
@@ -609,6 +674,21 @@ export class SessionMenuController {
 							this.renderList();
 						});
 					}
+					if (canArchive) {
+						const archBtn = actions.createEl('button', {
+							cls: 'antidian-session-action-btn',
+							attr: {
+								type: 'button',
+								'aria-label': opts.isArchived ? 'Restore conversation' : 'Archive conversation',
+							},
+						});
+						setIcon(archBtn, opts.isArchived ? 'archive-restore' : 'archive');
+						setTooltip(archBtn, opts.isArchived ? 'Restore' : 'Archive');
+						archBtn.addEventListener('click', (e) => {
+							e.stopPropagation();
+							toggleArchive();
+						});
+					}
 					if (canDelete) {
 						const deleteBtn = actions.createEl('button', {
 							cls: 'antidian-session-action-btn is-danger-hover',
@@ -626,7 +706,7 @@ export class SessionMenuController {
 				}
 			}
 
-			if (canPin || canRename || canDelete) {
+			if (canPin || canRename || canArchive || canDelete) {
 				row.addEventListener('contextmenu', (e) => {
 					e.preventDefault();
 					e.stopPropagation();
@@ -649,6 +729,14 @@ export class SessionMenuController {
 									this.editingSessionId = sessionId;
 									this.renderList();
 								}),
+						);
+					}
+					if (canArchive) {
+						menu.addItem((item) =>
+							item
+								.setTitle(opts.isArchived ? 'Restore' : 'Archive')
+								.setIcon(opts.isArchived ? 'archive-restore' : 'archive')
+								.onClick(toggleArchive),
 						);
 					}
 					if (canDelete) {

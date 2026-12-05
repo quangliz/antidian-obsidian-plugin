@@ -15,6 +15,10 @@ import {
 	ActiveContext,
 	ContextService,
 } from '../../core/types/context';
+import {
+	TurnQueueManager,
+	type QueuedTurnPayload,
+} from '../../core/context/turn-queue';
 import { Agent, AgentStepEvent } from '../../core/agent';
 import { Message, MediaInput } from '../../core/types/model';
 import { ChangeSetValidator, type ApprovalDecision } from '../../core/transactions';
@@ -73,7 +77,23 @@ import {
 } from '../../core/models/tool-permissions';
 import type { BlockedTool } from '../../core/types/permissions';
 import { ThinkingStateView } from './thinking-state-view';
-import { linkifyCodeWikilinks, markTableWrappers, registerInternalLinkHandlers } from './note-link';
+import {
+	enhanceCodeBlocks,
+	linkifyCodeWikilinks,
+	markTableWrappers,
+	registerInternalLinkHandlers,
+} from './note-link';
+import { escapeWikilinkPipesInTables } from '../../core/sessions/title';
+import {
+	formatZenToolLabel,
+	type ZenActivityPhase,
+} from '../../core/zen/activity';
+import {
+	type ZenModeSlots,
+	type ZenModeSource,
+	type ZenPresentation,
+	type ZenScrollSnapshot,
+} from './zen-mode';
 import { ANTIDIAN_ICON } from '../icon';
 
 export const ANTIDIAN_VIEW_TYPE = 'antidian-sidebar';
@@ -90,7 +110,7 @@ interface RenderedTurn {
 	thinkingState?: ThinkingStateView;
 }
 
-export class AntidianView extends ItemView implements HoverParent {
+export class AntidianView extends ItemView implements HoverParent, ZenModeSource {
 	hoverPopover: HoverPopover | null = null;
 	private plugin: AntidianPlugin;
 	private contextService: ContextService;
@@ -140,6 +160,21 @@ export class AntidianView extends ItemView implements HoverParent {
 	private history: Message[] = [];
 	private isRunning = false;
 	private turnToken = 0;
+	private turnQueue = new TurnQueueManager();
+	private activeTurnSteerHook: ((steeredText: string) => Promise<void>) | null = null;
+	private autoTitleTimer: number | null = null;
+	private zenPresentationListeners = new Set<() => void>();
+	private zenActivityListeners = new Set<() => void>();
+	private unregisterZen: (() => void) | null = null;
+	private zenSearchTriggerEl: HTMLElement | null = null;
+	private activeFocusText = '';
+	private activeHasInteraction = false;
+	private activeLastError = false;
+	private activeZenPhase: ZenActivityPhase | undefined;
+	private lastTurnDurationMs: number | undefined;
+	private activeJustCompleted = false;
+	private justCompletedTimer: number | null = null;
+	private zenPresentation: ZenPresentation | null = null;
 
 	// Live session usage tracking
 	private sessionPromptTokens = 0;
@@ -223,9 +258,11 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	/** Opens the conversation drawer with search focused. */
 	public openSessionSearch(): void {
-		if (!this.sessionMenu || !this.sessionSearchBtnEl) return;
+		if (!this.sessionMenu) return;
+		const trigger = this.zenSearchTriggerEl ?? this.sessionSearchBtnEl;
+		if (!trigger) return;
 		this.modelMenuController.closeMenu();
-		this.sessionMenu.openSearch(this.sessionSearchBtnEl);
+		this.sessionMenu.openSearch(trigger);
 	}
 
 	/** Cycles permission mode (Ask → Plan → Auto → Ask). */
@@ -298,6 +335,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				this.sessionMenu?.isOpen() &&
 				!target.closest('.antidian-session-drawer-panel') &&
 				!target.closest('.antidian-session-trigger') &&
+				!target.closest('.antidian-zen-action-btn') &&
 				!target.closest('.menu')
 			) {
 				this.sessionMenu.close();
@@ -311,11 +349,21 @@ export class AntidianView extends ItemView implements HoverParent {
 			}
 		});
 
+		this.unregisterZen = this.plugin.zenModeController?.register(this) ?? null;
+
 		void this.connect();
 	}
 
 	async onClose(): Promise<void> {
+		// Restore any nodes moved to Zen Mode before emptying the sidebar DOM.
+		this.unregisterZen?.();
+		this.unregisterZen = null;
+		this.zenPresentation = null;
+		this.zenPresentationListeners.clear();
+		this.zenActivityListeners.clear();
 		// Cancel any active run and pending write approvals so nothing hangs after close.
+		this.clearAutoTitleTimer();
+		this.clearZenCompletionState();
 		this.turnToken++;
 		this.elicitationCard?.cancel();
 		this.permissionCard?.cancel();
@@ -344,6 +392,14 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.contentEl.empty();
 	}
 
+	private async listVisibleSessions(): Promise<AcpSessionSummary[]> {
+		const deleted = new Set(this.plugin.settings.deletedSessions ?? []);
+		const sessions = await this.agent.listSessions();
+		return deleted.size > 0
+			? sessions.filter((s) => !deleted.has(s.sessionId))
+			: sessions;
+	}
+
 	private renderTopNav(): void {
 		if (!this.rootEl) return;
 		this.topNavEl = this.rootEl.createDiv({ cls: 'antidian-top-nav' });
@@ -351,13 +407,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		const vaultName = this.app.vault.getName() || 'Antidian';
 		this.sessionMenu = new SessionMenuController(this.rootEl, {
 			getVaultName: () => vaultName,
-			listSessions: async () => {
-				const deleted = new Set(this.plugin.settings.deletedSessions ?? []);
-				const sessions = await this.agent.listSessions();
-				return deleted.size > 0
-					? sessions.filter((s) => !deleted.has(s.sessionId))
-					: sessions;
-			},
+			listSessions: () => this.listVisibleSessions(),
 			getCurrentSessionId: () =>
 				this.plugin.antigravityProvider.getSessionId(),
 			getSessionForks: () => this.plugin.settings.sessionForks ?? {},
@@ -373,6 +423,11 @@ export class AntidianView extends ItemView implements HoverParent {
 			getPinnedSessions: () => this.plugin.settings.pinnedSessions ?? [],
 			setPinnedSessions: (ids) => {
 				this.plugin.settings.pinnedSessions = ids.length > 0 ? ids : undefined;
+				void this.plugin.saveSettings();
+			},
+			getArchivedSessions: () => this.plugin.settings.archivedSessions ?? [],
+			setArchivedSessions: (ids) => {
+				this.plugin.settings.archivedSessions = ids.length > 0 ? ids : undefined;
 				void this.plugin.saveSettings();
 			},
 			onSelectSession: (session) => void this.switchSession(session),
@@ -469,14 +524,13 @@ export class AntidianView extends ItemView implements HoverParent {
 		return null;
 	}
 
-	private updateSessionTitle(): void {
-		if (!this.sessionTitleEl) return;
+	private currentDisplayTitle(): string {
 		const provider = this.plugin.antigravityProvider;
 		const currentId = provider.getSessionId();
 		const customTitle = currentId
 			? this.plugin.settings.sessionTitles?.[currentId]?.trim()
 			: undefined;
-		const title = this.loadingSession
+		return this.loadingSession
 			? (this.plugin.settings.sessionTitles?.[this.loadingSession.sessionId]?.trim() ||
 				this.loadingSession.title ||
 				UNTITLED_SESSION)
@@ -486,9 +540,15 @@ export class AntidianView extends ItemView implements HoverParent {
 				(currentId && this.history.length > 0
 					? UNTITLED_SESSION
 					: 'New chat'));
+	}
+
+	private updateSessionTitle(): void {
+		if (!this.sessionTitleEl) return;
+		const title = this.currentDisplayTitle();
 		this.sessionTitleEl.setText(title);
 		this.sessionTitleEl.setAttribute('title', title);
 		this.sessionTitleEl.toggleClass('is-loading', !!this.loadingSession);
+		this.emitZenActivityChanged();
 	}
 
 	private renameSession(sessionId: string, newTitle: string): void {
@@ -519,6 +579,10 @@ export class AntidianView extends ItemView implements HoverParent {
 			const pinned = this.plugin.settings.pinnedSessions.filter((id) => id !== sessionId);
 			this.plugin.settings.pinnedSessions = pinned.length > 0 ? pinned : undefined;
 		}
+		if (this.plugin.settings.archivedSessions?.includes(sessionId)) {
+			const archived = this.plugin.settings.archivedSessions.filter((id) => id !== sessionId);
+			this.plugin.settings.archivedSessions = archived.length > 0 ? archived : undefined;
+		}
 		if (this.plugin.settings.sessionForks?.[sessionId]) {
 			const forks = { ...this.plugin.settings.sessionForks };
 			delete forks[sessionId];
@@ -543,6 +607,11 @@ export class AntidianView extends ItemView implements HoverParent {
 			return;
 		}
 		const myToken = ++this.turnToken;
+		this.clearAutoTitleTimer();
+		this.clearZenCompletionState();
+		this.turnQueue.clear();
+		this.promptBar?.setQueuedPrompt(null);
+		this.promptBar?.resetPromptHistory();
 		this.elicitationCard?.cancel();
 		this.permissionCard?.cancel();
 		this.rejectAllPendingApprovals();
@@ -597,6 +666,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				this.loadingSession = null;
 				this.updateSessionTitle();
 				this.focusPrompt();
+				this.emitZenActivityChanged();
 			}
 		}
 	}
@@ -704,9 +774,16 @@ export class AntidianView extends ItemView implements HoverParent {
 					if (lastTurn && !lastTurn.thinkingState) lastTurn.thinkingState = trace;
 				}
 				const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
-				await MarkdownRenderer.render(this.app, message.text, answerEl, '', this);
+				await MarkdownRenderer.render(
+					this.app,
+					escapeWikilinkPipesInTables(message.text),
+					answerEl,
+					'',
+					this,
+				);
 				linkifyCodeWikilinks(this.app, answerEl, '');
 				markTableWrappers(answerEl);
+				enhanceCodeBlocks(answerEl);
 				this.renderAgentFooterRow(agentMsg, {
 					copyText: message.text,
 					promptText: lastTurn?.userText,
@@ -877,7 +954,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		const provider = this.plugin.antigravityProvider;
 		this.signInView = new SignInView(heroEl, {
 			getConnection: () => provider.getConnection(),
-			getCustomPath: () => this.plugin.settings.cliPath?.trim() ?? '',
+			getCustomPath: () => this.plugin.getEffectiveCliPath() ?? '',
 			login: (onProgress) => provider.login(onProgress),
 			cancelLogin: () => provider.cancelLogin(),
 			checkAgain: () => void this.connect(),
@@ -921,6 +998,11 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.plugin,
 			{
 				onSend: (text, media, chips) => this.handleSend(text, media, chips),
+				onQueue: (item) => this.handleQueue(item),
+				onSteer: (item) => this.handleSteer(item),
+				onSteerQueued: () => this.handleSteerQueued(),
+				onWithdrawQueued: () => this.restoreQueuedToComposer(),
+				onClearQueued: () => this.clearQueuedPrompt(),
 				onCancel: () => this.handleCancel(),
 				onOpenModelMenu: (anchorEl) =>
 					this.modelMenuController.toggleMenu(anchorEl),
@@ -931,7 +1013,18 @@ export class AntidianView extends ItemView implements HoverParent {
 				getCurrentModelLabel: () =>
 					this.modelMenuController.formatModelLabel(),
 				getActiveContext: () => this.contextService.getActiveContext(),
+				getPromptHistory: () =>
+					this.renderedTurns
+						.map((t) => t.userText)
+						.filter((t) => t.trim().length > 0),
 				onStartNewSession: () => this.startNewSession(),
+				listSessions: () => this.listVisibleSessions(),
+				getCurrentSessionId: () =>
+					this.plugin.antigravityProvider.getSessionId(),
+				getSessionForks: () => this.plugin.settings.sessionForks ?? {},
+				getSessionTitles: () => this.plugin.settings.sessionTitles ?? {},
+				getArchivedSessions: () => this.plugin.settings.archivedSessions ?? [],
+				onSelectSession: (session) => void this.switchSession(session),
 			},
 		);
 	}
@@ -1060,9 +1153,93 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.refreshPendingChangesBar();
 	}
 
+	private handleQueue(item: QueuedTurnPayload): void {
+		const merged = this.turnQueue.enqueue(item);
+		this.promptBar?.setQueuedPrompt(merged);
+	}
+
+	private clearQueuedPrompt(): void {
+		this.turnQueue.clear();
+		this.promptBar?.setQueuedPrompt(null);
+	}
+
+	private restoreQueuedToComposer(): void {
+		const queued = this.turnQueue.take();
+		this.promptBar?.setQueuedPrompt(null);
+		if (queued) {
+			this.promptBar?.restoreDraft(queued);
+		}
+	}
+
+	private async handleSteerQueued(): Promise<void> {
+		const queued = this.turnQueue.take();
+		this.promptBar?.setQueuedPrompt(null);
+		if (!queued) return;
+		await this.handleSteer(queued);
+	}
+
+	private async handleSteer(item: QueuedTurnPayload): Promise<void> {
+		if (!this.isRunning) {
+			await this.handleSend(item.text, item.media, item.chips);
+			return;
+		}
+		const activeCtx = this.buildTurnActiveContext();
+		const steered = await this.agent
+			.steer(
+				item.text,
+				activeCtx,
+				item.media.length > 0 ? item.media : undefined,
+				this.plugin.settings.permissionMode ?? 'ask',
+			)
+			.catch(() => false);
+		if (steered) {
+			this.history.push({
+				role: 'user',
+				text: item.text,
+				media: item.media.length > 0 ? item.media : undefined,
+			});
+			await this.activeTurnSteerHook?.(item.text);
+			return;
+		}
+		// Could not steer (turn settling or unsupported right now): queue safely instead of dropping input.
+		if (this.isRunning) {
+			this.handleQueue(item);
+			new Notice('Response is finishing; queued message to send next.');
+		} else {
+			await this.handleSend(item.text, item.media, item.chips);
+		}
+	}
+
+	private buildTurnActiveContext(): ActiveContext {
+		const raw = this.contextService.getActiveContext();
+		const includeNote = this.promptBar?.isContextIncluded() ?? true;
+		const includeSelection = this.promptBar?.isSelectionContextIncluded() ?? true;
+		const includeCanvas = this.promptBar?.isCanvasContextIncluded() ?? true;
+		const includeBrowser = this.promptBar?.isBrowserContextIncluded() ?? true;
+		return {
+			...(includeNote
+				? {
+						activeFile: raw.activeFile,
+						cursor: raw.cursor,
+						openFiles: raw.openFiles,
+					}
+				: {}),
+			...(includeSelection && raw.selection
+				? { selection: raw.selection }
+				: {}),
+			...(includeCanvas && raw.canvasSelection
+				? { canvasSelection: raw.canvasSelection }
+				: {}),
+			...(includeBrowser && raw.browserSelection
+				? { browserSelection: raw.browserSelection }
+				: {}),
+		};
+	}
+
 	private handleCancel(): void {
 		this.elicitationCard?.cancel();
 		this.permissionCard?.cancel();
+		this.restoreQueuedToComposer();
 		if (!this.isRunning) return;
 		this.activeThinking?.cancelPendingApprovals();
 		this.agent.cancel();
@@ -1071,7 +1248,11 @@ export class AntidianView extends ItemView implements HoverParent {
 	public startNewSession(): void {
 		this.sessionMenu?.close();
 		this.modelMenuController.closeMenu();
+		this.clearAutoTitleTimer();
+		this.clearZenCompletionState();
 		this.turnToken++;
+		this.turnQueue.clear();
+		this.promptBar?.setQueuedPrompt(null);
 		if (this.isRunning) {
 			this.handleCancel();
 			this.isRunning = false;
@@ -1087,7 +1268,9 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.updateSessionTitle();
 		this.promptBar?.clearStagedMedia();
 		this.promptBar?.setText('');
+		this.promptBar?.resetPromptHistory();
 		this.resetEmptyState();
+		this.emitZenActivityChanged();
 		this.focusPrompt();
 	}
 
@@ -1102,6 +1285,159 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.plugin.antigravityProvider.getConnection().status === 'ready';
 		this.rootEl?.toggleClass('needs-sign-in', !ready);
 		this.signInView?.render();
+		this.emitZenPresentationChanged();
+		this.emitZenActivityChanged();
+	}
+
+	getZenPresentation(): ZenPresentation | null {
+		if (!this.rootEl || !this.messagesEl || !this.centerContainerEl) {
+			return null;
+		}
+		if (!this.zenPresentation) {
+			const getHasHistory = () => this.renderedTurns.length > 0;
+			const getSessionTitle = () => this.currentDisplayTitle();
+			const getConnectionHint = (): ZenPresentation['connectionHint'] => {
+				const conn = this.plugin.antigravityProvider.getConnection();
+				if (conn.status === 'checking') {
+					return { text: 'Connecting to Antigravity…', tone: 'working' };
+				}
+				if (conn.status === 'signed-out' || conn.status === 'not-installed') {
+					return { text: 'Sign in required — expand sidebar to sign in', tone: 'action-required' };
+				}
+				if (conn.status === 'error') {
+					return { text: conn.message || 'Connection error — expand sidebar', tone: 'error' };
+				}
+				return null;
+			};
+			const getActivity = () => {
+				const lastTurn = this.renderedTurns[this.renderedTurns.length - 1];
+				return {
+					isRunning: this.isRunning,
+					requiresAction: this.activeHasInteraction,
+					pendingApprovalCount: this.pendingApprovalCount(),
+					focusText: this.activeFocusText || undefined,
+					phase: this.activeZenPhase,
+					lastUserText: lastTurn?.userText,
+					lastAgentText: lastTurn?.agentText,
+					hasError: this.activeLastError,
+					durationMs: this.lastTurnDurationMs,
+					justCompleted: this.activeJustCompleted,
+				};
+			};
+			const getWindow = () => this.rootEl?.win ?? window;
+			this.zenPresentation = {
+				get hasHistory(): boolean {
+					return getHasHistory();
+				},
+				get sessionTitle(): string {
+					return getSessionTitle();
+				},
+				get connectionHint() {
+					return getConnectionHint();
+				},
+				get activity() {
+					return getActivity();
+				},
+				get window(): Window {
+					return getWindow();
+				},
+				focusPrompt: () => {
+					this.focusPrompt();
+				},
+				openSessionMenu: (triggerEl, options) => {
+					this.modelMenuController.closeMenu();
+					const visible =
+						triggerEl.isConnected && triggerEl.getBoundingClientRect().width > 0;
+					if (!visible && options?.search) {
+						void this.promptBar?.openSessionPicker();
+						return;
+					}
+					this.sessionMenu?.toggle(triggerEl, options);
+				},
+				startNewSession: () => {
+					this.startNewSession();
+				},
+				captureScroll: (): ZenScrollSnapshot | null => {
+					const el = this.messagesEl;
+					if (!el) return null;
+					return {
+						scrollTop: el.scrollTop,
+						scrollHeight: el.scrollHeight,
+						clientHeight: el.clientHeight,
+					};
+				},
+				restoreScroll: (snapshot?: ZenScrollSnapshot | null) => {
+					const el = this.messagesEl;
+					if (!el) return;
+					if (snapshot) {
+						const wasAtBottom =
+							snapshot.scrollHeight - snapshot.scrollTop - snapshot.clientHeight <= 24;
+						el.scrollTop = wasAtBottom ? el.scrollHeight : snapshot.scrollTop;
+					} else {
+						el.scrollTop = el.scrollHeight;
+					}
+				},
+				subscribe: (listener: () => void) => {
+					this.zenActivityListeners.add(listener);
+					return () => this.zenActivityListeners.delete(listener);
+				},
+			};
+		}
+		return this.zenPresentation;
+	}
+
+	attachZenPresentation(slots: ZenModeSlots): () => void {
+		const root = this.rootEl;
+		const messages = this.messagesEl;
+		const center = this.centerContainerEl;
+		if (!root || !messages || !center) return () => undefined;
+
+		this.sessionMenu?.close();
+		this.sessionMenu?.setHostEl(slots.overlayHostEl);
+		this.zenSearchTriggerEl = slots.searchTriggerEl;
+		root.addClass('antidian-zen-attached');
+		slots.historyEl.appendChild(messages);
+		slots.composerEl.appendChild(center);
+		root.win.requestAnimationFrame(() => this.promptBar?.refreshLayout());
+
+		return () => {
+			this.sessionMenu?.close();
+			this.sessionMenu?.setHostEl(root);
+			this.zenSearchTriggerEl = null;
+			if (root.isConnected || this.topNavEl) {
+				root.removeClass('antidian-zen-attached');
+				root.appendChild(messages);
+				root.appendChild(center);
+				root.win.requestAnimationFrame(() => this.promptBar?.refreshLayout());
+			}
+		};
+	}
+
+	onZenPresentationChanged(listener: () => void): () => void {
+		this.zenPresentationListeners.add(listener);
+		return () => this.zenPresentationListeners.delete(listener);
+	}
+
+	private emitZenPresentationChanged(): void {
+		for (const listener of this.zenPresentationListeners) {
+			listener();
+		}
+	}
+
+	private clearZenCompletionState(): void {
+		if (this.justCompletedTimer !== null) {
+			window.clearTimeout(this.justCompletedTimer);
+			this.justCompletedTimer = null;
+		}
+		this.activeJustCompleted = false;
+		this.lastTurnDurationMs = undefined;
+		this.activeZenPhase = undefined;
+	}
+
+	private emitZenActivityChanged(): void {
+		for (const listener of this.zenActivityListeners) {
+			listener();
+		}
 	}
 
 	private async handleSend(
@@ -1117,8 +1453,14 @@ export class AntidianView extends ItemView implements HoverParent {
 		}
 
 		const myToken = ++this.turnToken;
+		const turnStartedAt = Date.now();
+		this.clearZenCompletionState();
 		this.isRunning = true;
+		this.activeFocusText = '';
+		this.activeLastError = false;
+		this.activeZenPhase = { kind: 'thinking' };
 		this.promptBar.setRunning(true);
+		this.emitZenActivityChanged();
 
 		if (this.rootEl) {
 			this.rootEl.removeClass('is-empty-session');
@@ -1186,13 +1528,17 @@ export class AntidianView extends ItemView implements HoverParent {
 					throw new Error(result.errors.join('; ') || 'unknown error');
 				}
 			},
-			onPendingApprovalsChange: () => this.refreshPendingChangesBar(),
+			onPendingApprovalsChange: () => {
+				this.refreshPendingChangesBar();
+				this.emitZenActivityChanged();
+			},
 		});
 		turnRecord.thinkingState = thinkingState;
 		this.activeThinking = thinkingState;
-		const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
+		let activeAnswerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
 		let receivedMarkdown = '';
 		let streamedMarkdown = '';
+		const steeredSegments: string[] = [];
 		let streamAnimationFrame: number | null = null;
 		let streamLastFrame = 0;
 		let streamSourceEnded = false;
@@ -1200,12 +1546,13 @@ export class AntidianView extends ItemView implements HoverParent {
 		let answerWaitingForThought = false;
 		let streamingFinished = false;
 		let renderSourcePath = '';
+		let turnCancelled = false;
 		const streamSpeed = 60;
 		const streamChunkSize = Math.max(1, Math.round((streamSpeed - 25) / 10));
 		const streamDelay = Math.max(1, Math.round(100 / Math.sqrt(streamSpeed)));
 
 		const appendStreamCaret = () => {
-			const target = (answerEl.lastElementChild ?? answerEl) as HTMLElement;
+			const target = (activeAnswerEl.lastElementChild ?? activeAnswerEl) as HTMLElement;
 			target.createSpan({
 				cls: 'antidian-stream-caret',
 				attr: { 'aria-hidden': 'true' },
@@ -1217,7 +1564,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			getText: () => streamedMarkdown,
 			schedule: (fn) => window.requestAnimationFrame(() => fn()),
 			render: async (markdown) => {
-				const rendered = answerEl.createDiv();
+				const rendered = activeAnswerEl.createDiv();
 				rendered.detach();
 				await MarkdownRenderer.render(this.app, markdown, rendered, renderSourcePath, this);
 				return rendered;
@@ -1226,7 +1573,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				if (streamingFinished) return;
 				linkifyCodeWikilinks(this.app, rendered, renderSourcePath);
 				markTableWrappers(rendered);
-				answerEl.replaceChildren(...Array.from(rendered.childNodes));
+				activeAnswerEl.replaceChildren(...Array.from(rendered.childNodes));
 				appendStreamCaret();
 				this.scrollToBottom();
 			},
@@ -1267,10 +1614,44 @@ export class AntidianView extends ItemView implements HoverParent {
 			});
 		};
 
+		this.activeTurnSteerHook = async (steeredText: string) => {
+			if (myToken !== this.turnToken) return;
+			if (streamAnimationFrame !== null) {
+				window.cancelAnimationFrame(streamAnimationFrame);
+				streamAnimationFrame = null;
+			}
+			streamRenderLoop.reset();
+			const preSteer = receivedMarkdown;
+			steeredSegments.push(preSteer);
+			activeAnswerEl.empty();
+			if (preSteer.trim()) {
+				await MarkdownRenderer.render(
+					this.app,
+					escapeWikilinkPipesInTables(preSteer),
+					activeAnswerEl,
+					renderSourcePath,
+					this,
+				);
+				linkifyCodeWikilinks(this.app, activeAnswerEl, renderSourcePath);
+				markTableWrappers(activeAnswerEl);
+				enhanceCodeBlocks(activeAnswerEl);
+			}
+			const banner = agentMsg.createDiv({ cls: 'antidian-steer-banner' });
+			const steerIcon = banner.createSpan({ cls: 'antidian-steer-icon' });
+			setIcon(steerIcon, 'corner-down-right');
+			banner.createSpan({ cls: 'antidian-steer-text', text: steeredText });
+
+			activeAnswerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
+			receivedMarkdown = '';
+			streamedMarkdown = '';
+			streamLastFrame = 0;
+			streamSourceEnded = false;
+			appendStreamCaret();
+			this.scrollToBottom();
+		};
+
 		try {
-			const activeCtx: ActiveContext = this.promptBar.isContextIncluded()
-				? this.contextService.getActiveContext()
-				: {};
+			const activeCtx: ActiveContext = this.buildTurnActiveContext();
 			renderSourcePath = activeCtx.activeFile ?? '';
 			const result = await this.agent.run(
 				text,
@@ -1288,10 +1669,15 @@ export class AntidianView extends ItemView implements HoverParent {
 						streamSourceEnded = false;
 						streamRenderLoop.reset();
 						streamingFinished = false;
-						answerEl.empty();
+						activeAnswerEl.empty();
 						appendStreamCaret();
+						this.activeZenPhase = { kind: 'text' };
+						this.emitZenActivityChanged();
 					} else if (step.type === 'answer_delta') {
 						receivedMarkdown += step.text;
+						turnRecord.agentText = receivedMarkdown;
+						this.activeZenPhase = { kind: 'text' };
+						this.emitZenActivityChanged();
 						if (thinkingState.isThoughtStreaming()) {
 							if (!answerWaitingForThought) {
 								answerWaitingForThought = true;
@@ -1304,6 +1690,33 @@ export class AntidianView extends ItemView implements HoverParent {
 							startTextStream();
 						}
 					} else {
+						if (step.type === 'focus_update') {
+							this.activeFocusText = step.focus;
+							this.emitZenActivityChanged();
+						} else if (step.type === 'thinking' || step.type === 'thought_delta') {
+							if (this.activeZenPhase?.kind !== 'thinking') {
+								this.activeZenPhase = { kind: 'thinking' };
+								this.emitZenActivityChanged();
+							}
+						} else if (
+							step.type === 'tool_start' &&
+							step.toolName !== 'update_steps' &&
+							step.toolName !== 'update_focus'
+						) {
+							this.activeZenPhase = {
+								kind: 'tool',
+								toolName: step.toolName,
+								label: formatZenToolLabel(step.toolName, step.toolArgs),
+							};
+							this.emitZenActivityChanged();
+						} else if (
+							step.type === 'tool_end' &&
+							step.toolName !== 'update_steps' &&
+							step.toolName !== 'update_focus'
+						) {
+							this.activeZenPhase = { kind: 'thinking' };
+							this.emitZenActivityChanged();
+						}
 						thinkingState.handleStep(step);
 						if (step.type !== 'thought_delta') {
 							this.scrollToBottom();
@@ -1339,6 +1752,7 @@ export class AntidianView extends ItemView implements HoverParent {
 						this.plugin.inlineDiffController.clearPendingReview(
 							request.callId,
 						);
+						this.emitZenActivityChanged();
 					}
 				},
 				undefined,
@@ -1347,14 +1761,28 @@ export class AntidianView extends ItemView implements HoverParent {
 						return { action: 'cancel' };
 					}
 					this.scrollToBottom();
-					return await this.elicitationCard.show(request);
+					this.activeHasInteraction = true;
+					this.emitZenActivityChanged();
+					try {
+						return await this.elicitationCard.show(request);
+					} finally {
+						this.activeHasInteraction = false;
+						this.emitZenActivityChanged();
+					}
 				},
 				async (request) => {
 					if (myToken !== this.turnToken || !this.permissionCard) {
 						return 'cancel';
 					}
 					this.scrollToBottom();
-					return await this.permissionCard.show(request);
+					this.activeHasInteraction = true;
+					this.emitZenActivityChanged();
+					try {
+						return await this.permissionCard.show(request);
+					} finally {
+						this.activeHasInteraction = false;
+						this.emitZenActivityChanged();
+					}
 				},
 			);
 
@@ -1370,6 +1798,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.updateSessionTitle();
 
 			if (result.cancelled) {
+				turnCancelled = true;
 				thinkingState.settle({ cancelled: true });
 				streamingFinished = true;
 				if (streamAnimationFrame !== null) {
@@ -1377,21 +1806,25 @@ export class AntidianView extends ItemView implements HoverParent {
 					streamAnimationFrame = null;
 				}
 				streamRenderLoop.reset();
-				answerEl.empty();
+				activeAnswerEl.empty();
 
-				const partialAnswer = result.answer || streamedMarkdown.trim();
+				const partialAnswer =
+					steeredSegments.length > 0
+						? receivedMarkdown.trim()
+						: result.answer || streamedMarkdown.trim();
 				if (partialAnswer) {
 					await MarkdownRenderer.render(
 						this.app,
-						partialAnswer,
-						answerEl,
+						escapeWikilinkPipesInTables(partialAnswer),
+						activeAnswerEl,
 						activeCtx.activeFile ?? '',
 						this,
 					);
-					linkifyCodeWikilinks(this.app, answerEl, activeCtx.activeFile ?? '');
-					markTableWrappers(answerEl);
+					linkifyCodeWikilinks(this.app, activeAnswerEl, activeCtx.activeFile ?? '');
+					markTableWrappers(activeAnswerEl);
+					enhanceCodeBlocks(activeAnswerEl);
 				}
-				answerEl.createEl('p', {
+				activeAnswerEl.createEl('p', {
 					text: 'Stopped',
 					cls: 'antidian-stopped-text',
 				});
@@ -1402,17 +1835,24 @@ export class AntidianView extends ItemView implements HoverParent {
 				if (myToken !== this.turnToken) return;
 				streamingFinished = true;
 				streamRenderLoop.reset();
-				answerEl.empty();
+				activeAnswerEl.empty();
 
-				await MarkdownRenderer.render(
-					this.app,
-					result.answer,
-					answerEl,
-					activeCtx.activeFile ?? '',
-					this,
-				);
-				linkifyCodeWikilinks(this.app, answerEl, activeCtx.activeFile ?? '');
-				markTableWrappers(answerEl);
+				const tailAnswer =
+					steeredSegments.length > 0
+						? receivedMarkdown.trim()
+						: result.answer;
+				if (tailAnswer) {
+					await MarkdownRenderer.render(
+						this.app,
+						escapeWikilinkPipesInTables(tailAnswer),
+						activeAnswerEl,
+						activeCtx.activeFile ?? '',
+						this,
+					);
+					linkifyCodeWikilinks(this.app, activeAnswerEl, activeCtx.activeFile ?? '');
+					markTableWrappers(activeAnswerEl);
+					enhanceCodeBlocks(activeAnswerEl);
+				}
 				if (result.blockedTools?.length) {
 					this.renderBlockedNotice(agentMsg, result.blockedTools);
 				}
@@ -1422,9 +1862,16 @@ export class AntidianView extends ItemView implements HoverParent {
 				thinkingState.setAmbientContext(result.contextUsed);
 			}
 
+			const combinedSteered =
+				steeredSegments.length > 0
+					? [...steeredSegments, receivedMarkdown]
+							.map((s) => s.trim())
+							.filter(Boolean)
+							.join('\n\n')
+					: '';
 			const finalAnswerText = result.cancelled
-				? result.answer || streamedMarkdown.trim()
-				: result.answer || blockedToolsReply(result.blockedTools) || '';
+				? combinedSteered || result.answer || streamedMarkdown.trim()
+				: combinedSteered || result.answer || blockedToolsReply(result.blockedTools) || '';
 			turnRecord.agentText = finalAnswerText;
 
 			if (result.usage) {
@@ -1443,8 +1890,12 @@ export class AntidianView extends ItemView implements HoverParent {
 				usage: result.usage,
 				onFork: () => void this.forkFromTurn(turnRecord),
 			});
+
+			this.maybeScheduleAutoTitle(text, finalAnswerText);
 		} catch (err) {
 			if (myToken !== this.turnToken) return;
+			turnCancelled = true;
+			this.activeLastError = true;
 			thinkingState.settle();
 			streamingFinished = true;
 			if (streamAnimationFrame !== null) {
@@ -1452,20 +1903,97 @@ export class AntidianView extends ItemView implements HoverParent {
 				streamAnimationFrame = null;
 			}
 			streamRenderLoop.reset();
-			answerEl.empty();
-			answerEl.createEl('p', {
+			activeAnswerEl.empty();
+			activeAnswerEl.createEl('p', {
 				text: `Error: ${err instanceof Error ? err.message : String(err)}`,
 				cls: 'antidian-error-text',
 			});
 		} finally {
+			this.activeTurnSteerHook = null;
 			if (myToken === this.turnToken) {
 				// agy may end the turn while a permission question is still open.
 				this.permissionCard?.cancel();
 				this.isRunning = false;
+				this.activeFocusText = '';
+				this.activeZenPhase = undefined;
+				if (!turnCancelled && !this.activeLastError) {
+					this.lastTurnDurationMs = Math.max(0, Date.now() - turnStartedAt);
+					this.activeJustCompleted = true;
+					this.justCompletedTimer = window.setTimeout(() => {
+						this.justCompletedTimer = null;
+						this.activeJustCompleted = false;
+						this.emitZenActivityChanged();
+					}, 4500);
+				}
 				this.promptBar.setRunning(false);
 				this.scrollToBottom();
+				this.emitZenActivityChanged();
+				if (turnCancelled) {
+					this.restoreQueuedToComposer();
+				} else if (this.turnQueue.hasPending()) {
+					const next = this.turnQueue.take();
+					this.promptBar.setQueuedPrompt(null);
+					if (next) {
+						void this.handleSend(next.text, next.media, next.chips);
+					}
+				}
 			}
 		}
+	}
+
+	private clearAutoTitleTimer(): void {
+		if (this.autoTitleTimer !== null) {
+			window.clearTimeout(this.autoTitleTimer);
+			this.autoTitleTimer = null;
+		}
+	}
+
+	/**
+	 * Generates a concise title after the first reply if `agy` didn't publish one
+	 * via `session_info_update` within a brief grace period.
+	 */
+	private maybeScheduleAutoTitle(userText: string, agentText: string): void {
+		this.clearAutoTitleTimer();
+		if (this.plugin.settings.enableAutoTitleGeneration === false) return;
+		if (this.renderedTurns.length !== 1) return;
+		const sessionId = this.plugin.antigravityProvider.getSessionId();
+		if (!sessionId || !userText.trim() || userText.trim() === '/compact') return;
+		if (
+			this.plugin.settings.sessionTitles?.[sessionId]?.trim() ||
+			this.plugin.antigravityProvider.getSessionTitle() ||
+			this.resumedTitle
+		) {
+			return;
+		}
+
+		this.autoTitleTimer = window.setTimeout(() => {
+			this.autoTitleTimer = null;
+			if (!this.rootEl?.isConnected) return;
+			if (this.plugin.antigravityProvider.getSessionId() !== sessionId) return;
+			if (
+				this.plugin.settings.sessionTitles?.[sessionId]?.trim() ||
+				this.plugin.antigravityProvider.getSessionTitle() ||
+				this.resumedTitle
+			) {
+				return;
+			}
+			void this.plugin.sessionTitleService
+				.generateTitle(userText, agentText)
+				.then((generated) => {
+					if (!generated) return;
+					if (this.plugin.settings.sessionTitles?.[sessionId]?.trim()) return;
+					const titles = { ...(this.plugin.settings.sessionTitles ?? {}) };
+					titles[sessionId] = generated;
+					this.plugin.settings.sessionTitles = titles;
+					void this.plugin.saveData(this.plugin.settings);
+					if (
+						this.rootEl?.isConnected &&
+						this.plugin.antigravityProvider.getSessionId() === sessionId
+					) {
+						this.updateSessionTitle();
+					}
+				});
+		}, 1200);
 	}
 
 	/**

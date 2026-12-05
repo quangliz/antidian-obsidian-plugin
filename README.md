@@ -7,145 +7,108 @@
 <p align="center">
   <strong>Antigravity for Obsidian.</strong><br>
   Chat with your notes and let Google's Antigravity agent read, write, and edit them with you.<br>
-  Every edit can be reviewed before it lands and undone after.
+  Every edit can be reviewed inline before it lands and undone after with conflict detection.
 </p>
 
 <p align="center">
-  <a href="obsidian://show-plugin?id=antidian"><img alt="Obsidian downloads" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json&query=%24%5B%22antidian%22%5D.downloads&label=downloads&logo=obsidian&color=7C3AED"></a>
-  <a href="https://github.com/quangliz/antidian-obsidian-plugin/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/quangliz/antidian-obsidian-plugin?sort=semver&color=7C3AED"></a>
   <img alt="Desktop only" src="https://img.shields.io/badge/platform-desktop-555">
-  <a href="LICENSE"><img alt="License: 0BSD" src="https://img.shields.io/github/license/quangliz/antidian-obsidian-plugin?color=555"></a>
+  <a href="ARCHITECTURE.md"><img alt="Architecture" src="https://img.shields.io/badge/docs-architecture-7C3AED"></a>
+  <a href="LICENSE"><img alt="License: 0BSD" src="https://img.shields.io/badge/license-0BSD-555"></a>
 </p>
 
 <p align="center">
-  <a href="obsidian://show-plugin?id=antidian"><strong>Install in Obsidian</strong></a> ·
-  <a href="https://quangliz.github.io/antidian-obsidian-plugin/">Website</a> ·
+  <strong>English</strong> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
   <a href="ARCHITECTURE.md">Architecture</a> ·
-  <a href="https://github.com/quangliz/antidian-obsidian-plugin/issues">Report an issue</a>
+  <a href="https://github.com/xdHotaru/antidian-obsidian-plugin/issues">Issues</a>
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
-  <img alt="Antidian in Obsidian: the agent reads the Lease note, works out the renewal deadline, and proposes a new task in Weekly plan, shown inline with Accept and Reject buttons." src="assets/screenshot-light.png">
+  <img alt="Antidian in Obsidian showing inline edit diff approval" src="assets/screenshot-light.png">
 </picture>
 
-Antidian runs the official **Antigravity CLI (`agy`)** in the background and gives it careful, reviewable access to your vault. It works with the vault you already have: no folder migration, schema, or note format required.
+Antidian runs the official **Antigravity CLI (`agy`)** in the background over **ACP (Agent Client Protocol)** and exposes controlled Obsidian vault tools via a built-in local **MCP server**. It works with your existing vault directly — no folder migration, schema, or custom note format required.
 
 ## Features
 
-- **Chat in the sidebar.** Ask about the open note, `@`-mention other notes, attach images, video, audio, or files, and pick the model and thinking level per conversation. Scroll up freely while the agent streams — a **Jump to latest** button brings you back — and press `Shift+Tab` in the composer to cycle permission modes.
-- **Edits you review inline.** Proposed changes appear as a diff inside the note with **Accept** and **Reject** — including multi-hunk edits in one atomic approval — while a docked pending-changes bar lets you jump between waiting edits or decide them all. Choose how much to trust the agent with three modes (see [Permission modes](#permission-modes)).
-- **Conflict-aware undo and redo.** Every applied change is recorded with a snapshot of the note before it, even after a restart. Before reverting, Antidian warns if a file was edited since the agent touched it, and undone changes can be re-applied with **Redo** from the **Agent changes** window.
-- **Vault-aware tools.** The agent discovers your vault's folders, tags, and properties without imposing schemas, searches and reads notes, inspects links and backlinks, and edits, moves, or deletes notes through Obsidian itself: moves update links, and deletions follow your trash setting.
-- **Slash commands and skills.** Everything `agy` offers shows up after `/`, and each command also appears in the command palette as `Antidian: Run /<name>`, so you can bind it to a hotkey. It runs on the selected text, if any.
-- **Your rules, per vault.** Describe how your vault is organized in `AGENTS.md` and the agent follows it in every conversation.
-- **Extensible with MCP.** Add your own MCP servers, or enable companion plugins that plug in automatically.
-- **Keep the conversation.** Insert any response (or highlighted excerpt) into your active note, turn a response into a new note, save a full conversation as a note, browse conversations grouped by recency or search them, and undo a turn to try again.
+### Core Features
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/mention-dark.png">
-    <img alt="The prompt bar with the @ menu open, listing attachments, web search, the active note, and matching notes." src="assets/mention-light.png" width="492">
-  </picture>
-</p>
+- **Multimodal Sidebar Chat**: Ask about the active note, `@`-mention other notes or enable web search, and attach images, audio, video, or local files via drag-and-drop or paste. Switch models and thinking levels per conversation, scroll freely while streaming, and jump back with **Jump to latest**.
+- **Inline Diff Review & Pending Bar**: Proposed edits (including multi-hunk atomic `replace_block` changes) appear inline inside notes with **Accept / Reject** actions, alongside a docked pending-changes bar to jump between waiting edits or decide all at once.
+- **Conflict-Aware Undo & Redo**: Applied writes record pre-change snapshots in `change-history.json` (persisted across restarts). Antidian warns if a file was manually edited after the agent touched it, and undone changes can be re-applied with **Redo** from the **Agent changes** modal.
+- **Vault-Aware Tools**: The agent inspects vault taxonomy (`get_vault_overview`), searches notes, traces links and backlinks (`inspect_links`), and moves or deletes notes through Obsidian itself (preserving wikilinks and respecting your trash preference).
+- **Slash Commands & Vault Rules**: Invoke `agy` commands and skills via `/` (each also registered as `Antidian: Run /<name>` for hotkey binding, operating on selected text if present). Automatically loads `AGENTS.md`, `GEMINI.md`, and `.agents/rules/` at the start of each conversation (up to 24 KB per file).
+- **MCP Servers & Companion Plugins**: Auto-discovers local `*-antidian` companion plugins (such as Excalidraw MCP) and lets you add, edit, or toggle custom `stdio` or `HTTP` MCP servers in **Settings → Antidian → MCP servers** (synced with `mcp_config.json`).
+- **Conversation Management & Export**: Insert responses (or highlighted excerpts) into the active note, create new notes from replies, export full conversations, group and search sessions by recency, pin, archive, fork, or roll back turns.
 
-## Install
+### New & Enhanced Features
 
-**Requirements**: Obsidian Desktop `1.7.2+` and a Google account. Antidian does not run on mobile.
+- **Zen Mode (Floating Workspace Composer)**
+  - **Auto-Surfaces on Sidebar Collapse**: Collapsing the sidebar containing Antidian reveals a compact floating composer centered at the bottom of the workspace (single-row pill when empty, paired with a compact activity drawer when history exists; toggleable via settings or `Antidian: Toggle zen mode`).
+  - **Adaptive Layout & Real-Time Activity**: Automatically switches between single-row and stacked layouts based on draft length, line breaks, and attachments. Uses `requestAnimationFrame` render batching, SVG outline docking, and live phase indicators (`thinking`, tool icons, and completion duration styling).
+  - **Hover-to-Expand AI Preview**: Hovering over the collapsed AI response preview bar (with a `180ms` hover-intent delay) automatically expands the history drawer without stealing input focus. Collapse via outside click, `Esc`, clicking the bar, or command.
+  - **Integrated Session Controls**: Includes in-panel session search (`/sessions`), new conversation (`/new`), and multi-window switching across collapsed Antidian panes.
+  - **Draggable Dock & Keyboard Positioning**: Drag the bottom grip to reposition the floating panel (auto-snaps near the default dock; double-click or press `Home` to reset; arrow keys / `Shift+Arrow` for fine adjustment).
+  - **Clipboard & Focus Isolation on Windows**: Intercepts `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` via Obsidian `Scope` and `window` capture-phase listeners so shortcuts never leak into the background Markdown editor, while preserving text, screenshot, and file-path paste.
+- **Inline Editor AI Edit**: Trigger `Antidian: Inline edit` or the editor context menu **Inline edit with Antidian** to open an in-place prompt widget at the cursor or selection, supporting selection replacement, between-line insertion, context files, and word-level diff preview.
+- **Turn Queue & Live Steer**: While the agent is running, press `Enter` to queue follow-up prompts (automatically merging consecutive queued items with chips, selections, and media) or press `Ctrl/Cmd+Enter` to steer immediately.
+- **Prompt History Recall**: Press `ArrowUp` / `ArrowDown` in an empty composer to cycle through previous prompts in the current conversation (`Escape` to exit recall).
+- **Vault Skills Manager**: Create, edit, rename, validate, repair, and trash `.agents/skills/*/SKILL.md` workflows under **Settings → Antidian → Vault skills**, immediately available via `/`.
+- **Canvas, Browser Selection & Persistent Selection Highlight**: Captures **Obsidian Canvas** node selections and built-in **Browser/Webview** text selections in addition to editor selections, and preserves visual selection highlights in both CM6 editors and Reading View when focus moves to Antidian or Zen Mode.
+- **Auto-Title & Multi-Host Config**: Automatically generates a short session title after the first reply when none is provided; supports per-hostname overrides (`cliPathsByHost`, `caCertificatesByHost`) for synced vaults; improves Windows stability by resolving Node `.cmd/.bat` shims directly with `windowsHide: true`, removing blocking startup `/usage` probes, and supporting both legacy JSON and TSV quota output with timeout protection.
 
-1. [Open Antidian in Obsidian](obsidian://show-plugin?id=antidian), then choose **Install** and **Enable**. If the link does not open, go to **Settings → Community plugins → Browse** and search for *Antidian*, or paste `obsidian://show-plugin?id=antidian` into your browser.
-2. Open the sidebar from the ribbon icon, or run `Antidian: Open sidebar`.
-3. Click **Sign in with Google** in the sidebar or in **Settings → Antidian**. If `agy` is not installed yet, Antidian downloads it first.
+## Install & Requirements
 
-<details>
-<summary><strong>Coming from Anti-dian?</strong></summary>
+**Requirements**: Obsidian Desktop `1.7.2+` (Windows / macOS / Linux; mobile is not supported) and a Google account.
 
-Up to 1.0.1 the plugin was listed as Anti-dian (id `anti-dian`). Obsidian treats the new id as a separate plugin:
+1. Place `main.js`, `manifest.json`, and `styles.css` in `<vault>/.obsidian/plugins/antidian/`.
+2. Enable **Antidian** under **Settings → Community plugins**.
+3. Open the sidebar (`Antidian: Open sidebar`) and click **Sign in with Google** (if `agy` is missing, Antidian downloads and verifies it automatically).
 
-1. Install and enable Antidian. It imports your Anti-dian settings on first start and keeps showing your conversations.
-2. Disable and uninstall Anti-dian, then reopen the sidebar. Custom hotkeys have to be assigned again.
+## Permission Modes
 
-</details>
-
-## Usage
-
-Type in the prompt bar at the bottom of the sidebar. Use `@` to mention a note or attach a file, `/` for slash commands and skills, and `Shift+Tab` to cycle permission modes (`Ask → Plan → Auto`). Inside the conversation drawer, press `/` to focus search. To send text from a note, select it and run `Antidian: Add selection to chat`, or right-click a selection, file, or group of files and choose **Add to Antidian**. Below any assistant response, you can copy it, insert it into your active note, or create a new note from it — or highlight part of a reply to **Quote** it into chat or **Insert** the excerpt directly.
-
-### Permission modes
-
-Pick a mode from the lock icon in the prompt bar. You can switch at any time.
-
-| Mode | Reading notes | Editing notes | Good for |
+| Mode | Reading notes | Editing notes | Best for |
 | --- | --- | --- | --- |
-| **Ask** (default) | Automatic | Each edit waits for your **Accept** | Everyday work |
+| **Ask** (default) | Automatic | Each edit waits for **Accept** | Everyday review & precision edits |
 | **Plan** | Automatic | Blocked | Auditing, comparing, outlining |
-| **Auto** | Automatic | Valid edits apply at once | Repetitive cleanup |
+| **Auto** | Automatic | Valid edits apply at once | Repetitive batch cleanup |
 
 In every mode, an edit is only applied if it targets a path inside your vault, the note has not changed since the agent read it, and the text it replaces matches exactly one place.
 
-### Commands
+## Commands
 
 | Command | What it does |
 | --- | --- |
 | `Antidian: Open sidebar` | Open the chat sidebar and focus the composer |
+| `Antidian: Toggle zen mode` | Show or hide the floating Zen panel |
+| `Antidian: Toggle zen mode history` | Expand or collapse Zen conversation history |
+| `Antidian: Focus zen mode input` | Focus the active Zen composer |
+| `Antidian: Switch zen mode chat window` | Cycle between collapsed Antidian panes |
 | `Antidian: New conversation` | Start a fresh conversation and focus the composer |
-| `Antidian: Search conversations` | Open the conversation drawer with search focused |
+| `Antidian: Search conversations` | Open the session drawer with search focused |
 | `Antidian: Cycle permission mode` | Switch between Ask, Plan, and Auto |
 | `Antidian: Toggle active note context` | Turn automatic active-note context on or off |
 | `Antidian: Add selection to chat` | Send the selected text, with its note and line range |
+| `Antidian: Inline edit` | Open inline AI edit at the cursor or selection |
 | `Antidian: Accept pending inline diff change` / `Reject …` | Decide on the edit shown in the active note |
 | `Antidian: Jump to next pending change` | Open the next waiting file and scroll to its diff |
 | `Antidian: Approve all pending changes` / `Reject all …` | Decide on every waiting edit at once |
 | `Antidian: Undo last agent change` | Roll back the most recent applied change |
-| `Antidian: Show agent change history` | Open the **Agent changes** window |
+| `Antidian: Show agent change history` | Open the **Agent changes** history & redo window |
 | `Antidian: Insert last response into active note` | Insert the latest assistant reply at the editor cursor |
 | `Antidian: Create note from last response` | Create a new note from the latest assistant reply |
 | `Antidian: Save conversation to note` | Write the current conversation into your vault |
 | `Antidian: Edit vault instructions` | Create or open `AGENTS.md` |
-| `Antidian: Run /<name>` | Run a slash command or skill, on the selection if any |
+| `Antidian: Run /<name>` | Run a slash command or Vault skill, on the selection if any |
 
-### Vault instructions
-
-To tell the agent how to work in your vault (how it is organized, naming and linking conventions, the language of your notes), write them in `AGENTS.md` at the vault root. Run `Antidian: Edit vault instructions` to create or open it. The agent reads it, or `GEMINI.md` and rules in `.agents/rules/`, at the start of every conversation. Each file is cut off after 24 KB.
-
-### MCP servers and companion plugins
-
-Add more tools in **Settings → Antidian → MCP servers**:
-
-- **Companion plugins (zero setup)**: enabled Obsidian plugins whose id ends with `-antidian` (such as **Excalidraw MCP**, `excalidraw-mcp-antidian`) are detected automatically over local loopback HTTP (`127.0.0.1` / `localhost`) and can be turned on or off individually.
-- **Custom MCP servers**: add, edit, toggle, or remove local `stdio` or remote `HTTP` servers in Settings (shared with `mcp_config.json`). Changes apply to new conversations.
-
-## How it works
+## Architecture
 
 <p align="center">
-  <img src="assets/how-it-works.svg" alt="Your vault is reached only through Antidian. Antidian runs agy and talks to it over ACP; agy calls Antidian's local MCP server for vault tools and sends requests to Google's Antigravity backend." width="920">
+  <img src="assets/how-it-works.svg" alt="Antidian communicates with agy over ACP and exposes vault tools through a local MCP server" width="920">
 </p>
 
-Antidian runs `agy` in the background and talks to it over the **Agent Client Protocol (ACP)**.
-
-- **From `agy`**: the agent itself, its models, conversations, slash commands, and skills.
-- **From Antidian**: a local **MCP server** that gives the agent tools to work on your vault through Obsidian, plus the chat interface, attachments, inline edit review, the undo history, and saving conversations as notes.
-
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
-
-## Privacy and network use
-
-- **What is sent to Google**: Antidian signs in with your Google account and sends your prompts, attached media, and the notes and files read during a conversation to Google's Antigravity backend through `agy`. It never uploads your whole vault. With **Include open tabs** turned on (off by default), the names, headings, and tags of your other open notes are sent too, but not their text.
-- **Backend binary**: if `agy` is not installed, Antidian downloads the official Antigravity CLI from Google's release endpoint and verifies it before running it. You can point to your own binary in **Settings → Antidian → Advanced**.
-- **Undo history**: so changes can be undone after a restart, copies of notes as they were before each change are kept in the plugin folder (`change-history.json`, at most about 5 MB). They stay on your computer unless you sync your `.obsidian` folder. Clear them from the **Agent changes** window.
-- **No telemetry**: Antidian has no analytics of its own. The only server it runs is the MCP server, which listens on `127.0.0.1` and requires a bearer token.
-
-<details>
-<summary><strong>Why it needs these permissions</strong></summary>
-
-Antidian drives a local agent process, so Obsidian's automated review lists these capabilities on the plugin page:
-
-- **Shell execution** (`child_process`): starts the `agy` binary directly, without a shell, and runs `tar` to unpack its download. The agent gets no shell: its requests to run commands or write files with its built-in tools are rejected, and vault access goes through the MCP server, so its built-in file tools cannot open your vault. Without asking, it may read skill files (`<vault>/.agents/skills/`, `~/.agents/skills/`, `~/.gemini/config/skills/`), the MCP tool schemas `agy` keeps in `~/.gemini/<app-data-dir>/mcp/<server>/`, and offloaded tool outputs for the current session under `~/.gemini/<app-data-dir>/brain/<session>/.system_generated/`, and it may search and open web pages. Anything else it wants to run, such as reading a file elsewhere on your computer, waits for you to choose **Allow once**, **Allow for this session**, or **Deny**. Calls to MCP servers you add yourself and enabled local `*-antidian` companion plugins are allowed, and asked about in Plan mode. When a tool is refused, `agy` ends the turn: Antidian says which tool and why, with a **Continue** button.
-- **Filesystem access outside the vault** (`fs`): installs and updates `agy` in `~/.gemini/bin`, reads and deletes this plugin's conversations and logs under `~/.gemini`, and reads a certificate file you configure or files you attach by pasting or dropping.
-- **Vault enumeration**: lists files so the agent can search your vault and you can `@`-mention notes. Searching happens locally; only the results the agent asked for are sent.
-- **Clipboard**: copies a message when you press its copy button, and reads copied file paths when you paste into the prompt.
-
-</details>
 
 ## Development
 
@@ -157,7 +120,7 @@ npm run lint    # ESLint with the Obsidian rules
 npm run build   # typecheck and production bundle
 ```
 
-To try a build, copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/antidian/`. Read [AGENTS.md](AGENTS.md) for the project's rules and [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit together. Bug reports and pull requests are welcome in [Issues](https://github.com/quangliz/antidian-obsidian-plugin/issues).
+To try a build, copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/antidian/`.
 
 ## License
 
