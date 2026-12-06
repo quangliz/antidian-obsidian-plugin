@@ -4380,3 +4380,138 @@ button.antidian-jump-to-latest:focus-visible {
 		transform: translate(-50%, 0);
 	}
 }
+
+/* ── Vault Skills Manager (Settings) ─────────────────────────────────────── */
+
+.setting-item.antidian-skills-setting-item {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 10px;
+}
+
+.setting-item.antidian-skills-setting-item .setting-item-control {
+	display: none;
+}
+
+.antidian-skills-setting-host {
+	width: 100%;
+}
+
+.antidian-skills-manager {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.antidian-skills-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.antidian-skills-path {
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.antidian-skills-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.antidian-skills-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.antidian-skills-empty {
+	padding: 12px;
+	border-radius: 8px;
+	border: 1px dashed var(--background-modifier-border);
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+	text-align: center;
+}
+
+.antidian-skill-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+}
+
+.antidian-skill-row.is-diagnostic {
+	border-color: color-mix(in srgb, var(--text-error) 40%, var(--background-modifier-border));
+}
+
+.antidian-skill-info {
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.antidian-skill-name {
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+	color: var(--text-normal);
+}
+
+.antidian-skill-desc {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.antidian-skill-desc.is-error {
+	color: var(--text-error);
+}
+
+.antidian-skill-actions {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex-shrink: 0;
+}
+
+button.antidian-skills-icon-btn {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	--icon-size: 14px;
+}
+
+button.antidian-skills-icon-btn:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+button.antidian-skills-icon-btn.is-danger:hover {
+	color: var(--text-error);
+}
+
+textarea.antidian-skill-instructions {
+	width: 100%;
+	min-height: 180px;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-small);
+	resize: vertical;
+}

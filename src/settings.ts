@@ -35,6 +35,7 @@ import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
 import { McpServerModal } from './obsidian/views/mcp-server-modal';
 import { findInstructionFiles, openVaultInstructions } from './obsidian/vault-instructions';
 import { describeInstructionFiles } from './core/vault-instructions';
+import { SkillsSettingsPanel } from './obsidian/views/skills-settings-view';
 
 export type PermissionMode = 'ask' | 'plan' | 'auto';
 
@@ -363,12 +364,15 @@ export class AntidianSettingTab extends PluginSettingTab {
 	}
 
 	private renderVaultSkills(setting: Setting): void {
+		setting.settingEl.addClass('antidian-skills-setting-item');
 		void this.app.vault.adapter.exists('.anti-dian/skills').then((legacy) => {
 			if (!legacy) return;
 			setting.setDesc(
 				'Skills in .anti-dian/skills/ are no longer loaded. Move each one to .agents/skills/<name>/SKILL.md.',
 			);
 		});
+		const panelHost = setting.settingEl.createDiv({ cls: 'antidian-skills-setting-host' });
+		new SkillsSettingsPanel(this.app, panelHost);
 	}
 
 	private getMcpServerRows(): SettingRow[] {
