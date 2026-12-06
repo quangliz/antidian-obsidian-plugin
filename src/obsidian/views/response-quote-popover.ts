@@ -137,6 +137,13 @@ export class ResponseQuotePopover {
 		this.popoverEl.addClass('antidian-hidden');
 	}
 
+	public setHostEl(hostEl: HTMLElement): void {
+		if (this.rootEl === hostEl) return;
+		this.hide();
+		this.rootEl = hostEl;
+		hostEl.appendChild(this.popoverEl);
+	}
+
 	public destroy(): void {
 		if (this.refreshFrameId !== null) {
 			this.rootEl.win.cancelAnimationFrame(this.refreshFrameId);
@@ -212,22 +219,22 @@ export class ResponseQuotePopover {
 		this.popoverEl.removeClass('antidian-hidden');
 		this.isVisible = true;
 
-		const rootRect = this.rootEl.getBoundingClientRect();
 		const popRect = this.popoverEl.getBoundingClientRect();
 		const popWidth = popRect.width || 110;
 		const popHeight = popRect.height || 30;
 
-		const belowTop = lastRect.bottom - rootRect.top + POPOVER_GAP_PX;
-		const maxBottom = msgRect.bottom - rootRect.top - 4;
+		const belowTop = lastRect.bottom + POPOVER_GAP_PX;
+		const maxBottom = msgRect.bottom - 4;
 		let top = belowTop;
 		if (belowTop + popHeight > maxBottom) {
-			top = firstRect.top - rootRect.top - popHeight - POPOVER_GAP_PX;
+			top = firstRect.top - popHeight - POPOVER_GAP_PX;
 		}
-		top = Math.max(EDGE_PADDING_PX, top);
+		top = Math.max(EDGE_PADDING_PX, msgRect.top + 4, top);
 
-		const idealLeft = lastRect.left + lastRect.width / 2 - rootRect.left - popWidth / 2;
-		const maxLeft = Math.max(EDGE_PADDING_PX, rootRect.width - popWidth - EDGE_PADDING_PX);
-		const left = Math.min(Math.max(EDGE_PADDING_PX, idealLeft), maxLeft);
+		const idealLeft = lastRect.left + lastRect.width / 2 - popWidth / 2;
+		const minLeft = Math.max(EDGE_PADDING_PX, msgRect.left + EDGE_PADDING_PX);
+		const maxLeft = Math.max(minLeft, msgRect.right - popWidth - EDGE_PADDING_PX);
+		const left = Math.min(Math.max(minLeft, idealLeft), maxLeft);
 
 		this.popoverEl.setCssProps({
 			left: `${Math.round(left)}px`,

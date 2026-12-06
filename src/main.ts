@@ -47,6 +47,7 @@ import { Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
 import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
+import { ZenModeController } from './obsidian/views/zen-mode';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
 import { ANTIDIAN_ICON, registerAntidianIcon } from './obsidian/icon';
@@ -64,6 +65,7 @@ export default class AntidianPlugin extends Plugin {
 	mcpToolServer!: McpToolServer;
 	antigravityProvider!: AntigravityProvider;
 	inlineDiffController!: InlineDiffController;
+	zenModeController!: ZenModeController;
 	toolRegistry!: ToolRegistry;
 	agent!: Agent;
 
@@ -190,10 +192,23 @@ export default class AntidianPlugin extends Plugin {
 
 		this.addSettingTab(new AntidianSettingTab(this.app, this));
 
+		this.zenModeController = new ZenModeController({
+			app: this.app,
+			viewType: ANTIDIAN_VIEW_TYPE,
+			isEnabled: () => this.settings.enableZenMode ?? true,
+			getPosition: () => this.settings.zenModePosition ?? null,
+			savePosition: (pos) => {
+				this.settings.zenModePosition = pos;
+				void this.saveData(this.settings);
+			},
+		});
+		this.zenModeController.start();
+
 		this.antigravityProvider.warmup();
 	}
 
 	onunload(): void {
+		this.zenModeController?.dispose();
 		this.inlineDiffController?.clearAll();
 		this.workspaceAdapter?.destroy();
 		void this.antigravityProvider?.destroy();
