@@ -13,6 +13,8 @@ import {
 } from 'obsidian';
 import type AntidianPlugin from '../../main';
 import { ActiveContext } from '../../core/types/context';
+import { PromptHistoryNavigator } from '../../core/context/prompt-history';
+import type { QueuedTurnPayload } from '../../core/context/turn-queue';
 import { MediaInput } from '../../core/types/model';
 import type { PermissionMode } from '../../settings';
 import { MenuGlider, attachNativeMenuGlider } from './menu-glider';
@@ -49,11 +51,18 @@ export interface SelectionSnippet {
 export interface PromptBarCallbacks {
 	/** `chips` are ranges of `text` inserted from autocomplete (@note, @source, /command). */
 	onSend: (text: string, media: MediaInput[], chips: PromptChip[]) => void | Promise<void>;
+	/** A message submitted while a turn is running; it is sent when the turn ends. */
+	onQueue?: (item: QueuedTurnPayload) => void;
+	/** Moves the queued message back into the composer. */
+	onWithdrawQueued?: () => void;
+	onClearQueued?: () => void;
 	onCancel?: () => void;
 	onOpenModelMenu: (anchorEl: HTMLElement) => void;
 	onPermissionChange: (mode: PermissionMode) => void;
 	getCurrentModelLabel: () => { name: string; effort?: string };
 	getActiveContext: () => ActiveContext;
+	/** This conversation's earlier user messages, oldest first, for ↑/↓ recall. */
+	getPromptHistory?: () => readonly string[];
 	onStartNewSession?: () => void;
 }
 
@@ -149,6 +158,7 @@ export class PromptBarView {
 	private composerAnchorEl!: HTMLElement;
 	private cardEl!: HTMLElement;
 	private canvasEl!: HTMLCanvasElement;
+	private queueStripEl!: HTMLElement;
 	private mediaTrayEl!: HTMLElement;
 	private inputEl!: HTMLTextAreaElement;
 	/** Paints chip backgrounds behind the textarea text (same metrics as the textarea). */
@@ -189,6 +199,7 @@ export class PromptBarView {
 			this.closeAutocompleteMenu();
 		}
 	};
+	private queueBtnEl!: HTMLButtonElement;
 	private sendBtnEl!: HTMLButtonElement;
 
 	private contextMenuEl: HTMLElement | null = null;
@@ -207,6 +218,7 @@ export class PromptBarView {
 	private isGliderEngaged = false;
 	private includeActiveNote = true;
 	private isSending = false;
+	private readonly promptHistory: PromptHistoryNavigator;
 
 	private animFrameId: number | null = null;
 	private isSweeping = false;
@@ -221,6 +233,9 @@ export class PromptBarView {
 		this.plugin = plugin;
 		this.callbacks = callbacks;
 		this.rootEl = containerEl;
+		this.promptHistory = new PromptHistoryNavigator(
+			() => this.callbacks.getPromptHistory?.() ?? [],
+		);
 
 		this.render();
 		this.setupEventListeners();
@@ -311,6 +326,81 @@ export class PromptBarView {
 		this.inputEl?.focus();
 	}
 
+	public resetPromptHistory(): void {
+		this.promptHistory.reset();
+	}
+
+	/** Puts a withdrawn queued message back in the composer, above any new draft. */
+	public restoreDraft(item: QueuedTurnPayload): void {
+		if (!this.inputEl) return;
+		const existing = this.inputEl.value;
+		this.inputEl.value =
+			existing.trim() && item.rawDraft.trim()
+				? `${item.rawDraft}\n\n${existing}`
+				: item.rawDraft || existing;
+		this.chips = [];
+		this.syncChips();
+		this.promptHistory.reset();
+		this.stagedMedia.push(...item.media);
+		this.stagedSelections.push(...item.selections);
+		this.renderMediaTray();
+		this.adjustTextareaHeight();
+		this.updateSendButtonState();
+		this.focus();
+	}
+
+	/** Shows the queued message above the input, or hides the strip for null. */
+	public setQueuedPrompt(item: QueuedTurnPayload | null): void {
+		if (!this.queueStripEl) return;
+		this.queueStripEl.empty();
+		this.queueStripEl.toggleClass('antidian-hidden', !item);
+		if (!item) return;
+
+		const badge = this.queueStripEl.createSpan({
+			cls: 'antidian-queue-badge',
+			text: 'Queued',
+		});
+		setTooltip(badge, 'Sends when the current response finishes');
+
+		const parts: string[] = [];
+		const preview = item.rawDraft.replace(/\s+/g, ' ').trim();
+		if (preview) parts.push(preview);
+		if (item.media.length > 0) {
+			parts.push(`${item.media.length} ${item.media.length === 1 ? 'attachment' : 'attachments'}`);
+		}
+		if (item.selections.length > 0) {
+			parts.push(
+				`${item.selections.length} ${item.selections.length === 1 ? 'selection' : 'selections'}`,
+			);
+		}
+		this.queueStripEl.createSpan({
+			cls: 'antidian-queue-preview',
+			text: parts.join(' · ') || 'Message',
+		});
+
+		const actions = this.queueStripEl.createDiv({ cls: 'antidian-queue-actions' });
+		const editBtn = actions.createEl('button', {
+			cls: 'antidian-queue-btn',
+			attr: { type: 'button', 'aria-label': 'Edit queued message' },
+		});
+		setIcon(editBtn, 'pencil');
+		setTooltip(editBtn, 'Edit queued message');
+		editBtn.onclick = (e) => {
+			e.stopPropagation();
+			this.callbacks.onWithdrawQueued?.();
+		};
+		const clearBtn = actions.createEl('button', {
+			cls: 'antidian-queue-btn',
+			attr: { type: 'button', 'aria-label': 'Discard queued message' },
+		});
+		setIcon(clearBtn, 'x');
+		setTooltip(clearBtn, 'Discard queued message');
+		clearBtn.onclick = (e) => {
+			e.stopPropagation();
+			this.callbacks.onClearQueued?.();
+		};
+	}
+
 	public setRunning(running: boolean): void {
 		this.isSending = running;
 		if (!this.sendBtnEl) return;
@@ -327,8 +417,8 @@ export class PromptBarView {
 			setIcon(this.sendBtnEl, 'arrow-right');
 			setTooltip(this.sendBtnEl, 'Send message');
 			this.sendBtnEl.setAttribute('aria-label', 'Send message');
-			this.updateSendButtonState();
 		}
+		this.updateSendButtonState();
 	}
 
 	public updateModelLabel(): void {
@@ -568,6 +658,11 @@ export class PromptBarView {
 			attr: { 'aria-hidden': 'true' },
 		});
 
+		// Message queued while a turn runs
+		this.queueStripEl = this.cardEl.createDiv({
+			cls: 'antidian-queue-strip antidian-hidden',
+		});
+
 		// Media tray (chips for attachments)
 		this.mediaTrayEl = this.cardEl.createDiv({
 			cls: 'antidian-promptbar-media-tray antidian-hidden',
@@ -676,6 +771,15 @@ export class PromptBarView {
 			}
 		};
 
+		// Queue button (while a turn runs and there is a draft)
+		this.queueBtnEl = rightControls.createEl('button', {
+			cls: 'antidian-promptbar-btn-queue antidian-hidden',
+			attr: { type: 'button', 'aria-label': 'Queue message' },
+		});
+		setIcon(this.queueBtnEl, 'list-plus');
+		setTooltip(this.queueBtnEl, 'Queue message (Enter): sends when the response finishes');
+		this.queueBtnEl.onclick = () => this.triggerQueue();
+
 		// Circular Send / Stop button
 		this.sendBtnEl = rightControls.createEl('button', {
 			cls: 'antidian-promptbar-btn-send',
@@ -700,6 +804,7 @@ export class PromptBarView {
 		});
 
 		this.inputEl.addEventListener('input', () => {
+			this.promptHistory.reset();
 			this.syncChips();
 			this.isMenuDismissed = false;
 			this.closePlusMenu();
@@ -774,6 +879,37 @@ export class PromptBarView {
 				return;
 			}
 
+			if (
+				(e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Escape') &&
+				!e.isComposing &&
+				!e.ctrlKey &&
+				!e.metaKey &&
+				!e.altKey &&
+				!e.shiftKey &&
+				!this.menuContainerEl &&
+				!this.contextMenuEl &&
+				!this.permissionMenu
+			) {
+				const wasRecalling = this.promptHistory.isRecalling(this.inputEl.value);
+				const result = this.promptHistory.handleKey(e.key, {
+					value: this.inputEl.value,
+					selectionStart: this.inputEl.selectionStart,
+					selectionEnd: this.inputEl.selectionEnd,
+				});
+				if (result.handled) {
+					e.preventDefault();
+					const next = result.nextValue ?? '';
+					this.setText(next);
+					this.inputEl.setSelectionRange(next.length, next.length);
+					return;
+				}
+				// Esc while recalling only leaves recall; it never stops the response.
+				if (e.key === 'Escape' && wasRecalling) {
+					e.preventDefault();
+					return;
+				}
+			}
+
 			if (e.key === 'Escape' && this.isSending) {
 				e.preventDefault();
 				this.callbacks.onCancel?.();
@@ -782,7 +918,9 @@ export class PromptBarView {
 
 			if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 				e.preventDefault();
-				if (!this.isSending) {
+				if (this.isSending) {
+					this.triggerQueue();
+				} else {
 					void this.triggerSend();
 				}
 			}
@@ -917,8 +1055,9 @@ export class PromptBarView {
 	}
 
 	private updateSendButtonState(): void {
-		if (!this.sendBtnEl || this.isSending) return;
 		const ready = this.canSend();
+		this.queueBtnEl?.toggleClass('antidian-hidden', !(this.isSending && ready));
+		if (!this.sendBtnEl || this.isSending) return;
 		this.sendBtnEl.disabled = !ready;
 		if (ready) {
 			this.sendBtnEl.addClass('is-active');
@@ -957,7 +1096,21 @@ export class PromptBarView {
 	}
 
 	private async triggerSend(): Promise<void> {
-		if (!this.canSend() || this.isSending) return;
+		if (this.isSending) return;
+		const payload = this.takeComposerPayload();
+		if (!payload) return;
+		await this.callbacks.onSend(payload.text, payload.media, payload.chips);
+	}
+
+	private triggerQueue(): void {
+		if (!this.isSending) return;
+		const payload = this.takeComposerPayload();
+		if (payload) this.callbacks.onQueue?.(payload);
+	}
+
+	/** Reads the composer into a message and clears it; null when there is nothing to send. */
+	private takeComposerPayload(): QueuedTurnPayload | null {
+		if (!this.canSend()) return null;
 
 		this.syncChips();
 		const rawValue = this.inputEl.value;
@@ -982,6 +1135,7 @@ export class PromptBarView {
 		this.inputEl.value = '';
 		this.chips = [];
 		this.syncChips();
+		this.promptHistory.reset();
 		this.stagedMedia = [];
 		this.stagedSelections = [];
 		this.renderMediaTray();
@@ -989,7 +1143,7 @@ export class PromptBarView {
 		this.closeAutocompleteMenu();
 		this.updateSendButtonState();
 
-		await this.callbacks.onSend(text, media, sentChips);
+		return { text, rawDraft: rawValue, media, chips: sentChips, selections };
 	}
 
 	/** Labels that autocomplete can insert as chips (for messages replayed from history). */

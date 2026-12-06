@@ -395,6 +395,74 @@ export function findExistingAgyBinary(customPath?: string): string | null {
 	return detected.available ? detected.binaryPath : null;
 }
 
+const QUOTA_COMMAND_TIMEOUT_MS = 10_000;
+
+interface AgyUsageOutput {
+	/** Plain-text table: group, bucket, "NN%", reset time, tab-separated. */
+	response?: unknown;
+	command?: {
+		data?: {
+			groups?: {
+				name: string;
+				description?: string;
+				buckets?: {
+					id: string;
+					name: string;
+					description?: string;
+					window?: string;
+					remaining_fraction?: number;
+					reset_time?: string;
+				}[];
+			}[];
+		};
+	};
+}
+
+/**
+ * Reads `agy --print /usage --output-format json`. Uses the structured
+ * `command.data.groups` when present, else the tab-separated `response` text.
+ */
+export function parseAgyQuotaOutput(stdout: string): QuotaGroupInfo[] {
+	const parsed = JSON.parse(stdout) as AgyUsageOutput;
+
+	const structured = parsed.command?.data?.groups;
+	if (Array.isArray(structured) && structured.length > 0) {
+		return structured.map((g) => ({
+			name: g.name,
+			description: g.description,
+			buckets: (g.buckets ?? []).map((b) => ({
+				id: b.id,
+				name: b.name,
+				description: b.description,
+				window: b.window,
+				remainingFraction: b.remaining_fraction ?? 1,
+				resetTime: b.reset_time,
+			})),
+		}));
+	}
+
+	if (typeof parsed.response !== 'string') return [];
+	const groups = new Map<string, QuotaGroupInfo>();
+	for (const line of parsed.response.split(/\r?\n/)) {
+		const [groupName, bucketName, percent, resetTime] = line.split('\t').map((c) => c.trim());
+		if (!groupName || !bucketName || !percent) continue;
+		const match = /(\d+(?:\.\d+)?)%/.exec(percent);
+		if (!match) continue;
+		let group = groups.get(groupName);
+		if (!group) {
+			group = { name: groupName, buckets: [] };
+			groups.set(groupName, group);
+		}
+		group.buckets.push({
+			id: `${groupName}:${bucketName}`,
+			name: bucketName,
+			remainingFraction: Math.max(0, Math.min(1, Number(match[1]) / 100)),
+			resetTime: resetTime || undefined,
+		});
+	}
+	return [...groups.values()];
+}
+
 interface PendingRpc {
 	resolve: (value: unknown) => void;
 	reject: (err: Error) => void;
@@ -753,56 +821,41 @@ export class AntigravityAcpClient {
 					cwd: this.cwd,
 					stdio: ['ignore', 'pipe', 'pipe'],
 					env: this.buildEnv(),
+					windowsHide: true,
 				},
 			);
 
 			let out = '';
+			let settled = false;
+			const finish = (err?: Error): void => {
+				if (settled) return;
+				settled = true;
+				nodeClearTimeout(timer);
+				if (child.exitCode === null && !child.killed) child.kill();
+				if (err) reject(err);
+				else resolve(out);
+			};
+			// A stuck agy must not leave the quota request pending forever.
+			const timer = nodeSetTimeout(() => {
+				finish(out.trim() ? undefined : new Error('agy /usage timed out'));
+			}, QUOTA_COMMAND_TIMEOUT_MS);
+
 			child.stdout?.on('data', (chunk: Buffer | string) => {
 				out += chunk.toString();
+				// The answer is one JSON line; agy may keep running after printing it.
+				const newline = out.indexOf('\n');
+				const firstLine = newline === -1 ? '' : out.slice(0, newline).trim();
+				if (firstLine.startsWith('{') && firstLine.endsWith('}')) finish();
 			});
-			child.on('error', reject);
+			child.on('error', (err) => finish(err));
 			child.on('close', (code) => {
-				if (code === 0) resolve(out);
-				else reject(new Error(`agy /usage exited with code ${code}`));
+				if (code === 0) finish();
+				else finish(new Error(`agy /usage exited with code ${code}`));
 			});
 		});
 
-		const parsed = JSON.parse(stdout) as {
-			command?: {
-				data?: {
-					groups?: {
-						name: string;
-						description?: string;
-						buckets?: {
-							id: string;
-							name: string;
-							description?: string;
-							window?: string;
-							remaining_fraction?: number;
-							reset_time?: string;
-						}[];
-					}[];
-				};
-			};
-		};
-
-		const groups: QuotaGroupInfo[] = (
-			parsed.command?.data?.groups ?? []
-		).map((g) => ({
-			name: g.name,
-			description: g.description,
-			buckets: (g.buckets ?? []).map((b) => ({
-				id: b.id,
-				name: b.name,
-				description: b.description,
-				window: b.window,
-				remainingFraction: b.remaining_fraction ?? 1,
-				resetTime: b.reset_time,
-			})),
-		}));
-
 		return {
-			groups,
+			groups: parseAgyQuotaOutput(stdout),
 			accountTier: this.cachedTier,
 		};
 	}

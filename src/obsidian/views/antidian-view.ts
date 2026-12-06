@@ -61,6 +61,7 @@ import {
 } from '../../core/sessions/transcript';
 import type { StoredTurnTrace } from '../../core/types/sessions';
 import { PromptBarView, type SelectionSnippet } from './prompt-bar-view';
+import { TurnQueueManager, type QueuedTurnPayload } from '../../core/context/turn-queue';
 import { ResponseQuotePopover } from './response-quote-popover';
 import { SignInView } from './sign-in-view';
 import { ElicitationCardView } from './elicitation-card-view';
@@ -121,6 +122,8 @@ export class AntidianView extends ItemView implements HoverParent {
 	/** Trace of the current/last turn; holds any pending write approvals. */
 	private activeThinking: ThinkingStateView | null = null;
 	private renderedTurns: RenderedTurn[] = [];
+	/** A message submitted while a turn runs; sent when that turn ends. */
+	private readonly turnQueue = new TurnQueueManager();
 	/** Pending fork parent info, saved once the new forked ACP session gets an ID. */
 	private pendingForkParent: {
 		parentId: string;
@@ -543,6 +546,8 @@ export class AntidianView extends ItemView implements HoverParent {
 			return;
 		}
 		const myToken = ++this.turnToken;
+		this.clearQueuedPrompt();
+		this.promptBar?.resetPromptHistory();
 		this.elicitationCard?.cancel();
 		this.permissionCard?.cancel();
 		this.rejectAllPendingApprovals();
@@ -921,6 +926,9 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.plugin,
 			{
 				onSend: (text, media, chips) => this.handleSend(text, media, chips),
+				onQueue: (item) => this.queuePrompt(item),
+				onWithdrawQueued: () => this.restoreQueuedToComposer(),
+				onClearQueued: () => this.clearQueuedPrompt(),
 				onCancel: () => this.handleCancel(),
 				onOpenModelMenu: (anchorEl) =>
 					this.modelMenuController.toggleMenu(anchorEl),
@@ -931,6 +939,8 @@ export class AntidianView extends ItemView implements HoverParent {
 				getCurrentModelLabel: () =>
 					this.modelMenuController.formatModelLabel(),
 				getActiveContext: () => this.contextService.getActiveContext(),
+				getPromptHistory: () =>
+					this.renderedTurns.map((t) => t.userText).filter((t) => t.trim().length > 0),
 				onStartNewSession: () => this.startNewSession(),
 			},
 		);
@@ -1060,9 +1070,26 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.refreshPendingChangesBar();
 	}
 
+	private queuePrompt(item: QueuedTurnPayload): void {
+		this.promptBar?.setQueuedPrompt(this.turnQueue.enqueue(item));
+	}
+
+	private clearQueuedPrompt(): void {
+		this.turnQueue.clear();
+		this.promptBar?.setQueuedPrompt(null);
+	}
+
+	private restoreQueuedToComposer(): void {
+		const queued = this.turnQueue.take();
+		this.promptBar?.setQueuedPrompt(null);
+		if (queued) this.promptBar?.restoreDraft(queued);
+	}
+
 	private handleCancel(): void {
 		this.elicitationCard?.cancel();
 		this.permissionCard?.cancel();
+		// Stopping a response doesn't send what was queued behind it.
+		this.restoreQueuedToComposer();
 		if (!this.isRunning) return;
 		this.activeThinking?.cancelPendingApprovals();
 		this.agent.cancel();
@@ -1072,6 +1099,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.sessionMenu?.close();
 		this.modelMenuController.closeMenu();
 		this.turnToken++;
+		this.clearQueuedPrompt();
 		if (this.isRunning) {
 			this.handleCancel();
 			this.isRunning = false;
@@ -1087,6 +1115,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.updateSessionTitle();
 		this.promptBar?.clearStagedMedia();
 		this.promptBar?.setText('');
+		this.promptBar?.resetPromptHistory();
 		this.resetEmptyState();
 		this.focusPrompt();
 	}
@@ -1119,6 +1148,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		const myToken = ++this.turnToken;
 		this.isRunning = true;
 		this.promptBar.setRunning(true);
+		/** Whether the turn ended normally, so a queued message may follow it. */
+		let turnCompleted = false;
 
 		if (this.rootEl) {
 			this.rootEl.removeClass('is-empty-session');
@@ -1368,6 +1399,7 @@ export class AntidianView extends ItemView implements HoverParent {
 
 			this.history = result.updatedHistory;
 			this.updateSessionTitle();
+			turnCompleted = !result.cancelled;
 
 			if (result.cancelled) {
 				thinkingState.settle({ cancelled: true });
@@ -1444,6 +1476,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				onFork: () => void this.forkFromTurn(turnRecord),
 			});
 		} catch (err) {
+			turnCompleted = false;
 			if (myToken !== this.turnToken) return;
 			thinkingState.settle();
 			streamingFinished = true;
@@ -1464,6 +1497,14 @@ export class AntidianView extends ItemView implements HoverParent {
 				this.isRunning = false;
 				this.promptBar.setRunning(false);
 				this.scrollToBottom();
+				if (turnCompleted) {
+					const next = this.turnQueue.take();
+					this.promptBar.setQueuedPrompt(null);
+					if (next) void this.handleSend(next.text, next.media, next.chips);
+				} else {
+					// After a stop or an error, hand the queued message back instead of sending it.
+					this.restoreQueuedToComposer();
+				}
 			}
 		}
 	}

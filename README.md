@@ -68,7 +68,7 @@ Up to 1.0.1 the plugin was listed as Anti-dian (id `anti-dian`). Obsidian treats
 
 ## Usage
 
-Type in the prompt bar at the bottom of the sidebar. Use `@` to mention a note or attach a file, `/` for slash commands and skills, and `Shift+Tab` to cycle permission modes (`Ask → Plan → Auto`). Inside the conversation drawer, press `/` to focus search. To send text from a note, select it and run `Antidian: Add selection to chat`, or right-click a selection, file, or group of files and choose **Add to Antidian**. Below any assistant response, you can copy it, insert it into your active note, or create a new note from it — or highlight part of a reply to **Quote** it into chat or **Insert** the excerpt directly.
+Type in the prompt bar at the bottom of the sidebar. Use `@` to mention a note or attach a file, `/` for slash commands and skills, and `Shift+Tab` to cycle permission modes (`Ask → Plan → Auto`). In an empty prompt bar, `↑` and `↓` step through the messages you already sent in this conversation, and `Esc` clears the recalled one. While the agent is answering, press `Enter` to queue your next message: it is sent when the answer finishes, and you can edit or discard it until then. Stopping the answer puts the queued message back in the prompt bar. Inside the conversation drawer, press `/` to focus search. To send text from a note, select it and run `Antidian: Add selection to chat`, or right-click a selection, file, or group of files and choose **Add to Antidian**. Below any assistant response, you can copy it, insert it into your active note, or create a new note from it — or highlight part of a reply to **Quote** it into chat or **Insert** the excerpt directly.
 
 ### Permission modes
 

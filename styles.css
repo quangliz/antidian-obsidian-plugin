@@ -1259,6 +1259,86 @@ button.antidian-promptbar-btn-send:enabled:hover {
 	opacity: 0.9;
 }
 
+/* Turn queue: the queued-message strip and the queue button */
+.antidian-queue-strip {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 8px;
+	border-radius: 9px;
+	background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary));
+	border: 1px solid color-mix(in srgb, var(--interactive-accent) 28%, var(--background-modifier-border));
+	font-size: var(--font-ui-smaller);
+}
+
+.antidian-queue-badge {
+	flex-shrink: 0;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+	color: var(--text-accent);
+	font-size: 11px;
+	font-weight: var(--font-medium);
+}
+
+.antidian-queue-preview {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-normal);
+}
+
+.antidian-queue-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex-shrink: 0;
+}
+
+button.antidian-queue-btn {
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	--icon-size: 13px;
+}
+
+button.antidian-queue-btn:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+button.antidian-promptbar-btn-queue {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: none;
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--interactive-accent) 16%, var(--background-primary));
+	box-shadow: none;
+	color: var(--text-accent);
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	--icon-size: 14px;
+	transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+button.antidian-promptbar-btn-queue:hover {
+	background: color-mix(in srgb, var(--interactive-accent) 26%, var(--background-primary));
+}
+
 .antidian-promptbar-btn-send:enabled:active,
 button.antidian-promptbar-btn-send:enabled:active {
 	transform: scale(0.94);

@@ -24,7 +24,7 @@ Antidian enforces a strict one-way dependency boundary (`src/main.ts` → `src/o
 
 - `src/core/` — Pure harness runtime with **no Obsidian SDK imports**:
   - `agent/` — Agent orchestration loop and default system prompt.
-  - `context/` — `ContextCompiler` (deduplicated active note outline/selection, Plan Mode notice, forked context handling).
+  - `context/` — `ContextCompiler` (deduplicated active note outline/selection, Plan Mode notice, forked context handling); `PromptHistoryNavigator` for ↑/↓ recall in the composer; `TurnQueueManager`, the single-slot queue for messages sent while a turn runs).
   - `link-graph.ts` — Pure vault link graph traversal, backlink context extraction, 2-hop neighborhood BFS, vault topology views (`unresolved`, `orphans`, `hubs`), and opt-in unlinked mention matching.
   - `vault-overview.ts` — Pure zero-disk-I/O vault taxonomy rollup (depth-capped folder direct/recursive counts, normalized nested tag frequencies, and frontmatter property types with privacy-safe repeated-only sample values).
   - `models/` — ACP client (`antigravity-acp.ts`), tool permission policy (`tool-permissions.ts`), ACP form elicitation parser/encoder (`elicitation.ts`), plan/focus progress parser (`plan.ts`), provider wrapper (`antigravity-provider.ts`), local HTTP MCP server (`mcp-tool-server.ts`), managed binary downloader/updater (`agy-binary-manager.ts`), and diagnostics (`agy-diagnostics.ts`).
