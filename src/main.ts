@@ -247,6 +247,10 @@ export default class AntidianPlugin extends Plugin {
 		await view?.addFilesToPrompt(files);
 	}
 
+	applyFontSizes(): void {
+		this.findView()?.applyFontSizes();
+	}
+
 	async loadSettings(): Promise<void> {
 		const stored = (await this.loadData()) as Partial<AntidianSettings> | null;
 		const legacy = stored ? null : await loadLegacySettings(this.app);
