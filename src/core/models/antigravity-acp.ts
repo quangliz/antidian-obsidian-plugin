@@ -2232,6 +2232,18 @@ export function parseAvailableCommands(raw: unknown): AvailableCommand[] {
 	return out;
 }
 
+function normalizeCwdForComparison(raw: string): string {
+	const slashed = raw.replace(/\\/g, '/').replace(/^\/([A-Za-z]:(?:\/|$))/, '$1');
+	const isWindowsDrive = /^[A-Za-z]:(?:\/|$)/.test(slashed);
+	const stripped = slashed.replace(/\/+$/, '');
+	const normalized = stripped || (slashed.startsWith('/') ? '/' : '');
+	return isWindowsDrive ? normalized.toLowerCase() : normalized;
+}
+
+function sameCwd(a: string, b: string): boolean {
+	return normalizeCwdForComparison(a) === normalizeCwdForComparison(b);
+}
+
 /** Validates untrusted `session/list` entries and keeps only this vault's sessions. */
 export function parseSessionList(
 	raw: unknown,
@@ -2243,7 +2255,7 @@ export function parseSessionList(
 		if (!entry || typeof entry !== 'object') continue;
 		const e = entry as Record<string, unknown>;
 		if (typeof e.sessionId !== 'string' || !e.sessionId) continue;
-		if (typeof e.cwd === 'string' && e.cwd !== cwd) continue;
+		if (typeof e.cwd === 'string' && !sameCwd(e.cwd, cwd)) continue;
 		out.push({
 			sessionId: e.sessionId,
 			title:

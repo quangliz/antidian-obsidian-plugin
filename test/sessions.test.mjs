@@ -93,6 +93,21 @@ test('parseSessionList validates entries and keeps only the vault cwd', () => {
 	assert.deepEqual(parseSessionList({ nope: true }, '/vault'), []);
 });
 
+test('parseSessionList matches Windows cwd paths across slash and drive-case differences', () => {
+	const out = parseSessionList(
+		[
+			{ sessionId: 'win1', cwd: '/D:/GoogleDrive/obsidian/wxd_life', title: 'Win slash' },
+			{ sessionId: 'win2', cwd: 'd:\\GoogleDrive\\obsidian\\wxd_life\\', title: 'Win lower' },
+			{ sessionId: 'other', cwd: '/D:/GoogleDrive/obsidian/other', title: 'Other vault' },
+		],
+		'D:\\GoogleDrive\\obsidian\\wxd_life',
+	);
+	assert.deepEqual(
+		out.map((s) => s.sessionId),
+		['win1', 'win2'],
+	);
+});
+
 test('appendReplayChunk merges consecutive chunks per role', () => {
 	const buf = [];
 	appendReplayChunk(buf, 'user', 'he');
