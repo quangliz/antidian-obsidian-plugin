@@ -14,6 +14,7 @@ import {
 import type AntidianPlugin from '../../main';
 import { ActiveContext } from '../../core/types/context';
 import { PromptHistoryNavigator } from '../../core/context/prompt-history';
+import { formatSelectionPillLabel } from '../../core/context/selection';
 import type { QueuedTurnPayload } from '../../core/context/turn-queue';
 import { MediaInput } from '../../core/types/model';
 import type { PermissionMode } from '../../settings';
@@ -176,6 +177,15 @@ export class PromptBarView {
 	private modelPillLabelEl!: HTMLElement;
 	private activeNotePillEl!: HTMLElement;
 	private activeNoteLabelEl!: HTMLElement;
+	private selectionContextPillEl!: HTMLElement;
+	private selectionContextLabelEl!: HTMLElement;
+	private canvasContextPillEl!: HTMLElement;
+	private canvasContextLabelEl!: HTMLElement;
+	private browserContextPillEl!: HTMLElement;
+	private browserContextLabelEl!: HTMLElement;
+	private includeSelectionContext = true;
+	private includeCanvasContext = true;
+	private includeBrowserContext = true;
 	private permissionPillEl!: HTMLElement;
 	private permissionIconEl!: HTMLElement;
 	private permissionLabelEl!: HTMLElement;
@@ -472,10 +482,84 @@ export class PromptBarView {
 				'Active note excluded from context (click to include)',
 			);
 		}
+
+		this.updateExternalContextPills(ctx);
+	}
+
+	private updateExternalContextPills(ctx: ActiveContext): void {
+		if (this.selectionContextPillEl && this.selectionContextLabelEl) {
+			const selected = ctx.selection?.trim() ? ctx.selection : undefined;
+			if (selected) {
+				this.selectionContextPillEl.removeClass('antidian-hidden');
+				this.selectionContextLabelEl.setText(formatSelectionPillLabel(selected));
+				this.selectionContextPillEl.toggleClass('is-active', this.includeSelectionContext);
+				this.selectionContextPillEl.toggleClass('is-inactive', !this.includeSelectionContext);
+				const preview = selected.length > 160 ? `${selected.slice(0, 160)}…` : selected;
+				setTooltip(
+					this.selectionContextPillEl,
+					this.includeSelectionContext
+						? `Editor selection included (click to exclude):\n${preview}`
+						: 'Editor selection excluded (click to include)',
+				);
+			} else {
+				this.selectionContextPillEl.addClass('antidian-hidden');
+			}
+		}
+
+		if (this.canvasContextPillEl && this.canvasContextLabelEl) {
+			const canvas = ctx.canvasSelection;
+			if (canvas && canvas.nodeIds.length > 0) {
+				this.canvasContextPillEl.removeClass('antidian-hidden');
+				this.canvasContextLabelEl.setText(`Canvas (${canvas.nodeIds.length})`);
+				this.canvasContextPillEl.toggleClass('is-active', this.includeCanvasContext);
+				this.canvasContextPillEl.toggleClass('is-inactive', !this.includeCanvasContext);
+				setTooltip(
+					this.canvasContextPillEl,
+					this.includeCanvasContext
+						? `${canvas.canvasPath}: ${canvas.nodeIds.length} selected node(s) included (click to exclude)`
+						: 'Canvas selection excluded (click to include)',
+				);
+			} else {
+				this.canvasContextPillEl.addClass('antidian-hidden');
+			}
+		}
+
+		if (this.browserContextPillEl && this.browserContextLabelEl) {
+			const browser = ctx.browserSelection;
+			if (browser && browser.text.trim()) {
+				this.browserContextPillEl.removeClass('antidian-hidden');
+				const label = browser.title?.trim() || 'Browser selection';
+				this.browserContextLabelEl.setText(
+					label.length > 22 ? `${label.slice(0, 22)}…` : label,
+				);
+				this.browserContextPillEl.toggleClass('is-active', this.includeBrowserContext);
+				this.browserContextPillEl.toggleClass('is-inactive', !this.includeBrowserContext);
+				setTooltip(
+					this.browserContextPillEl,
+					this.includeBrowserContext
+						? `Selected browser text included${browser.url ? ` (${browser.url})` : ''} (click to exclude)`
+						: 'Browser selection excluded (click to include)',
+				);
+			} else {
+				this.browserContextPillEl.addClass('antidian-hidden');
+			}
+		}
 	}
 
 	public isContextIncluded(): boolean {
 		return this.includeActiveNote;
+	}
+
+	public isSelectionContextIncluded(): boolean {
+		return this.includeSelectionContext;
+	}
+
+	public isCanvasContextIncluded(): boolean {
+		return this.includeCanvasContext;
+	}
+
+	public isBrowserContextIncluded(): boolean {
+		return this.includeBrowserContext;
 	}
 
 	private getObsidianThemeStops(): string[] {
@@ -638,6 +722,69 @@ export class PromptBarView {
 				this.toggleActiveNote();
 			}
 		};
+
+		const createExternalPill = (
+			iconName: string,
+			ariaLabel: string,
+			extraClass: string,
+			onToggle: () => void,
+		): { pillEl: HTMLElement; labelEl: HTMLElement } => {
+			const pillEl = contextBarEl.createDiv({
+				cls: `antidian-promptbar-note-pill antidian-promptbar-ext-pill ${extraClass} antidian-hidden`,
+				attr: { role: 'button', tabindex: '0', 'aria-label': ariaLabel },
+			});
+			const iconEl = pillEl.createSpan({ cls: 'antidian-promptbar-note-icon' });
+			setIcon(iconEl, iconName);
+			const labelEl = pillEl.createSpan({ cls: 'antidian-promptbar-note-label' });
+			const closeEl = pillEl.createSpan({ cls: 'antidian-promptbar-ext-close' });
+			setIcon(closeEl, 'x');
+			pillEl.onclick = (e) => {
+				e.stopPropagation();
+				onToggle();
+				this.updateActiveNotePill();
+			};
+			pillEl.onkeydown = (e) => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					onToggle();
+					this.updateActiveNotePill();
+				}
+			};
+			return { pillEl, labelEl };
+		};
+
+		const selPill = createExternalPill(
+			'text-select',
+			'Toggle editor selection context',
+			'antidian-promptbar-selection-pill',
+			() => {
+				this.includeSelectionContext = !this.includeSelectionContext;
+			},
+		);
+		this.selectionContextPillEl = selPill.pillEl;
+		this.selectionContextLabelEl = selPill.labelEl;
+
+		const canvasPill = createExternalPill(
+			'layout-dashboard',
+			'Toggle canvas selection context',
+			'',
+			() => {
+				this.includeCanvasContext = !this.includeCanvasContext;
+			},
+		);
+		this.canvasContextPillEl = canvasPill.pillEl;
+		this.canvasContextLabelEl = canvasPill.labelEl;
+
+		const browserPill = createExternalPill(
+			'globe',
+			'Toggle browser selection context',
+			'',
+			() => {
+				this.includeBrowserContext = !this.includeBrowserContext;
+			},
+		);
+		this.browserContextPillEl = browserPill.pillEl;
+		this.browserContextLabelEl = browserPill.labelEl;
 
 		this.updateActiveNotePill();
 

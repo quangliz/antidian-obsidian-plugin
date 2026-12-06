@@ -47,6 +47,7 @@ import { Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
 import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
+import { getSelectionHighlightExtension } from './obsidian/editor/selection-highlight';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
 import { ANTIDIAN_ICON, registerAntidianIcon } from './obsidian/icon';
@@ -150,6 +151,7 @@ export default class AntidianPlugin extends Plugin {
 		this.registerEditorExtension(
 			this.inlineDiffController.getEditorExtension(),
 		);
+		this.registerEditorExtension(getSelectionHighlightExtension());
 
 		this.agent = new Agent({
 			provider: this.antigravityProvider,

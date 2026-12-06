@@ -1133,6 +1133,32 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.signInView?.render();
 	}
 
+	private buildTurnActiveContext(): ActiveContext {
+		const raw = this.contextService.getActiveContext();
+		const includeNote = this.promptBar?.isContextIncluded() ?? true;
+		const includeSelection = this.promptBar?.isSelectionContextIncluded() ?? true;
+		const includeCanvas = this.promptBar?.isCanvasContextIncluded() ?? true;
+		const includeBrowser = this.promptBar?.isBrowserContextIncluded() ?? true;
+		return {
+			...(includeNote
+				? {
+						activeFile: raw.activeFile,
+						cursor: raw.cursor,
+						openFiles: raw.openFiles,
+					}
+				: {}),
+			...(includeSelection && raw.selection
+				? { selection: raw.selection }
+				: {}),
+			...(includeCanvas && raw.canvasSelection
+				? { canvasSelection: raw.canvasSelection }
+				: {}),
+			...(includeBrowser && raw.browserSelection
+				? { browserSelection: raw.browserSelection }
+				: {}),
+		};
+	}
+
 	private async handleSend(
 		text: string,
 		mediaToSend: MediaInput[],
@@ -1299,9 +1325,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		};
 
 		try {
-			const activeCtx: ActiveContext = this.promptBar.isContextIncluded()
-				? this.contextService.getActiveContext()
-				: {};
+			const activeCtx = this.buildTurnActiveContext();
 			renderSourcePath = activeCtx.activeFile ?? '';
 			const result = await this.agent.run(
 				text,
