@@ -1,0 +1,181 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Antidian logo" width="120">
+</p>
+
+<h1 align="center">Antidian</h1>
+
+<p align="center">
+  <strong>把 Antigravity 带进 Obsidian。</strong><br>
+  与你的笔记对话，让 Google 的 Antigravity 智能体和你一起阅读、撰写和编辑笔记。<br>
+  每一处修改都可以在生效前审阅，生效后撤销。
+</p>
+
+<p align="center">
+  <a href="obsidian://show-plugin?id=antidian"><img alt="Obsidian downloads" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json&query=%24%5B%22antidian%22%5D.downloads&label=downloads&logo=obsidian&color=7C3AED"></a>
+  <a href="https://github.com/quangliz/antidian-obsidian-plugin/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/quangliz/antidian-obsidian-plugin?sort=semver&color=7C3AED"></a>
+  <img alt="Desktop only" src="https://img.shields.io/badge/platform-desktop-555">
+  <a href="LICENSE"><img alt="License: 0BSD" src="https://img.shields.io/github/license/quangliz/antidian-obsidian-plugin?color=555"></a>
+</p>
+
+<p align="center">
+  <a href="obsidian://show-plugin?id=antidian"><strong>在 Obsidian 中安装</strong></a> ·
+  <a href="https://quangliz.github.io/antidian-obsidian-plugin/">官网</a> ·
+  <a href="https://github.com/quangliz/antidian-obsidian-plugin/issues">反馈问题</a>
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong>
+</p>
+
+> 本文是 [README.md](README.md) 的中文译本，已同步至 1.3.1 版。如有出入，以英文版为准。插件界面目前只有英文，因此下文中的按钮、设置和命令名称保留英文原文。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
+  <img alt="Obsidian 中的 Antidian：智能体读取 Lease 笔记，算出续约截止日期，并在 Weekly plan 中提议新增一项任务，修改以内联差异显示，附带 Accept 和 Reject 按钮。" src="assets/screenshot-light.png">
+</picture>
+
+Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨慎、可审阅的方式访问你的仓库（vault）。它直接适配你现有的仓库：不需要迁移文件夹，也不要求任何模式（schema）或笔记格式。
+
+## 功能
+
+- **在侧边栏中对话。** 询问当前打开的笔记，用 `@` 提及其他笔记，附加图片、视频、音频或文件，并为每个对话单独选择模型和思考强度。智能体输出时可以随意向上滚动，**Jump to latest** 按钮会带你回到最新内容；在输入框中按 `Shift+Tab` 可切换权限模式。
+- **在笔记内审阅修改。** 提议的修改以差异形式直接显示在笔记中，附带 **Accept** 和 **Reject**。对同一篇笔记的多处修改会一起批准；底部的工具栏可以在待处理的修改之间跳转，或一次性全部决定。你可以通过三种模式决定给智能体多少信任（见[权限模式](#权限模式)）。
+- **能识别冲突的撤销与重做。** 每次应用的修改都会连同修改前的笔记快照一起记录，重启后依然有效。撤销前，如果某个文件在智能体修改之后又被编辑过，Antidian 会先提醒你；已撤销的修改可以在 **Agent changes** 窗口中用 **Redo** 重新应用。
+- **了解仓库的工具。** 智能体能发现仓库中的文件夹、标签和属性，而不强加任何模式；它可以搜索和阅读笔记、查看链接与反向链接，并通过 Obsidian 本身来编辑、移动或删除笔记：移动时会更新链接，删除时遵循你的回收站设置。
+- **斜杠命令和技能（skills）。** 智能体提供的每个命令和技能都会出现在 `/` 菜单中，每个命令也会以 `Antidian: Run /<name>` 的形式出现在命令面板里，因此可以为它绑定快捷键。如果有选中的文本，命令会作用于选中内容。
+- **每个仓库都有自己的规则。** 在 `AGENTS.md` 中描述你的仓库是如何组织的，智能体在每次对话中都会遵循。
+- **需要时可以接入更多工具。** Excalidraw MCP 等配套插件会自动连接，你也可以在设置中添加其他工具服务器（MCP）。
+- **保留对话成果。** 可以把任意回复（或其中高亮的片段）插入当前笔记，把回复变成一篇新笔记，把整个对话保存为笔记，按时间分组浏览或搜索对话，还可以撤销某一轮对话后重试。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/mention-dark.png">
+    <img alt="打开 @ 菜单的输入框，列出附件、网页搜索、当前笔记和匹配的笔记。" src="assets/mention-light.png" width="492">
+  </picture>
+</p>
+
+## 安装
+
+**要求**：Obsidian 桌面版 `1.7.2+`，以及一个 Google 账号。Antidian 不支持移动端。
+
+1. [在 Obsidian 中打开 Antidian](obsidian://show-plugin?id=antidian)，然后点击 **Install** 和 **Enable**。如果链接打不开，请前往 **设置 → 第三方插件 → 浏览**（英文界面为 Settings → Community plugins → Browse）并搜索 *Antidian*，或者把 `obsidian://show-plugin?id=antidian` 粘贴到浏览器地址栏。
+2. 点击左侧功能区的图标打开侧边栏，或运行 `Antidian: Open sidebar`。
+3. 在侧边栏或 **Settings → Antidian** 中点击 **Sign in with Google**。如果尚未安装 `agy`，Antidian 会先自动下载。
+
+<details>
+<summary><strong>从 Anti-dian 迁移？</strong></summary>
+
+1.0.1 及更早的版本以 Anti-dian（id 为 `anti-dian`）的名称上架。Obsidian 会把新 id 视为另一个插件：
+
+1. 安装并启用 Antidian。它在首次启动时会导入你的 Anti-dian 设置，并继续显示你的对话。
+2. 禁用并卸载 Anti-dian，然后重新打开侧边栏。自定义快捷键需要重新设置。
+
+</details>
+
+## 使用
+
+在侧边栏底部的输入框中输入。用 `@` 提及笔记或附加文件，用 `/` 调用斜杠命令和技能，用 `Shift+Tab` 切换权限模式（`Ask → Plan → Auto`）。输入框为空时，`↑` 和 `↓` 可以在本次对话中已发送的消息之间切换，`Esc` 清除调出的消息。智能体回答时按 `Enter` 可以把下一条消息加入队列：它会在回答结束后发送，在此之前你可以编辑或放弃它。停止回答时，队列中的消息会回到输入框。在对话抽屉中按 `/` 可聚焦搜索框。要从笔记中发送文本，选中后运行 `Antidian: Add selection to chat`，或右键点击选中的文本、文件或一组文件并选择 **Add to Antidian**。每条助手回复下方都可以复制、插入当前笔记或据此新建笔记；也可以高亮回复中的一段，选择 **Quote** 把它引用到对话中，或选择 **Insert** 直接插入笔记。
+
+### 权限模式
+
+点击输入框中的锁形图标选择模式，可以随时切换。
+
+| 模式 | 阅读笔记 | 编辑笔记 | 适用场景 |
+| --- | --- | --- | --- |
+| **Ask**（默认） | 自动 | 每处修改都等待你点击 **Accept** | 日常使用 |
+| **Plan** | 自动 | 禁止 | 审查、比较、拟大纲 |
+| **Auto** | 自动 | 有效的修改立即应用 | 重复性的整理工作 |
+
+在任何模式下，只有同时满足以下条件，修改才会被应用：目标路径位于仓库内；自智能体读取后笔记没有变化；要替换的文本在笔记中恰好只出现一处。
+
+### 命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `Antidian: Open sidebar` | 打开对话侧边栏并聚焦输入框 |
+| `Antidian: New conversation` | 开始新对话并聚焦输入框 |
+| `Antidian: Search conversations` | 打开对话抽屉并聚焦搜索框 |
+| `Antidian: Cycle permission mode` | 在 Ask、Plan 和 Auto 之间切换 |
+| `Antidian: Toggle active note context` | 开启或关闭自动附带当前笔记作为上下文 |
+| `Antidian: Add selection to chat` | 发送选中的文本，附带所在笔记和行号范围 |
+| `Antidian: Accept pending inline diff change` / `Reject …` | 对当前笔记中显示的修改做出决定 |
+| `Antidian: Jump to next pending change` | 打开下一个有待处理修改的文件，并滚动到差异处 |
+| `Antidian: Approve all pending changes` / `Reject all …` | 一次性决定所有待处理的修改 |
+| `Antidian: Undo last agent change` | 回滚最近一次应用的修改 |
+| `Antidian: Show agent change history` | 打开 **Agent changes** 窗口 |
+| `Antidian: Insert last response into active note` | 在编辑器光标处插入最新的助手回复 |
+| `Antidian: Create note from last response` | 用最新的助手回复新建一篇笔记 |
+| `Antidian: Save conversation to note` | 把当前对话写入你的仓库 |
+| `Antidian: Edit vault instructions` | 创建或打开 `AGENTS.md` |
+| `Antidian: Run /<name>` | 运行斜杠命令或技能，有选中内容时作用于选中内容 |
+
+### 仓库说明
+
+如果想告诉智能体如何在你的仓库中工作（仓库的组织方式、命名和链接约定、笔记使用的语言等），把它们写进仓库根目录的 `AGENTS.md`。运行 `Antidian: Edit vault instructions` 可以创建或打开这个文件。每次对话开始时，智能体都会读取它，或读取 `GEMINI.md` 以及 `.agents/rules/` 中的规则。每个文件超过 24 KB 的部分会被截断。
+
+### 自定义技能
+
+技能用来教智能体一套你经常重复的流程，比如每周回顾或读书笔记模板。在仓库的 `.agents/skills/` 中新建一个文件夹，并在其中放一个 `SKILL.md` 文件：
+
+```markdown
+---
+name: weekly-review
+description: Summarize this week's daily notes into a weekly review.
+---
+Read the daily notes from the last 7 days, then write a review with three sections: Done, Open, and Next.
+```
+
+开始一个新对话后，这个技能会出现在 `/` 菜单中，并以 `Antidian: Run /weekly-review` 的形式出现在命令面板里。放在 `~/.agents/skills/` 中的技能在所有仓库中都可用。
+
+### MCP 服务器和配套插件
+
+在 **Settings → Antidian → MCP servers** 中添加更多工具：
+
+- **配套插件**：专为 Antidian 设计的 Obsidian 插件（例如 **Excalidraw MCP**）启用后会被自动发现。可以在这个列表中单独开启或关闭每一个。
+- **你自己的 MCP 服务器**：添加、编辑、开启或关闭、删除服务器，无论它运行在你的电脑上还是在线上。Antigravity CLI 使用同一份列表。修改会在新对话中生效。
+
+## 设置
+
+在 **Settings → Antidian** 中你可以：
+
+- 使用 Google 账号登录，并选择默认模型和默认权限模式；
+- 关闭 **Inline editor diff**，改为在侧边栏而不是笔记内审阅修改；
+- 开启 **Include open tabs**（见[隐私与网络使用](#隐私与网络使用)）；
+- 打开或创建仓库说明；
+- 管理 MCP 服务器和配套插件，并检查 Antigravity CLI 的更新；
+- 在 **Advanced** 中：使用你自己的 Antigravity CLI，信任公司证书（用于企业代理或 VPN），或显示原始工具数据以便排查问题。
+
+## 工作原理
+
+<p align="center">
+  <img src="assets/how-it-works.svg" alt="你的仓库只能通过 Antidian 访问。Antidian 运行 Antigravity CLI，CLI 向 Antidian 请求仓库工具，并把请求发送到 Google 的 Antigravity 后端。" width="920">
+</p>
+
+Antidian 在后台运行 Google 官方的 Antigravity CLI（`agy`）。智能体、模型、对话、命令和技能都来自 Antigravity。Antidian 提供对话侧边栏，以及智能体访问你的仓库的唯一途径：一组通过 Obsidian 本身工作的工具，因此每一处修改都可以审阅和撤销。
+
+## 隐私与网络使用
+
+- **发送给 Google 的内容**：Antidian 使用你的 Google 账号登录，并通过 `agy` 把你的提示词、附加的媒体，以及对话中读取过的笔记和文件发送到 Google 的 Antigravity 后端。它从不上传整个仓库。开启 **Include open tabs**（默认关闭）后，其他已打开笔记的名称、标题和标签也会被发送，但不包括正文。
+- **后端程序**：如果尚未安装 `agy`，Antidian 会从 Google 的发布地址下载官方 Antigravity CLI，并在运行前进行校验。你也可以在 **Settings → Antidian → Advanced** 中指定自己的程序。
+- **撤销历史**：为了在重启后仍能撤销修改，每次修改前的笔记副本会保存在插件文件夹中（`change-history.json`，最多约 5 MB）。除非你同步了 `.obsidian` 文件夹，否则它们只保存在你的电脑上。可以在 **Agent changes** 窗口中清除。
+- **无遥测**：Antidian 本身不做任何数据统计。它运行的唯一服务器是 MCP 服务器，只监听 `127.0.0.1`，并且需要 bearer token。
+
+<details>
+<summary><strong>为什么需要这些权限</strong></summary>
+
+Antidian 需要驱动一个本地智能体进程，因此 Obsidian 的自动审核会在插件页面上列出以下能力：
+
+- **执行命令**（`child_process`）：直接启动 `agy` 程序（不经过 shell），并运行 `tar` 解压下载的文件。智能体没有 shell 权限：它用内置工具运行命令或写入文件的请求都会被拒绝；仓库访问通过 MCP 服务器进行，因此它的内置文件工具无法打开你的仓库。无需询问即可进行的操作只有：读取技能文件（`<vault>/.agents/skills/`、`~/.agents/skills/`、`~/.gemini/config/skills/`）、`agy` 保存在 `~/.gemini/<app-data-dir>/mcp/<server>/` 中的 MCP 工具定义，以及当前会话保存在 `~/.gemini/<app-data-dir>/brain/<session>/.system_generated/` 下的工具输出，此外还可以搜索和打开网页。其他任何操作（例如读取电脑上其他位置的文件）都会等待你选择 **Allow once**、**Allow for this session** 或 **Deny**。对你自己添加的 MCP 服务器以及已启用的本地 `*-antidian` 配套插件的调用会被允许，在 Plan 模式下则会先询问。当某个工具被拒绝时，`agy` 会结束这一轮对话：Antidian 会说明是哪个工具以及原因，并提供 **Continue** 按钮。
+- **访问仓库以外的文件**（`fs`）：在 `~/.gemini/bin` 中安装和更新 `agy`，读取和删除本插件在 `~/.gemini` 下的对话和日志，并读取你配置的证书文件或你通过粘贴、拖放附加的文件。
+- **枚举仓库文件**：列出文件，以便智能体搜索你的仓库、你可以 `@` 提及笔记。搜索在本地进行，只有智能体请求的结果才会被发送。
+- **剪贴板**：点击消息的复制按钮时复制该消息；粘贴到输入框时读取复制的文件路径。
+
+</details>
+
+## 参与贡献
+
+欢迎在 [Issues](https://github.com/quangliz/antidian-obsidian-plugin/issues) 中报告问题和提出想法。如果想参与开发，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 许可证
+
+[0BSD](LICENSE)。Antidian 是一个独立的开源插件，与 Obsidian 和 Google 均无关联，也不由它们开发。

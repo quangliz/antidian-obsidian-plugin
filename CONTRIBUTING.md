@@ -29,7 +29,7 @@ To try a build, copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/
 - **Size**: keep one feature or fix per PR. Several unrelated changes in one PR will be asked to be split.
 - **Tests**: add or update unit tests in `test/` for logic in `src/core/`.
 - **Checks**: `npm test`, `npm run lint`, and `npm run build` must pass. CI runs them on Node 22 and 24, and `main` only accepts PRs whose checks pass and that have been approved.
-- **Docs**: [README.md](README.md) is written for Obsidian users, not developers. Describe user-facing changes in your PR and leave the README to the maintainer. Architecture changes go in [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Docs**: [README.md](README.md) is written for Obsidian users, not developers. Describe user-facing changes in your PR and leave the README and its translation ([README.zh-CN.md](README.zh-CN.md)) to the maintainer. Architecture changes go in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Process spawning**: Antidian starts `agy` directly, never through a shell (`shell: true`, `cmd.exe`, `sh -c`). Please keep it that way.
 
 ## License

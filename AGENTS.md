@@ -47,4 +47,4 @@ src/main.ts → src/obsidian/ → src/core/
    npm run lint
    npm run build
    ```
-5. Update [README.md](./README.md) or [ARCHITECTURE.md](./ARCHITECTURE.md) when user-facing behavior or architecture changes.
+5. Update [README.md](./README.md) or [ARCHITECTURE.md](./ARCHITECTURE.md) when user-facing behavior or architecture changes. Any README change must update [README.zh-CN.md](./README.zh-CN.md) in the same commit, including its "synced with" version note.
