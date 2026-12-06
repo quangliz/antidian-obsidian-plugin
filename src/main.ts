@@ -47,6 +47,8 @@ import { Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
 import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
+import { InlineEditController } from './obsidian/editor/inline-edit';
+import { InlineEditService } from './core/inline-edit/service';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
 import { ANTIDIAN_ICON, registerAntidianIcon } from './obsidian/icon';
@@ -64,6 +66,8 @@ export default class AntidianPlugin extends Plugin {
 	mcpToolServer!: McpToolServer;
 	antigravityProvider!: AntigravityProvider;
 	inlineDiffController!: InlineDiffController;
+	inlineEditService!: InlineEditService;
+	inlineEditController!: InlineEditController;
 	toolRegistry!: ToolRegistry;
 	agent!: Agent;
 
@@ -151,6 +155,41 @@ export default class AntidianPlugin extends Plugin {
 			this.inlineDiffController.getEditorExtension(),
 		);
 
+		const readOnlyTools = new ToolRegistry();
+		readOnlyTools.register(createGetVaultOverviewTool(this.vaultAdapter));
+		readOnlyTools.register(createListNotesTool(this.vaultAdapter));
+		readOnlyTools.register(createGetNoteOutlineTool(this.vaultAdapter));
+		readOnlyTools.register(createInspectLinksTool(this.vaultAdapter));
+		readOnlyTools.register(createSearchNotesTool(this.vaultAdapter));
+		readOnlyTools.register(createReadNoteTool(this.vaultAdapter));
+
+		this.inlineEditService = new InlineEditService({
+			cliPath: this.settings.cliPath,
+			caCertificates: this.settings.caCertificates,
+			cwd: vaultBasePath,
+			model: this.settings.model || undefined,
+			thoughtLevel: this.settings.thoughtLevel,
+			readOnlyTools,
+		});
+		this.inlineEditController = new InlineEditController({
+			app: this.app,
+			service: this.inlineEditService,
+			getAvailableCommands: () => this.antigravityProvider.getAvailableCommands(),
+			getModelLabel: () => {
+				const cfg = this.antigravityProvider.getModelConfig();
+				const currentVal = this.settings.model || cfg?.model.current || '';
+				const matched = cfg?.model.options.find((o) => o.value === currentVal);
+				return {
+					name: matched?.name || currentVal || 'Default',
+					effort: this.settings.thoughtLevel || cfg?.thoughtLevel?.current,
+				};
+			},
+			getPermissionMode: () => this.settings.permissionMode ?? 'ask',
+		});
+		this.registerEditorExtension(
+			this.inlineEditController.getEditorExtension(),
+		);
+
 		this.agent = new Agent({
 			provider: this.antigravityProvider,
 			tools: this.toolRegistry,
@@ -195,8 +234,10 @@ export default class AntidianPlugin extends Plugin {
 
 	onunload(): void {
 		this.inlineDiffController?.clearAll();
+		this.inlineEditController?.dismiss(false);
 		this.workspaceAdapter?.destroy();
 		void this.antigravityProvider?.destroy();
+		void this.inlineEditService?.destroy();
 	}
 
 	/** The open sidebar view, without opening one. */
@@ -252,6 +293,15 @@ export default class AntidianPlugin extends Plugin {
 		const legacy = stored ? null : await loadLegacySettings(this.app);
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, stored ?? legacy);
 		if (legacy) await this.saveData(this.settings);
+		this.applyRuntimeSettings();
+	}
+
+	async saveSettings(): Promise<void> {
+		await this.saveData(this.settings);
+		this.applyRuntimeSettings();
+	}
+
+	private applyRuntimeSettings(): void {
 		if (this.antigravityProvider) {
 			this.antigravityProvider.setCliPath(this.settings.cliPath);
 			this.antigravityProvider.setCaCertificates(
@@ -264,21 +314,11 @@ export default class AntidianPlugin extends Plugin {
 				this.antigravityProvider.setThoughtLevel(this.settings.thoughtLevel);
 			}
 		}
-	}
-
-	async saveSettings(): Promise<void> {
-		await this.saveData(this.settings);
-		if (this.antigravityProvider) {
-			this.antigravityProvider.setCliPath(this.settings.cliPath);
-			this.antigravityProvider.setCaCertificates(
-				this.settings.caCertificates,
-			);
-			if (this.settings.model) {
-				this.antigravityProvider.setModel(this.settings.model);
-			}
-			if (this.settings.thoughtLevel) {
-				this.antigravityProvider.setThoughtLevel(this.settings.thoughtLevel);
-			}
+		if (this.inlineEditService) {
+			this.inlineEditService.setCliPath(this.settings.cliPath);
+			this.inlineEditService.setCaCertificates(this.settings.caCertificates);
+			this.inlineEditService.setModel(this.settings.model || undefined);
+			this.inlineEditService.setThoughtLevel(this.settings.thoughtLevel);
 		}
 	}
 }
