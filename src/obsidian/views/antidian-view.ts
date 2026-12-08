@@ -325,6 +325,7 @@ export class AntidianView extends ItemView implements HoverParent, ZenModeSource
 				this.sessionMenu?.isOpen() &&
 				!target.closest('.antidian-session-drawer-panel') &&
 				!target.closest('.antidian-session-trigger') &&
+				!target.closest('.antidian-zen-action-btn') &&
 				!target.closest('.menu')
 			) {
 				this.sessionMenu.close();
