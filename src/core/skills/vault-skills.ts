@@ -1,4 +1,5 @@
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
+import { isMap, isScalar, parseDocument, Scalar } from 'yaml';
 
 export const AGENT_SKILLS_ROOT = '.agents/skills';
 export const SKILL_FILENAME = 'SKILL.md';
@@ -9,7 +10,7 @@ const PORTABLE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const WINDOWS_DEVICE_NAME_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 const YAML_RESERVED_WORDS = new Set(['true', 'false', 'null', 'yes', 'no', 'on', 'off']);
 const FRONTMATTER_PATTERN =
-	/^\uFEFF?---\r?\n([\s\S]*?)(?:\r?\n|(?<=\r?\n))---[ \t]*(?:\r?\n|$)([\s\S]*)$/;
+	/^\uFEFF?---\r?\n((?:[^\n]*\n)*?)---[ \t]*(?:\r?\n|$)([\s\S]*)$/;
 
 export interface VaultSkillInput {
 	name: string;
@@ -21,7 +22,7 @@ export interface VaultSkillDocument extends VaultSkillInput {
 	path: string;
 	directoryPath: string;
 	revision: string;
-	extraFrontmatterLines: string[];
+	frontmatterSource: string;
 }
 
 export interface VaultSkillDiagnostic {
@@ -42,7 +43,7 @@ export interface VaultSkillListResult {
 }
 
 export interface SkillStoragePort {
-	exists(path: string): Promise<boolean>;
+	exists(path: string, caseSensitive?: boolean): Promise<boolean>;
 	listSubfolders(root: string): Promise<string[]>;
 	readFile(path: string): Promise<string | null>;
 	writeFile(path: string, content: string): Promise<void>;
@@ -95,7 +96,7 @@ export function validateSkillInput(input: VaultSkillInput): void {
 
 	const desc = input.description.trim();
 	if (!desc) throw new VaultSkillValidationError('Skill description is required.');
-	if (desc.length > MAX_DESCRIPTION_LENGTH) {
+	if (input.description.replace(/\r\n/g, '\n').length > MAX_DESCRIPTION_LENGTH) {
 		throw new VaultSkillValidationError(
 			`Skill description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`,
 		);
@@ -116,92 +117,46 @@ function digest(content: string): string {
 	return createHash('sha256').update(content, 'utf8').digest('hex');
 }
 
-function unquoteYamlScalar(raw: string): string {
-	const trimmed = raw.trim();
-	if (trimmed.length >= 2) {
-		if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-			try {
-				const parsed: unknown = JSON.parse(trimmed);
-				if (typeof parsed === 'string') return parsed;
-			} catch {
-				return trimmed.slice(1, -1);
-			}
-		}
-		if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
-			return trimmed.slice(1, -1).replace(/''/g, "'");
-		}
-	}
-	return trimmed;
+// Existing folders can be non-slugs (e.g. mixed case), but must be a single
+// portable filesystem segment before any adapter call or path normalization.
+function isSafeFolderSegment(name: string): boolean {
+	return name.length > 0 && name === name.trim() &&
+		!/[\\/<>:"|?*]/.test(name) &&
+		!/[. ]$/.test(name) &&
+		!Array.from(name).some((char) => char.charCodeAt(0) < 32) &&
+		!WINDOWS_DEVICE_NAME_PATTERN.test((name.split('.')[0] ?? '').toLowerCase());
 }
 
-function formatYamlScalar(value: string): string {
-	if (value.includes('\n')) {
-		const indented = value
-			.split('\n')
-			.map((line) => `  ${line}`)
-			.join('\n');
-		return `|-\n${indented}`;
+function assertSafeFolderSegment(name: string): void {
+	if (!isSafeFolderSegment(name)) {
+		throw new VaultSkillValidationError('Skill folder name must be a single safe path segment.');
 	}
-	if (
-		value === '' ||
-		/^[\s"'{[\]*&!|>%@`#?-]/.test(value) ||
-		/[:#]|\s$/.test(value) ||
-		YAML_RESERVED_WORDS.has(value.toLowerCase()) ||
-		/^-?\d+(?:\.\d+)?$/.test(value)
-	) {
-		return JSON.stringify(value);
-	}
-	return value;
 }
 
-interface ParsedFrontmatterBlocks {
-	name?: string;
-	description?: string;
-	extraLines: string[];
+function parseFrontmatter(source: string) {
+	const doc = parseDocument(source);
+	const firstError = doc.errors[0];
+	if (firstError) {
+		throw new VaultSkillValidationError(`Invalid SKILL.md YAML: ${firstError.message}`);
+	}
+	if (doc.contents !== null && !isMap(doc.contents)) {
+		throw new VaultSkillValidationError('SKILL.md frontmatter must be a YAML mapping.');
+	}
+	return doc;
 }
 
-function parseSkillFrontmatterLines(yamlSource: string): ParsedFrontmatterBlocks {
-	const lines = yamlSource.replace(/\r\n/g, '\n').split('\n');
-	let name: string | undefined;
-	let description: string | undefined;
-	const extraLines: string[] = [];
+function readStringField(doc: ReturnType<typeof parseFrontmatter>, key: string): string | undefined {
+	const value = doc.get(key, true);
+	return isScalar(value) && typeof value.value === 'string' ? value.value : undefined;
+}
 
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i] ?? '';
-		const topMatch = line.match(/^([A-Za-z0-9_-]+):(?:\s*(.*))?$/);
-		if (!topMatch) {
-			if (line.trim()) extraLines.push(line);
-			continue;
-		}
-		const key = topMatch[1]!;
-		const rest = topMatch[2] ?? '';
-		const blockLines: string[] = [line];
-
-		// Consume indented continuation lines (multiline scalars, lists, nested objects)
-		while (i + 1 < lines.length && /^(?:\s+|$)/.test(lines[i + 1] ?? '') && (lines[i + 1] ?? '').trim() !== '') {
-			i++;
-			blockLines.push(lines[i]!);
-		}
-
-		if (key === 'name' || key === 'description') {
-			let value = '';
-			if (/^[|>][+-]?$/.test(rest.trim()) && blockLines.length > 1) {
-				const bodyLines = blockLines.slice(1);
-				const minIndent = Math.min(
-					...bodyLines.map((l) => l.match(/^\s*/)?.[0].length ?? 0),
-				);
-				value = bodyLines.map((l) => l.slice(minIndent)).join('\n');
-			} else {
-				value = unquoteYamlScalar(rest);
-			}
-			if (key === 'name') name = value;
-			else description = value;
-		} else {
-			extraLines.push(...blockLines);
-		}
-	}
-
-	return { name, description, extraLines };
+function setStringField(doc: ReturnType<typeof parseFrontmatter>, key: string, value: string): void {
+	const existing = doc.get(key, true);
+	const node = isScalar(existing) ? existing : new Scalar(value);
+	node.value = value;
+	// Let the serializer quote plain string values when needed, and keep line breaks as data.
+	node.type = value.includes('\n') ? Scalar.BLOCK_LITERAL : undefined;
+	if (node !== existing) doc.set(key, node);
 }
 
 export function parseSkillMarkdown(
@@ -209,31 +164,35 @@ export function parseSkillMarkdown(
 	folderName: string,
 	root: string = AGENT_SKILLS_ROOT,
 ): VaultSkillDocument {
+	assertSafeFolderSegment(folderName);
 	const match = raw.match(FRONTMATTER_PATTERN);
 	if (!match) {
 		throw new VaultSkillValidationError('SKILL.md must start with YAML frontmatter.');
 	}
-	const parsed = parseSkillFrontmatterLines(match[1] ?? '');
-	if (!parsed.name) {
+	const frontmatterSource = match[1] ?? '';
+	const parsed = parseFrontmatter(frontmatterSource);
+	const name = readStringField(parsed, 'name');
+	const description = readStringField(parsed, 'description');
+	if (!name) {
 		throw new VaultSkillValidationError('SKILL.md frontmatter requires a "name" field.');
 	}
-	if (parsed.name !== folderName) {
+	if (name !== folderName) {
 		throw new VaultSkillValidationError(
-			`Frontmatter name "${parsed.name}" must match folder "${folderName}".`,
+			`Frontmatter name "${name}" must match folder "${folderName}".`,
 		);
 	}
-	if (!parsed.description?.trim()) {
+	if (!description?.trim()) {
 		throw new VaultSkillValidationError('SKILL.md frontmatter requires a "description" field.');
 	}
 
 	const doc: VaultSkillDocument = {
-		name: parsed.name,
-		description: parsed.description.trim(),
+		name,
+		description,
 		instructions: normalizeSkillInstructions(match[2] ?? ''),
 		path: `${root}/${folderName}/${SKILL_FILENAME}`,
 		directoryPath: `${root}/${folderName}`,
 		revision: digest(raw),
-		extraFrontmatterLines: parsed.extraLines,
+		frontmatterSource,
 	};
 	validateSkillInput(doc);
 	return doc;
@@ -251,39 +210,41 @@ export function buildSkillRepairDraft(
 	const match = raw.match(FRONTMATTER_PATTERN);
 	if (!match) {
 		return {
-			name: validateSkillName(folderName) === null ? folderName : '',
+			name: validateSkillName(folderName.toLowerCase()) === null ? folderName.toLowerCase() : '',
 			description: '',
 			instructions: normalizeSkillInstructions(raw),
 			revision: digest(raw),
 		};
 	}
-	const parsed = parseSkillFrontmatterLines(match[1] ?? '');
+	const parsed = parseFrontmatter(match[1] ?? '');
+	const originalName = readStringField(parsed, 'name') ?? folderName;
+	const candidates = [folderName.toLowerCase(), originalName.toLowerCase()];
 	return {
-		name: parsed.name || (validateSkillName(folderName) === null ? folderName : ''),
-		description: parsed.description?.trim() ?? '',
+		name: candidates.find((candidate) => validateSkillName(candidate) === null) ?? '',
+		description: readStringField(parsed, 'description') ?? '',
 		instructions: normalizeSkillInstructions(match[2] ?? ''),
 		revision: digest(raw),
 	};
 }
 
-export function serializeSkillMarkdown(
-	input: VaultSkillInput,
-	extraFrontmatterLines: readonly string[] = [],
-): string {
+export function serializeSkillMarkdown(input: VaultSkillInput, frontmatterSource = ''): string {
 	validateSkillInput(input);
-	const normalizedDesc = input.description.trim();
-	const normalizedBody = normalizeSkillInstructions(input.instructions);
-	const fmLines = [
-		...extraFrontmatterLines.filter((l) => l.trim().length > 0),
-		`name: ${formatYamlScalar(input.name)}`,
-		`description: ${formatYamlScalar(normalizedDesc)}`,
-	];
-	return `---\n${fmLines.join('\n')}\n---\n${normalizedBody}\n`;
+	const doc = parseFrontmatter(frontmatterSource);
+	setStringField(doc, 'name', input.name);
+	setStringField(doc, 'description', input.description.replace(/\r\n/g, '\n'));
+	if (isMap(doc.contents)) doc.contents.flow = false;
+	const body = normalizeSkillInstructions(input.instructions);
+	return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}\n`;
 }
 
 export class VaultSkillStore {
 	private readonly storage: SkillStoragePort;
 	private readonly root: string;
+
+	private skillDirectory(folderName: string): string {
+		assertSafeFolderSegment(folderName);
+		return `${this.root}/${folderName}`;
+	}
 
 	constructor(storage: SkillStoragePort, root: string = AGENT_SKILLS_ROOT) {
 		this.storage = storage;
@@ -301,7 +262,15 @@ export class VaultSkillStore {
 		const diagnostics: VaultSkillDiagnostic[] = [];
 
 		for (const folderName of folders) {
-			const dirPath = `${this.root}/${folderName}`;
+			if (!isSafeFolderSegment(folderName)) {
+				diagnostics.push({
+					folderName,
+					directoryPath: this.root,
+					message: 'Unsafe folder name. Rename it manually before managing this skill.',
+				});
+				continue;
+			}
+			const dirPath = this.skillDirectory(folderName);
 			const filePath = `${dirPath}/${SKILL_FILENAME}`;
 			const raw = await this.storage.readFile(filePath);
 			if (raw === null) {
@@ -310,7 +279,7 @@ export class VaultSkillStore {
 					directoryPath: dirPath,
 					message: `Missing ${SKILL_FILENAME}`,
 					repairDraft: {
-						name: validateSkillName(folderName) === null ? folderName : '',
+						name: validateSkillName(folderName.toLowerCase()) === null ? folderName.toLowerCase() : '',
 						description: '',
 						instructions: '',
 						revision: digest(''),
@@ -325,7 +294,7 @@ export class VaultSkillStore {
 					folderName,
 					directoryPath: dirPath,
 					message: err instanceof Error ? err.message : String(err),
-					repairDraft: buildSkillRepairDraft(raw, folderName),
+					repairDraft: this.tryBuildRepairDraft(raw, folderName),
 				});
 			}
 		}
@@ -333,17 +302,28 @@ export class VaultSkillStore {
 		return { skills, diagnostics };
 	}
 
+	private tryBuildRepairDraft(raw: string, folderName: string): VaultSkillDiagnostic['repairDraft'] {
+		try {
+			return buildSkillRepairDraft(raw, folderName);
+		} catch (error) {
+			// Invalid YAML must be corrected in the source; do not discard its metadata.
+			if (error instanceof VaultSkillValidationError) return undefined;
+			throw error;
+		}
+	}
+
 	async create(input: VaultSkillInput): Promise<VaultSkillDocument> {
 		validateSkillInput(input);
-		const dirPath = `${this.root}/${input.name}`;
+		const dirPath = this.skillDirectory(input.name);
 		if (await this.storage.exists(dirPath)) {
 			throw new VaultSkillCollisionError(input.name);
 		}
+		const content = serializeSkillMarkdown(input);
+		const document = parseSkillMarkdown(content, input.name, this.root);
 		await this.storage.mkdir(this.root);
 		await this.storage.mkdir(dirPath);
-		const content = serializeSkillMarkdown(input);
 		await this.storage.writeFile(`${dirPath}/${SKILL_FILENAME}`, content);
-		return parseSkillMarkdown(content, input.name, this.root);
+		return document;
 	}
 
 	async update(
@@ -352,18 +332,19 @@ export class VaultSkillStore {
 		input: VaultSkillInput,
 	): Promise<VaultSkillDocument> {
 		validateSkillInput(input);
-		const prevDir = `${this.root}/${previousName}`;
+		const prevDir = this.skillDirectory(previousName);
 		const prevFile = `${prevDir}/${SKILL_FILENAME}`;
 		const raw = await this.storage.readFile(prevFile);
 		if (raw === null || digest(raw) !== expectedRevision) {
 			throw new VaultSkillRevisionError(previousName);
 		}
 		const existing = parseSkillMarkdown(raw, previousName, this.root);
-		const nextContent = serializeSkillMarkdown(input, existing.extraFrontmatterLines);
+		const nextContent = serializeSkillMarkdown(input, existing.frontmatterSource);
+		const document = parseSkillMarkdown(nextContent, input.name, this.root);
 
-		await this.writeOrRenameSkillDir(prevDir, previousName, input.name, nextContent);
+		await this.writeOrRenameSkillDir(previousName, input.name, nextContent, raw);
 
-		return parseSkillMarkdown(nextContent, input.name, this.root);
+		return document;
 	}
 
 	async repair(
@@ -372,42 +353,82 @@ export class VaultSkillStore {
 		input: VaultSkillInput,
 	): Promise<VaultSkillDocument> {
 		validateSkillInput(input);
-		const prevDir = `${this.root}/${folderName}`;
+		const prevDir = this.skillDirectory(folderName);
+		if (!(await this.storage.exists(prevDir, true))) throw new VaultSkillRevisionError(folderName);
 		const prevFile = `${prevDir}/${SKILL_FILENAME}`;
 		const raw = await this.storage.readFile(prevFile);
 		const currentRev = digest(raw ?? '');
 		if (currentRev !== expectedRevision) {
 			throw new VaultSkillRevisionError(folderName);
 		}
-		const extraLines = raw
-			? parseSkillFrontmatterLines(raw.match(FRONTMATTER_PATTERN)?.[1] ?? '').extraLines
-			: [];
-		const nextContent = serializeSkillMarkdown(input, extraLines);
+		const yaml = raw?.match(FRONTMATTER_PATTERN)?.[1] ?? '';
+		const nextContent = serializeSkillMarkdown(input, yaml);
+		const document = parseSkillMarkdown(nextContent, input.name, this.root);
+		await this.writeOrRenameSkillDir(folderName, input.name, nextContent, raw);
+		return document;
+	}
 
-		await this.writeOrRenameSkillDir(prevDir, folderName, input.name, nextContent);
-		return parseSkillMarkdown(nextContent, input.name, this.root);
+	private async renameSkillFolder(previousName: string, nextName: string): Promise<void> {
+		const previous = this.skillDirectory(previousName);
+		const next = this.skillDirectory(nextName);
+		const caseOnly = previousName.toLowerCase() === nextName.toLowerCase();
+		if (await this.storage.exists(next, caseOnly)) {
+			throw new VaultSkillCollisionError(nextName);
+		}
+		if (!caseOnly) {
+			await this.storage.renameFolder(previous, next);
+			return;
+		}
+		// Move through a distinct sibling so case-insensitive filesystems update the actual name.
+		const temporary = this.skillDirectory(`.antidian-rename-${randomUUID()}`);
+		if (await this.storage.exists(temporary)) throw new VaultSkillCollisionError(temporary);
+		await this.storage.renameFolder(previous, temporary);
+		try {
+			if (await this.storage.exists(next)) throw new VaultSkillCollisionError(nextName);
+			await this.storage.renameFolder(temporary, next);
+		} catch (error) {
+			try {
+				if (await this.storage.exists(previous)) throw new VaultSkillCollisionError(previousName);
+				await this.storage.renameFolder(temporary, previous);
+			} catch (rollbackError) {
+				throw new Error(`Could not finish or roll back the rename. Check "${temporary}" for the original folder. Save error: ${String(error)}. Rollback error: ${String(rollbackError)}`);
+			}
+			throw error;
+		}
 	}
 
 	private async writeOrRenameSkillDir(
-		prevDir: string,
 		previousName: string,
 		nextName: string,
 		nextContent: string,
+		previousContent: string | null,
 	): Promise<void> {
-		if (nextName !== previousName) {
-			const nextDir = `${this.root}/${nextName}`;
-			if (await this.storage.exists(nextDir)) {
-				throw new VaultSkillCollisionError(nextName);
+		const previous = this.skillDirectory(previousName);
+		const next = this.skillDirectory(nextName);
+		const renamed = previousName !== nextName;
+		if (renamed) await this.renameSkillFolder(previousName, nextName);
+		try {
+			await this.storage.writeFile(`${next}/${SKILL_FILENAME}`, nextContent);
+		} catch (error) {
+			if (renamed) {
+				try {
+					await this.renameSkillFolder(nextName, previousName);
+					// Some adapters may have written part of the file before rejecting.
+					const originalPath = `${previous}/${SKILL_FILENAME}`;
+					if (previousContent !== null && await this.storage.readFile(originalPath) !== previousContent) {
+						await this.storage.writeFile(originalPath, previousContent);
+					}
+				} catch (rollbackError) {
+					throw new Error(`Could not safely roll back the save. Check "${previous}" and "${next}". Save error: ${String(error)}. Rollback error: ${String(rollbackError)}`);
+				}
 			}
-			await this.storage.renameFolder(prevDir, nextDir);
-			await this.storage.writeFile(`${nextDir}/${SKILL_FILENAME}`, nextContent);
-			return;
+			throw error;
 		}
-		await this.storage.writeFile(`${prevDir}/${SKILL_FILENAME}`, nextContent);
 	}
 
 	async trash(folderName: string, expectedRevision: string): Promise<void> {
-		const dirPath = `${this.root}/${folderName}`;
+		const dirPath = this.skillDirectory(folderName);
+		if (!(await this.storage.exists(dirPath, true))) throw new VaultSkillRevisionError(folderName);
 		const raw = await this.storage.readFile(`${dirPath}/${SKILL_FILENAME}`);
 		if (digest(raw ?? '') !== expectedRevision) {
 			throw new VaultSkillRevisionError(folderName);

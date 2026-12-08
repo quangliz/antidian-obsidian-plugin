@@ -4499,6 +4499,25 @@ button.antidian-skills-icon-btn {
 	--icon-size: 14px;
 }
 
+button.antidian-skills-icon-btn:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 2px;
+}
+
+.antidian-skill-modal .setting-item-control textarea {
+	width: 100%;
+	min-width: min(220px, 100%);
+	resize: vertical;
+}
+
+.antidian-skills-load-error {
+	color: var(--text-error);
+}
+
+button.antidian-skills-repair-btn {
+	white-space: nowrap;
+}
+
 button.antidian-skills-icon-btn:hover {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);

@@ -4,6 +4,7 @@ import {
 	type VaultSkillDiagnostic,
 	type VaultSkillDocument,
 	type VaultSkillInput,
+	type VaultSkillListResult,
 	VaultSkillStore,
 } from '../../core/skills/vault-skills';
 import { ObsidianSkillStorageAdapter } from '../adapters/skill-storage';
@@ -11,7 +12,7 @@ import { confirmAction } from './confirm-action';
 
 class SkillEditorModal extends Modal {
 	private nameInput!: HTMLInputElement;
-	private descriptionInput!: HTMLInputElement;
+	private descriptionInput!: HTMLTextAreaElement;
 	private instructionsArea!: HTMLTextAreaElement;
 
 	constructor(
@@ -43,8 +44,10 @@ class SkillEditorModal extends Modal {
 		new Setting(contentEl)
 			.setName('Description')
 			.setDesc('Short summary of when and how the agent should use this skill.')
-			.addText((text) => {
+			.addTextArea((text) => {
 				this.descriptionInput = text.inputEl;
+				this.descriptionInput.rows = 3;
+				this.descriptionInput.setAttribute('aria-label', 'Skill description');
 				text
 					.setPlaceholder('Summarize completed tasks and open threads for the week')
 					.setValue(this.opts.initial?.description ?? '');
@@ -58,42 +61,35 @@ class SkillEditorModal extends Modal {
 			cls: 'antidian-skill-instructions',
 			attr: {
 				rows: '10',
+				'aria-label': 'Skill instructions',
 				placeholder: '1. Inspect notes from the past 7 days...\n2. Group highlights...',
 			},
 		});
 		this.instructionsArea.value = this.opts.initial?.instructions ?? '';
 
-		const actions = contentEl.createDiv({ cls: 'antidian-skill-modal-actions' });
-		const cancelBtn = actions.createEl('button', {
-			text: 'Cancel',
-			attr: { type: 'button' },
-		});
-		cancelBtn.onclick = () => this.close();
-
-		const saveBtn = actions.createEl('button', {
-			cls: 'mod-cta',
-			text: 'Save skill',
-			attr: { type: 'button' },
-		});
 		let saving = false;
-		saveBtn.onclick = async () => {
-			if (saving) return;
-			saving = true;
-			saveBtn.disabled = true;
-			try {
-				await this.opts.onSave({
-					name: this.nameInput.value.trim(),
-					description: this.descriptionInput.value.trim(),
-					instructions: this.instructionsArea.value,
-				});
-				this.close();
-			} catch (err) {
-				new Notice(err instanceof Error ? err.message : String(err));
-			} finally {
-				saving = false;
-				saveBtn.disabled = false;
-			}
-		};
+		new Setting(contentEl)
+			.addButton((button) => button.setButtonText('Cancel').onClick(() => {
+				if (!saving) this.close();
+			}))
+			.addButton((button) => button.setButtonText('Save skill').setCta().onClick(async () => {
+				if (saving) return;
+				saving = true;
+				button.setDisabled(true);
+				try {
+					await this.opts.onSave({
+						name: this.nameInput.value.trim(),
+						description: this.descriptionInput.value,
+						instructions: this.instructionsArea.value,
+					});
+					this.close();
+				} catch (err) {
+					new Notice(err instanceof Error ? err.message : String(err));
+				} finally {
+					saving = false;
+					button.setDisabled(false);
+				}
+			}));
 	}
 
 	onClose(): void {
@@ -157,7 +153,19 @@ export class SkillsSettingsPanel {
 		const list = this.listEl;
 		if (!list) return;
 		const seq = ++this.renderSeq;
-		const result = await this.store.list();
+		let result: VaultSkillListResult;
+		try {
+			result = await this.store.list();
+		} catch (err) {
+			if (seq !== this.renderSeq || !list.isConnected) return;
+			list.empty();
+			list.createDiv({
+				cls: 'antidian-skills-empty antidian-skills-load-error',
+				text: `Could not load vault skills: ${err instanceof Error ? err.message : String(err)}`,
+				attr: { role: 'alert' },
+			});
+			return;
+		}
 		if (seq !== this.renderSeq || !list.isConnected) return;
 
 		list.empty();
@@ -234,27 +242,26 @@ export class SkillsSettingsPanel {
 		info.createDiv({ cls: 'antidian-skill-name', text: diag.folderName });
 		info.createDiv({ cls: 'antidian-skill-desc is-error', text: diag.message });
 
+		const draft = diag.repairDraft;
+		if (!draft) return;
 		const actions = row.createDiv({ cls: 'antidian-skill-actions' });
-		if (diag.repairDraft) {
-			const draft = diag.repairDraft;
-			const repairBtn = actions.createEl('button', {
-				cls: 'antidian-skills-repair-btn',
-				text: 'Repair',
-				attr: { type: 'button' },
-			});
-			repairBtn.onclick = () => {
-				new SkillEditorModal(this.app, {
-					title: `Repair ${diag.folderName}`,
-					initial: draft,
-					onSave: async (input) => {
-						await this.store.repair(diag.folderName, draft.revision, input);
-						new Notice(`Repaired skill "/${input.name}".`);
-						this.onSkillsChanged?.();
-						await this.refresh();
-					},
-				}).open();
-			};
-		}
+		const repairBtn = actions.createEl('button', {
+			cls: 'antidian-skills-repair-btn',
+			text: 'Repair',
+			attr: { type: 'button' },
+		});
+		repairBtn.onclick = () => {
+			new SkillEditorModal(this.app, {
+				title: `Repair ${diag.folderName}`,
+				initial: draft,
+				onSave: async (input) => {
+					await this.store.repair(diag.folderName, draft.revision, input);
+					new Notice(`Repaired skill "/${input.name}".`);
+					this.onSkillsChanged?.();
+					await this.refresh();
+				},
+			}).open();
+		};
 
 		const deleteBtn = actions.createEl('button', {
 			cls: 'antidian-skills-icon-btn is-danger',
@@ -263,8 +270,6 @@ export class SkillsSettingsPanel {
 		setIcon(deleteBtn, 'trash-2');
 		setTooltip(deleteBtn, 'Delete broken skill');
 		deleteBtn.onclick = () => {
-			const rev = diag.repairDraft?.revision;
-			if (!rev) return;
 			void confirmAction(this.app, {
 				title: `Delete "${diag.folderName}"?`,
 				message: `Moves ${diag.directoryPath} to trash.`,
@@ -272,7 +277,7 @@ export class SkillsSettingsPanel {
 			}).then(async (ok) => {
 				if (!ok) return;
 				try {
-					await this.store.trash(diag.folderName, rev);
+					await this.store.trash(diag.folderName, draft.revision);
 					this.onSkillsChanged?.();
 					await this.refresh();
 				} catch (err) {
