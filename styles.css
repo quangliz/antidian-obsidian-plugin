@@ -3409,7 +3409,7 @@ button.antidian-msg-action-btn:disabled {
 
 .antidian-quote-popover {
 	position: fixed;
-	z-index: 100;
+	z-index: calc(var(--layer-modal, 50) - 1);
 	display: flex;
 	align-items: center;
 	gap: 2px;
@@ -4382,7 +4382,7 @@ button.antidian-jump-to-latest:focus-visible {
 }
 
 
-/* ���� Zen Mode Floating Panel ���������������������������������������������������������������������������������������������� */
+/* Zen Mode Floating Panel */
 
 .workspace-split.mod-root.antidian-zen-host {
 	--antidian-zen-inset: 12px;
@@ -4469,11 +4469,6 @@ button.antidian-jump-to-latest:focus-visible {
 	align-items: center;
 	gap: 4px;
 	padding: 2px 6px 2px 4px;
-}
-
-/* When history expands, let transcript meet the composer capsule directly without an extra bar. */
-.antidian-zen--expanded .antidian-zen-bar {
-	display: none;
 }
 
 button.antidian-zen-disclosure {
@@ -4669,11 +4664,17 @@ button.antidian-zen-action-btn svg {
 	border-radius: var(--antidian-zen-composer-radius);
 }
 
-.antidian-zen-composer .antidian-promptbar-queue-strip,
+.antidian-zen-composer .antidian-queue-strip,
 .antidian-zen-composer .antidian-promptbar-media-tray {
 	flex: 0 0 100%;
 	width: 100%;
 	order: 0;
+}
+
+.antidian-zen .antidian-promptbar-measure.is-zen-measuring {
+	width: max-content;
+	max-width: none;
+	white-space: pre;
 }
 
 .antidian-zen-composer .antidian-promptbar-input-wrap {
@@ -4869,20 +4870,4 @@ button.antidian-zen-action-btn svg {
 
 .antidian-zen-dock-hint--active .antidian-zen-dock-hint-glow {
 	opacity: 1;
-}
-
-/* ���� Persistent Editor Selection Highlight (while focus is in Antidian) ������ */
-
-.cm-line .antidian-selection-highlight,
-.antidian-selection-highlight.antidian-selection-highlight {
-	background-color: var(--text-selection, rgba(66, 133, 244, 0.35));
-	border-radius: 2px;
-	padding: 3px 0;
-	margin: -3px 0;
-}
-
-/* CSS Custom Highlight pseudo-elements are document-level in Chromium (no descendant combinator). */
-:root::highlight(antidian-selection),
-::highlight(antidian-selection) {
-	background-color: var(--text-selection, rgba(66, 133, 244, 0.35));
 }

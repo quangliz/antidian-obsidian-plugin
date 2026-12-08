@@ -26,6 +26,7 @@ export class ResponseQuotePopover {
 	private isVisible = false;
 	private isSelecting = false;
 	private refreshFrameId: number | null = null;
+	private boundDocument: Document | null = null;
 
 	private onMessagesMouseDown = (e: MouseEvent): void => {
 		if (e.button !== 0) return;
@@ -121,14 +122,33 @@ export class ResponseQuotePopover {
 			addActionButton('Insert', 'Insert selection into active note', onInsert);
 		}
 
-		const doc = this.rootEl.doc;
 		this.messagesEl.addEventListener('mousedown', this.onMessagesMouseDown);
 		this.messagesEl.addEventListener('keyup', this.onMessagesKeyUp);
 		this.messagesEl.addEventListener('scroll', this.onMessagesScroll, { passive: true });
+		this.bindDocument(this.rootEl.doc);
+	}
+
+	private bindDocument(doc: Document): void {
+		this.boundDocument = doc;
 		doc.addEventListener('mouseup', this.onDocMouseUp);
 		doc.addEventListener('selectionchange', this.onSelectionChange);
 		doc.addEventListener('pointerdown', this.onDocPointerDown);
 		doc.addEventListener('keydown', this.onDocKeyDown);
+	}
+
+	private unbindDocument(): void {
+		const doc = this.boundDocument;
+		this.boundDocument = null;
+		doc?.removeEventListener('mouseup', this.onDocMouseUp);
+		doc?.removeEventListener('selectionchange', this.onSelectionChange);
+		doc?.removeEventListener('pointerdown', this.onDocPointerDown);
+		doc?.removeEventListener('keydown', this.onDocKeyDown);
+	}
+
+	private cancelRefresh(): void {
+		if (this.refreshFrameId === null) return;
+		this.rootEl.win.cancelAnimationFrame(this.refreshFrameId);
+		this.refreshFrameId = null;
 	}
 
 	public hide(): void {
@@ -139,24 +159,23 @@ export class ResponseQuotePopover {
 
 	public setHostEl(hostEl: HTMLElement): void {
 		if (this.rootEl === hostEl) return;
+		this.cancelRefresh();
+		this.isSelecting = false;
 		this.hide();
+		if (hostEl.doc !== this.boundDocument) {
+			this.unbindDocument();
+			this.bindDocument(hostEl.doc);
+		}
 		this.rootEl = hostEl;
 		hostEl.appendChild(this.popoverEl);
 	}
 
 	public destroy(): void {
-		if (this.refreshFrameId !== null) {
-			this.rootEl.win.cancelAnimationFrame(this.refreshFrameId);
-			this.refreshFrameId = null;
-		}
-		const doc = this.rootEl.doc;
+		this.cancelRefresh();
+		this.unbindDocument();
 		this.messagesEl.removeEventListener('mousedown', this.onMessagesMouseDown);
 		this.messagesEl.removeEventListener('keyup', this.onMessagesKeyUp);
 		this.messagesEl.removeEventListener('scroll', this.onMessagesScroll);
-		doc.removeEventListener('mouseup', this.onDocMouseUp);
-		doc.removeEventListener('selectionchange', this.onSelectionChange);
-		doc.removeEventListener('pointerdown', this.onDocPointerDown);
-		doc.removeEventListener('keydown', this.onDocKeyDown);
 		this.popoverEl.remove();
 	}
 

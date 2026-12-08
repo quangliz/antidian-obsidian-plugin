@@ -75,6 +75,13 @@ export class SessionMenuController {
 		private options: SessionMenuOptions,
 	) {}
 
+	/** Reuse the same controller when the composer moves between the sidebar and Zen. */
+	setHostEl(hostEl: HTMLElement): void {
+		if (this.hostEl === hostEl) return;
+		this.close(true);
+		this.hostEl = hostEl;
+	}
+
 	isOpen(): boolean {
 		return this.rootEl !== null;
 	}
@@ -174,7 +181,8 @@ export class SessionMenuController {
 		});
 
 		this.renderList();
-		window.setTimeout(() => {
+		this.hostEl.win.setTimeout(() => {
+			if (this.rootEl !== root) return;
 			if (opts.search) this.searchEl?.focus();
 			else panel.focus();
 		}, 0);
@@ -182,9 +190,12 @@ export class SessionMenuController {
 		void this.refresh();
 	}
 
-	close(): void {
+	close(immediate = false): void {
 		this.loadToken++;
-		if (this.rootEl) this.animateOut(this.rootEl);
+		if (this.rootEl) {
+			if (immediate) this.rootEl.remove();
+			else this.animateOut(this.rootEl);
+		}
 		this.rootEl = null;
 		this.listEl = null;
 		this.glider = null;
@@ -253,7 +264,7 @@ export class SessionMenuController {
 		};
 		panel?.addEventListener('animationend', remove, { once: true });
 		// Fallback when animations are disabled (reduced motion, hidden view).
-		window.setTimeout(remove, 260);
+		root.win.setTimeout(remove, 260);
 	}
 
 	private async refresh(): Promise<void> {
@@ -493,7 +504,8 @@ export class SessionMenuController {
 				}
 			});
 			input.addEventListener('blur', () => commit());
-			window.setTimeout(() => {
+			input.win.setTimeout(() => {
+				if (!input.isConnected) return;
 				input.focus();
 				input.select();
 			}, 0);

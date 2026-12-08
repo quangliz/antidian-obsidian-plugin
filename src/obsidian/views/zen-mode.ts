@@ -10,8 +10,10 @@ import {
 } from 'obsidian';
 import {
 	dockOutlinePath,
-	formatZenActivityPreview,
+	resolveZenPanelPreview,
 	getTextEditingShortcut,
+	isolateZenEditingEvent,
+	shouldRefreshZenComposer,
 	shouldStackZenComposer,
 	type OutlineBox,
 	type TextEditingShortcut,
@@ -36,6 +38,7 @@ export interface ZenPresentation {
 	readonly activity: ZenActivityInput;
 	readonly window: Window;
 	focusPrompt(): void;
+	cancelTurn(): boolean;
 	openSessionMenu(triggerEl: HTMLElement, options?: { search?: boolean }): void;
 	startNewSession(): void;
 	captureScroll(): ZenScrollSnapshot | null;
@@ -119,16 +122,8 @@ function isEditableTarget(
 	return tag === 'TEXTAREA' || tag === 'INPUT';
 }
 
-interface ElectronImageLike {
-	isEmpty(): boolean;
-	toPNG(): Uint8Array;
-}
-
 interface ElectronTextClipboard {
-	readText(): string;
 	writeText(text: string): void;
-	readImage?: () => ElectronImageLike;
-	availableFormats?: () => string[];
 }
 
 function getElectronClipboard(): ElectronTextClipboard | null {
@@ -148,21 +143,10 @@ function writeTextToClipboard(text: string): void {
 	void navigator.clipboard?.writeText(text).catch(() => undefined);
 }
 
-function insertTextIntoEditable(
-	el: HTMLInputElement | HTMLTextAreaElement,
-	text: string,
-): void {
-	el.focus({ preventScroll: true });
-	const start = el.selectionStart ?? el.value.length;
-	const end = el.selectionEnd ?? start;
-	el.setRangeText(text, start, end, 'end');
-	el.dispatchEvent(new Event('input', { bubbles: true }));
-}
-
-async function handleBlockedEditingShortcut(
+function handleBlockedEditingShortcut(
 	el: HTMLInputElement | HTMLTextAreaElement,
 	shortcut: TextEditingShortcut,
-): Promise<void> {
+): void {
 	if (shortcut === 'a') {
 		el.focus({ preventScroll: true });
 		el.select();
@@ -179,40 +163,6 @@ async function handleBlockedEditingShortcut(
 			el.dispatchEvent(new Event('input', { bubbles: true }));
 		}
 		return;
-	}
-	if (shortcut === 'v' && !el.readOnly && !el.disabled) {
-		const clip = getElectronClipboard();
-		const syncText = clip?.readText() ?? '';
-		if (syncText) {
-			insertTextIntoEditable(el, syncText);
-			return;
-		}
-		// Preserve screenshot / file-manager paste support when clipboard holds media instead of text.
-		try {
-			const img = clip?.readImage?.();
-			if (img && !img.isEmpty() && typeof ClipboardEvent === 'function' && typeof DataTransfer === 'function') {
-				const png = img.toPNG();
-				const file = new File([new Uint8Array(png)], 'clipboard.png', { type: 'image/png' });
-				const dt = new DataTransfer();
-				dt.items.add(file);
-				el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-				return;
-			}
-			const formats = clip?.availableFormats?.() ?? [];
-			if (
-				(formats.includes('x-special/gnome-copied-files') || formats.includes('text/uri-list')) &&
-				typeof ClipboardEvent === 'function'
-			) {
-				el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true }));
-				return;
-			}
-		} catch {
-			// Fall through to async navigator.clipboard fallback.
-		}
-		const asyncText = (await navigator.clipboard?.readText().catch(() => '')) || '';
-		if (asyncText) {
-			insertTextIntoEditable(el, asyncText);
-		}
 	}
 }
 
@@ -536,7 +486,6 @@ class ZenComposerLayout {
 	private pendingFrame: number | null = null;
 	private resizeObserver: ResizeObserver | null = null;
 	private mutationObserver: MutationObserver | null = null;
-	private measuring = false;
 	private destroyed = false;
 
 	constructor(private readonly slotEl: HTMLElement) {
@@ -549,8 +498,10 @@ class ZenComposerLayout {
 		const MutationObs = win?.MutationObserver;
 		if (typeof MutationObs === 'function') {
 			this.mutationObserver = new MutationObs((records) => {
-				if (this.measuring) return;
-				if (records.some((r) => r.target !== slotEl)) this.schedule();
+				if (shouldRefreshZenComposer(records, slotEl, (target) => {
+					const el = target.instanceOf(Element) ? target : target.parentElement;
+					return Boolean(el?.closest('.antidian-promptbar-measure'));
+				})) this.schedule();
 			});
 			this.mutationObserver.observe(slotEl, {
 				attributes: true,
@@ -636,13 +587,14 @@ class ZenComposerLayout {
 		if (text && !text.includes('\n')) {
 			const measureEl = cardEl.querySelector<HTMLElement>('.antidian-promptbar-measure');
 			if (measureEl) {
-				this.measuring = true;
 				measureEl.addClass('is-zen-measuring');
-				measureEl.textContent = text;
-				textWidth = measureEl.getBoundingClientRect().width;
-				measureEl.textContent = '';
-				measureEl.removeClass('is-zen-measuring');
-				this.measuring = false;
+				try {
+					measureEl.textContent = text;
+					textWidth = measureEl.getBoundingClientRect().width;
+				} finally {
+					measureEl.textContent = '';
+					measureEl.removeClass('is-zen-measuring');
+				}
 			}
 		}
 
@@ -767,7 +719,7 @@ class ZenModePanel {
 
 		this.sessionsBtnEl = makeActionBtn(
 			'panel-left',
-			'Conversations (or type /sessions)',
+			'Conversations',
 			'antidian-session-trigger',
 			() => this.presentation?.openSessionMenu(this.sessionsBtnEl, { search: false }),
 		);
@@ -779,7 +731,7 @@ class ZenModePanel {
 		);
 		this.newSessionBtnEl = makeActionBtn(
 			'plus',
-			'New conversation (or type /new)',
+			'New conversation',
 			'',
 			() => this.presentation?.startNewSession(),
 		);
@@ -787,7 +739,7 @@ class ZenModePanel {
 		const composerEl = this.rootEl.createDiv({ cls: 'antidian-zen-composer' });
 		const gripEl = this.rootEl.createEl('button', {
 			cls: 'antidian-zen-grip',
-			attr: { type: 'button', tabindex: '-1', 'aria-label': 'Drag to move zen panel' },
+			attr: { type: 'button', 'aria-label': 'Move Zen panel (arrow keys or drag)' },
 		});
 		this.statusEl = this.rootEl.createDiv({
 			cls: 'antidian-zen-status',
@@ -818,7 +770,7 @@ class ZenModePanel {
 		this.rootEl.addEventListener('keydown', (e: KeyboardEvent) => {
 			const target = e.target;
 			if (isEditableTarget(target)) {
-				const shortcut = getTextEditingShortcut(e);
+				const shortcut = getTextEditingShortcut(e, Platform.isMacOS);
 				if (shortcut) {
 					this.interceptEditingKeydown(e, target, shortcut);
 					return;
@@ -833,8 +785,14 @@ class ZenModePanel {
 			) {
 				return;
 			}
+			if (this.presentation?.cancelTurn()) {
+				e.preventDefault();
+				e.stopPropagation();
+				return;
+			}
 			if (this.historyExpanded && this.hasHistory) {
 				e.preventDefault();
+				e.stopPropagation();
 				this.setHistoryExpanded(false);
 			}
 		});
@@ -972,9 +930,9 @@ class ZenModePanel {
 			this.disclosureEl.setAttribute('title', title);
 		}
 
-		const preview = this.hasHistory
-			? formatZenActivityPreview(this.presentation.activity)
-			: this.presentation.connectionHint ?? { text: title, tone: 'idle' as const };
+		const preview = resolveZenPanelPreview(
+			this.presentation.activity, this.hasHistory, title, this.presentation.connectionHint,
+		);
 		const nextIcon = 'icon' in preview && preview.icon ? preview.icon : null;
 		const textChanged = preview.text !== this.lastPreviewText;
 		const iconPresenceChanged = (nextIcon !== null) !== (this.lastPreviewIcon !== null);
@@ -1011,8 +969,7 @@ class ZenModePanel {
 
 	private applyHistoryExpanded(focusDisclosure = true): void {
 		const expanded = this.historyExpanded && this.hasHistory;
-		// Hide the entire drawer for empty conversations so Zen opens as a single pill like Claudian.
-		this.drawerEl.toggleClass('antidian-hidden', !this.hasHistory);
+		// Keep the control/connection bar reachable on empty chats. Only the transcript is hidden.
 		this.historyEl.toggleClass('antidian-hidden', !expanded);
 		if (
 			expanded &&
@@ -1061,10 +1018,10 @@ class ZenModePanel {
 	private resolveEditingTarget(
 		eventTarget: EventTarget | null,
 	): HTMLInputElement | HTMLTextAreaElement | null {
-		if (isEditableTarget(eventTarget) && this.isOwnedNode(eventTarget)) {
-			return eventTarget;
-		}
-		const activeEl = this.hostEl.ownerDocument.activeElement;
+		if (isEditableTarget(eventTarget)) return this.isOwnedNode(eventTarget) ? eventTarget : null;
+		const doc = this.hostEl.ownerDocument;
+		if (eventTarget && eventTarget !== doc && eventTarget !== doc.defaultView) return null;
+		const activeEl = doc.activeElement;
 		if (isEditableTarget(activeEl) && this.isOwnedNode(activeEl)) {
 			return activeEl;
 		}
@@ -1085,9 +1042,8 @@ class ZenModePanel {
 		target: HTMLInputElement | HTMLTextAreaElement,
 		shortcut: TextEditingShortcut,
 	): void {
-		e.preventDefault();
-		e.stopImmediatePropagation();
-		e.stopPropagation();
+		// Preserve native undo/redo and real ClipboardEvents on this input.
+		if (isolateZenEditingEvent(e, shortcut)) return;
 		if (this.handledShortcutEvents.has(e)) return;
 		this.handledShortcutEvents.add(e);
 		void handleBlockedEditingShortcut(target, shortcut);
@@ -1097,14 +1053,8 @@ class ZenModePanel {
 		const bindings: [Modifier[], string, TextEditingShortcut][] = [
 			[['Mod'], 'c', 'c'],
 			[['Mod'], 'x', 'x'],
-			[['Mod'], 'v', 'v'],
-			[['Mod', 'Shift'], 'v', 'v'],
 			[['Mod'], 'a', 'a'],
-			[['Ctrl'], 'c', 'c'],
-			[['Ctrl'], 'x', 'x'],
-			[['Ctrl'], 'v', 'v'],
-			[['Ctrl', 'Shift'], 'v', 'v'],
-			[['Ctrl'], 'a', 'a'],
+
 		];
 		for (const [modifiers, key, shortcut] of bindings) {
 			this.keyScope.register(modifiers, key, (evt: KeyboardEvent) => {
@@ -1133,7 +1083,7 @@ class ZenModePanel {
 
 	private readonly onWindowKeyDownCapture = (e: KeyboardEvent): void => {
 		if (this.destroyed) return;
-		const shortcut = getTextEditingShortcut(e);
+		const shortcut = getTextEditingShortcut(e, Platform.isMacOS);
 		if (!shortcut) return;
 		const target = this.resolveEditingTarget(e.target);
 		if (target) {

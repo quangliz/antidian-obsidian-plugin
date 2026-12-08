@@ -5,6 +5,9 @@ import {
 	dockOutlinePath,
 	formatZenActivityPreview,
 	getTextEditingShortcut,
+	isolateZenEditingEvent,
+	resolveZenPanelPreview,
+	shouldRefreshZenComposer,
 	shouldStackZenComposer,
 } from '../src/core/zen/activity.ts';
 
@@ -253,4 +256,46 @@ test('getTextEditingShortcut identifies clipboard and selection shortcuts while 
 		}),
 		null,
 	);
+});
+
+test('Zen input forwards native undo, redo and paste without permitting workspace hotkeys', () => {
+	const keys = [
+		{key: 'z', ctrlKey: true, metaKey: false, shiftKey: false},
+		{key: 'y', ctrlKey: true, metaKey: false, shiftKey: false},
+		{key: 'Z', ctrlKey: false, metaKey: true, shiftKey: true},
+		{key: 'v', ctrlKey: true, metaKey: false, shiftKey: false},
+	];
+	for (const key of keys) {
+		const shortcut = getTextEditingShortcut({ ...key, altKey: false }, key.metaKey);
+		assert.ok(shortcut);
+		const calls = [];
+		const event = {
+			preventDefault: () => calls.push('cancel native'),
+			stopImmediatePropagation: () => calls.push('isolate'),
+		};
+		assert.equal(isolateZenEditingEvent(event, shortcut), true);
+		assert.deepEqual(calls, ['isolate']);
+	}
+	assert.equal(getTextEditingShortcut({ key: 'a', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }, true), null);
+	assert.equal(getTextEditingShortcut({ key: 'a', ctrlKey: false, metaKey: true, shiftKey: false, altKey: false }, true), 'a');
+});
+
+test('Zen layout ignores its own measurements but reacts to real control changes', () => {
+	const slot = { name: 'slot' };
+	const measure = { name: 'measure' };
+	const measureChild = { name: 'measure child' };
+	const controls = { name: 'controls' };
+	const inMeasure = (node) => node === measure || node === measureChild;
+	assert.equal(shouldRefreshZenComposer([{ target: slot }, { target: measure }, { target: measureChild }], slot, inMeasure), false);
+	assert.equal(shouldRefreshZenComposer([{ target: measure }, { target: controls }], slot, inMeasure), true);
+});
+
+test('Zen bar shows connection info on an empty chat and state during the first response', () => {
+	const ready = { isRunning: false, requiresAction: false, pendingApprovalCount: 0 };
+	const hint = { text: 'Sign in required', tone: 'action-required' };
+	assert.deepEqual(resolveZenPanelPreview(ready, false, 'New chat', hint), hint);
+	assert.equal(resolveZenPanelPreview({ ...ready, isRunning: true, phase: { kind: 'thinking' } }, false, 'New chat').text, 'Thinking…');
+	assert.equal(resolveZenPanelPreview({ ...ready, isRunning: true, requiresAction: true }, true, 'New chat').tone, 'action-required');
+	assert.equal(resolveZenPanelPreview({ ...ready, hasError: true }, true, 'New chat').tone, 'error');
+	assert.equal(resolveZenPanelPreview({ ...ready, lastAgentText: '![Preview](pic.png)' }, true, 'New chat').text, 'Preview');
 });

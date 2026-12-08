@@ -2,7 +2,7 @@ export type ZenActivityTone = 'idle' | 'working' | 'action-required' | 'error' |
 
 export type ZenActivityPhase =
 	| { kind: 'thinking' }
-	| { kind: 'tool'; toolName: string; label?: string }
+	| { kind: 'tool'; toolName: string; label?: string; callId?: string }
 	| { kind: 'text' };
 
 export interface ZenActivityPreview {
@@ -108,7 +108,7 @@ function stripInlineMarkdown(text: string): string {
 	return text
 		.replace(/!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target)
 		.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target)
-		.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+		.replace(/!?\[([^\]]+)\]\([^)]+\)/g, '$1')
 		.replace(/`([^`]+)`/g, '$1')
 		.replace(/\*\*([^*]+)\*\*/g, '$1')
 		.replace(/__([^_]+)__/g, '$1')
@@ -267,6 +267,19 @@ export function shouldStackZenComposer(metrics: ZenComposerStackMetrics): boolea
 	return metrics.textWidth > available;
 }
 
+export function resolveZenPanelPreview(
+	activity: ZenActivityInput,
+	hasHistory: boolean,
+	title: string,
+	connectionHint?: ZenActivityPreview | null,
+): ZenActivityPreview {
+	if (activity.isRunning || activity.requiresAction || activity.pendingApprovalCount > 0 || activity.hasError) {
+		return formatZenActivityPreview(activity);
+	}
+	if (connectionHint) return connectionHint;
+	return hasHistory ? formatZenActivityPreview(activity) : { text: title, tone: 'idle' };
+}
+
 export type TextEditingShortcut = 'a' | 'c' | 'v' | 'x' | 'y' | 'z';
 
 const EDITING_SHORTCUT_KEYS = new Set<string>(['a', 'c', 'v', 'x', 'y', 'z']);
@@ -279,11 +292,35 @@ export function getTextEditingShortcut(event: {
 	altKey: boolean;
 	shiftKey: boolean;
 	isComposing?: boolean;
-}): TextEditingShortcut | null {
+}, isMac = false): TextEditingShortcut | null {
 	if (event.isComposing || event.altKey) return null;
-	if (!event.ctrlKey && !event.metaKey) return null;
+	if (isMac ? !event.metaKey : !event.ctrlKey && !event.metaKey) return null;
 	const key = event.key.toLowerCase();
 	if (!EDITING_SHORTCUT_KEYS.has(key)) return null;
 	if (event.shiftKey && key !== 'v' && key !== 'z') return null;
 	return key as TextEditingShortcut;
+}
+
+/** These use the focused native input and must never call preventDefault. */
+export function usesNativeZenEditing(shortcut: TextEditingShortcut): boolean {
+	return shortcut === 'z' || shortcut === 'y' || shortcut === 'v';
+}
+
+/** Confines Zen shortcuts to their focused input without cancelling its native editing action. */
+export function isolateZenEditingEvent(
+	event: { stopImmediatePropagation(): void; preventDefault(): void },
+	shortcut: TextEditingShortcut,
+): boolean {
+	event.stopImmediatePropagation();
+	if (usesNativeZenEditing(shortcut)) return true;
+	event.preventDefault();
+	return false;
+}
+
+export function shouldRefreshZenComposer<T>(
+	records: readonly { target: T }[],
+	slot: T,
+	isMeasurementNode: (target: T) => boolean,
+): boolean {
+	return records.some(({ target }) => target !== slot && !isMeasurementNode(target));
 }
