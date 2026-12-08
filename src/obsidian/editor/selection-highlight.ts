@@ -2,7 +2,6 @@ import { type Extension, RangeSetBuilder, StateEffect, StateField } from '@codem
 import { Decoration, type DecorationSet, EditorView } from '@codemirror/view';
 
 const HIGHLIGHT_KEY = 'antidian-selection';
-const HIGHLIGHT_ACTIVE_CLASS = 'antidian-selection-highlight-active';
 
 type CustomHighlightRegistry = {
 	delete: (name: string) => boolean;
@@ -45,121 +44,96 @@ export function getSelectionHighlightExtension(): Extension {
 	return selectionHighlightField;
 }
 
+interface PendingHighlight {
+	win: Window;
+	id: number;
+}
+const pendingHighlights = new Map<EditorView, PendingHighlight>();
+
+function cancelHighlightRetry(view: EditorView): void {
+	const pending = pendingHighlights.get(view);
+	if (!pending) return;
+	pending.win.cancelAnimationFrame(pending.id);
+	pendingHighlights.delete(view);
+}
+
+export function cancelHighlightRetriesForWindow(win?: Window): void {
+	for (const [view, pending] of pendingHighlights) {
+		if (!win || pending.win === win) cancelHighlightRetry(view);
+	}
+}
+
 function dispatchHighlightEffect(
-	editorView: EditorView,
-	buildEffects: () => StateEffect<unknown>[],
+	view: EditorView,
+	effect: StateEffect<unknown>,
+	retry: boolean,
 ): void {
-	const run = () => {
-		if (!editorView.dom.isConnected) return;
-		editorView.dispatch({ effects: buildEffects() });
-	};
 	try {
-		run();
+		view.dispatch({ effects: effect });
 	} catch {
-		// Focus/blur transitions inside CM6 can lock synchronous dispatch; retry next frame.
-		const win = editorView.dom.ownerDocument.defaultView ?? window;
-		win.requestAnimationFrame(() => {
-			try {
-				run();
-			} catch {
-				// Ignore if the EditorView has already been destroyed.
-			}
+		const win = view.dom.ownerDocument.defaultView;
+		if (!retry || !win) return;
+		const doc = view.state.doc;
+		const id = win.requestAnimationFrame(() => {
+			pendingHighlights.delete(view);
+			if (!view.dom.isConnected || view.state.field(selectionHighlightField, false) === undefined) return;
+			// The old offsets are no longer valid if the editor changed before this frame.
+			if (effect.is(showSelectionHighlightEffect) && doc !== view.state.doc) return;
+			dispatchHighlightEffect(view, effect, false);
 		});
+		pendingHighlights.set(view, { win, id });
 	}
 }
 
-/** Shows a persistent selection highlight mark inside a CM6 EditorView. */
-export function showEditorSelectionHighlight(
-	editorView: EditorView,
-	from: number,
-	to: number,
-): void {
-	if (from >= to || !editorView.dom.isConnected) return;
-	const installed = editorView.state.field(selectionHighlightField, false);
-	if (installed === undefined) {
-		// Install the StateField in its own transaction first so CM6 does not drop the mark effect.
-		dispatchHighlightEffect(editorView, () => [
-			StateEffect.appendConfig.of(selectionHighlightField),
-			showSelectionHighlightEffect.of({ from, to }),
-		]);
-		const win = editorView.dom.ownerDocument.defaultView ?? window;
-		win.requestAnimationFrame(() => {
-			if (!editorView.dom.isConnected) return;
-			const fieldAfter = editorView.state.field(selectionHighlightField, false);
-			if (fieldAfter && fieldAfter.size === 0) {
-				dispatchHighlightEffect(editorView, () => [
-					showSelectionHighlightEffect.of({ from, to }),
-				]);
-			}
-		});
-		return;
-	}
-	// Skip redundant dispatch if this exact span is already highlighted.
-	let alreadyHighlighted = false;
-	installed.between(0, editorView.state.doc.length, (rFrom, rTo) => {
-		if (rFrom === from && rTo === to) alreadyHighlighted = true;
+/** Shows a mark only in editors that already have the registered plugin extension. */
+export function showEditorSelectionHighlight(view: EditorView, from: number, to: number): void {
+	cancelHighlightRetry(view);
+	if (from >= to || !view.dom.isConnected) return;
+	const installed = view.state.field(selectionHighlightField, false);
+	if (installed === undefined) return;
+	let sameRange = false;
+	installed.between(0, view.state.doc.length, (start, end) => {
+		if (start === from && end === to) sameRange = true;
 	});
-	if (alreadyHighlighted) return;
-
-	dispatchHighlightEffect(editorView, () => [
-		showSelectionHighlightEffect.of({ from, to }),
-	]);
+	if (!sameRange) dispatchHighlightEffect(view, showSelectionHighlightEffect.of({ from, to }), true);
 }
 
-/** Clears the persistent CM6 selection highlight mark. */
-export function hideEditorSelectionHighlight(editorView: EditorView): void {
-	try {
-		const installed = editorView.state.field(selectionHighlightField, false);
-		if (installed && installed.size > 0) {
-			dispatchHighlightEffect(editorView, () => [
-				hideSelectionHighlightEffect.of(null),
-			]);
-		}
-	} catch {
-		// Ignore if the EditorView has already been destroyed.
-	}
+/** Clears the mark, invalidating even callbacks that have not run yet. */
+export function hideEditorSelectionHighlight(view: EditorView, retry = true): void {
+	cancelHighlightRetry(view);
+	if (!view.dom.isConnected) return;
+	const installed = view.state.field(selectionHighlightField, false);
+	if (installed?.size) dispatchHighlightEffect(view, hideSelectionHighlightEffect.of(null), retry);
 }
 
-let activeHighlightBody: HTMLElement | null = null;
+let activeDomRegistry: CustomHighlightRegistry | null = null;
 
-function getCssHighlights(): CustomHighlightRegistry | null {
-	if (typeof CSS === 'undefined') return null;
-	return (CSS as unknown as { highlights?: CustomHighlightRegistry }).highlights ?? null;
-}
-
-/** Shows a CSS Custom Highlight for Reading View DOM ranges when unfocused. */
+/** Reading-view ranges use the CSS registry belonging to the note's actual window. */
 export function showDomSelectionHighlight(ranges: Range[]): void {
-	const valid = ranges.filter((r) => r.startContainer.isConnected);
-	if (valid.length === 0) {
+	const doc = ranges[0]?.startContainer.ownerDocument;
+	const win = doc?.defaultView as (Window & {
+		CSS?: { highlights?: CustomHighlightRegistry };
+		Highlight?: CustomHighlightConstructor;
+	}) | null | undefined;
+	const registry = win?.CSS?.highlights;
+	const Highlight = win?.Highlight;
+	const valid = ranges.filter((range) => range.startContainer.isConnected &&
+		range.endContainer.isConnected && range.startContainer.ownerDocument === doc &&
+		range.endContainer.ownerDocument === doc);
+	if (!registry || !Highlight || !valid.length) {
 		hideDomSelectionHighlight();
 		return;
 	}
-	const highlights = getCssHighlights();
-	const doc = valid[0]?.startContainer.ownerDocument;
-	const win = doc?.defaultView as unknown as { Highlight?: CustomHighlightConstructor } | null;
-	const HighlightCtor =
-		win?.Highlight ??
-		(typeof window !== 'undefined'
-			? (window as unknown as { Highlight?: CustomHighlightConstructor }).Highlight
-			: undefined);
-	if (!highlights || !HighlightCtor) return;
-
+	if (activeDomRegistry !== registry) hideDomSelectionHighlight();
 	try {
-		highlights.set(HIGHLIGHT_KEY, new HighlightCtor(...valid));
-		const body = doc?.body ?? null;
-		if (activeHighlightBody && activeHighlightBody !== body) {
-			activeHighlightBody.removeClass(HIGHLIGHT_ACTIVE_CLASS);
-		}
-		activeHighlightBody = body;
-		activeHighlightBody?.addClass(HIGHLIGHT_ACTIVE_CLASS);
+		registry.set(HIGHLIGHT_KEY, new Highlight(...valid));
+		activeDomRegistry = registry;
 	} catch {
-		// Ignore unsupported custom highlight environments.
+		hideDomSelectionHighlight();
 	}
 }
 
-/** Clears any active Reading View CSS Custom Highlight. */
 export function hideDomSelectionHighlight(): void {
-	getCssHighlights()?.delete(HIGHLIGHT_KEY);
-	activeHighlightBody?.removeClass(HIGHLIGHT_ACTIVE_CLASS);
-	activeHighlightBody = null;
+	activeDomRegistry?.delete(HIGHLIGHT_KEY);
+	activeDomRegistry = null;
 }

@@ -5,13 +5,6 @@ export interface CanvasSelectionContext {
 	nodeSummaries?: string[];
 }
 
-export interface BrowserSelectionContext {
-	text: string;
-	url?: string;
-	title?: string;
-	source?: string;
-}
-
 export interface ActiveContext {
 	activeFile?: string;
 	selection?: string;
@@ -22,7 +15,6 @@ export interface ActiveContext {
 	/** Other notes open in tabs (only when the user turned this on); their outlines are sent, not their text. */
 	openFiles?: string[];
 	canvasSelection?: CanvasSelectionContext;
-	browserSelection?: BrowserSelectionContext;
 }
 
 export interface ContextReference {

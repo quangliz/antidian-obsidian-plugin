@@ -62,6 +62,7 @@ import {
 import type { StoredTurnTrace } from '../../core/types/sessions';
 import { PromptBarView, type SelectionSnippet } from './prompt-bar-view';
 import { TurnQueueManager, type QueuedTurnPayload } from '../../core/context/turn-queue';
+import { resolveVisibleSelections, type VisibleSelectionContext } from '../../core/context/selection';
 import { ResponseQuotePopover } from './response-quote-popover';
 import { SignInView } from './sign-in-view';
 import { ElicitationCardView } from './elicitation-card-view';
@@ -286,7 +287,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			},
 		);
 
-		this.registerDomEvent(document, 'click', (evt: MouseEvent) => {
+		this.registerDomEvent(this.contentEl.ownerDocument, 'click', (evt: MouseEvent) => {
 			const target = evt.target as HTMLElement;
 			if (
 				this.modelMenuController.isOpen() &&
@@ -1071,7 +1072,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	}
 
 	private queuePrompt(item: QueuedTurnPayload): void {
-		this.promptBar?.setQueuedPrompt(this.turnQueue.enqueue(item));
+		this.promptBar?.setQueuedPrompt(this.turnQueue.enqueue({ ...item, visibleSelections: this.promptBar.getVisibleSelections() }));
 	}
 
 	private clearQueuedPrompt(): void {
@@ -1133,29 +1134,20 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.signInView?.render();
 	}
 
-	private buildTurnActiveContext(): ActiveContext {
+	private buildTurnActiveContext(queuedSelections?: VisibleSelectionContext): ActiveContext {
 		const raw = this.contextService.getActiveContext();
 		const includeNote = this.promptBar?.isContextIncluded() ?? true;
-		const includeSelection = this.promptBar?.isSelectionContextIncluded() ?? true;
-		const includeCanvas = this.promptBar?.isCanvasContextIncluded() ?? true;
-		const includeBrowser = this.promptBar?.isBrowserContextIncluded() ?? true;
+		let selections = resolveVisibleSelections(raw, this.promptBar?.getVisibleSelections() ?? {});
+		if (queuedSelections) {
+			selections = resolveVisibleSelections({
+				activeFile: raw.activeFile,
+				selection: selections.selection,
+				canvasSelection: selections.canvasSelection,
+			}, queuedSelections);
+		}
 		return {
-			...(includeNote
-				? {
-						activeFile: raw.activeFile,
-						cursor: raw.cursor,
-						openFiles: raw.openFiles,
-					}
-				: {}),
-			...(includeSelection && raw.selection
-				? { selection: raw.selection }
-				: {}),
-			...(includeCanvas && raw.canvasSelection
-				? { canvasSelection: raw.canvasSelection }
-				: {}),
-			...(includeBrowser && raw.browserSelection
-				? { browserSelection: raw.browserSelection }
-				: {}),
+			...(includeNote ? { activeFile: raw.activeFile, cursor: raw.cursor, openFiles: raw.openFiles } : {}),
+			...selections,
 		};
 	}
 
@@ -1163,6 +1155,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		text: string,
 		mediaToSend: MediaInput[],
 		chips: PromptChip[] = [],
+		queuedSelections?: VisibleSelectionContext,
 	): Promise<void> {
 		if (!this.messagesEl || this.isRunning) {
 			return;
@@ -1325,7 +1318,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		};
 
 		try {
-			const activeCtx = this.buildTurnActiveContext();
+			const activeCtx = this.buildTurnActiveContext(queuedSelections);
 			renderSourcePath = activeCtx.activeFile ?? '';
 			const result = await this.agent.run(
 				text,
@@ -1524,7 +1517,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				if (turnCompleted) {
 					const next = this.turnQueue.take();
 					this.promptBar.setQueuedPrompt(null);
-					if (next) void this.handleSend(next.text, next.media, next.chips);
+					if (next) void this.handleSend(next.text, next.media, next.chips, next.visibleSelections ?? {});
 				} else {
 					// After a stop or an error, hand the queued message back instead of sending it.
 					this.restoreQueuedToComposer();

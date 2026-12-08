@@ -1,3 +1,4 @@
+import { canvasSelectionKey } from './selection';
 import type { ActiveContext, ContextReference } from '../types/context';
 import type { NoteOutline, VaultService } from '../types/vault';
 import type { HarnessPermissionMode } from '../tools';
@@ -46,7 +47,6 @@ export class ContextCompiler {
 	/** Open tabs last described, as a key; undefined when none were. */
 	private lastOpenFiles: string | undefined;
 	private lastCanvasSelectionKey: string | undefined;
-	private lastBrowserSelectionKey: string | undefined;
 	private pendingForkTurns: ForkedTurn[] | null = null;
 
 	constructor(options: ContextCompilerOptions = {}) {
@@ -58,7 +58,6 @@ export class ContextCompiler {
 		this.lastSelection = undefined;
 		this.lastOpenFiles = undefined;
 		this.lastCanvasSelectionKey = undefined;
-		this.lastBrowserSelectionKey = undefined;
 		this.pendingForkTurns = null;
 	}
 
@@ -86,7 +85,6 @@ export class ContextCompiler {
 			this.lastSelection = undefined;
 			this.lastOpenFiles = undefined;
 			this.lastCanvasSelectionKey = undefined;
-			this.lastBrowserSelectionKey = undefined;
 			return { contextRefs: [] };
 		}
 
@@ -178,10 +176,7 @@ export class ContextCompiler {
 
 		// 5. Canvas selection (deduplicated)
 		const canvasSel = context?.canvasSelection;
-		const canvasKey =
-			canvasSel && canvasSel.nodeIds.length > 0
-				? `${canvasSel.canvasPath}::${canvasSel.nodeIds.join(',')}`
-				: undefined;
+		const canvasKey = canvasSelectionKey(canvasSel);
 		if (canvasSel && canvasKey && canvasKey !== this.lastCanvasSelectionKey) {
 			const lines =
 				canvasSel.nodeSummaries && canvasSel.nodeSummaries.length > 0
@@ -197,26 +192,6 @@ export class ContextCompiler {
 			});
 		}
 		this.lastCanvasSelectionKey = canvasKey;
-
-		// 6. Browser / Webview selection (deduplicated)
-		const browserSel = context?.browserSelection;
-		const browserText = browserSel?.text.trim() ?? '';
-		const browserKey = browserText
-			? `${browserSel?.url ?? ''}::${browserSel?.title ?? ''}::${browserText}`
-			: undefined;
-		if (browserSel && browserKey && browserKey !== this.lastBrowserSelectionKey) {
-			const headerParts: string[] = [];
-			if (browserSel.title) headerParts.push(browserSel.title);
-			if (browserSel.url) headerParts.push(browserSel.url);
-			const meta = headerParts.length > 0 ? ` (${headerParts.join(' — ')})` : '';
-			blocks.push(`[Selected Text in Browser${meta}:\n${browserText}\n]`);
-			contextRefs.push({
-				path: browserSel.url || browserSel.title || 'Browser',
-				reason: 'Browser selection',
-				snippet: browserText.length > 200 ? `${browserText.slice(0, 200)}…` : browserText,
-			});
-		}
-		this.lastBrowserSelectionKey = browserKey;
 
 		return {
 			context: blocks.length > 0 ? blocks.join('\n\n') : undefined,

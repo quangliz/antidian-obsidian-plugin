@@ -1,16 +1,15 @@
-import { EditorView } from '@codemirror/view';
-import { App, ItemView, MarkdownView, type WorkspaceLeaf } from 'obsidian';
+import type { EditorView } from '@codemirror/view';
+import { MarkdownView, WorkspaceWindow, type App, type ItemView, type WorkspaceLeaf } from 'obsidian';
+import type { ActiveContext, CanvasSelectionContext, ContextService } from '../../core/types/context';
 import {
-	ActiveContext,
-	type BrowserSelectionContext,
-	type CanvasSelectionContext,
-	ContextService,
-} from '../../core/types/context';
-import {
+	buildCanvasSelection,
+	canvasSelectionKey,
 	type CachedEditorSelection,
+	type CanvasNodeSnapshot,
 	resolveNextEditorSelection,
 } from '../../core/context/selection';
 import {
+	cancelHighlightRetriesForWindow,
 	hideDomSelectionHighlight,
 	hideEditorSelectionHighlight,
 	showDomSelectionHighlight,
@@ -18,37 +17,25 @@ import {
 } from '../editor/selection-highlight';
 import { ObsidianEditorAdapter } from './editor';
 
-type VisualSelectionRange = {
-	editorView?: EditorView;
-	from?: number;
-	to?: number;
-	domRanges?: Range[];
-};
+type VisualSelection =
+	| { editorView: EditorView; from: number; to: number }
+	| { domRanges: Range[] };
 
-type CanvasSelectionNode = {
+type CanvasCardData = {
 	id?: unknown;
 	text?: unknown;
-	file?: { path?: unknown };
+	file?: unknown;
 	label?: unknown;
 	url?: unknown;
 };
-
-type CanvasViewLike = ItemView & {
-	canvas?: { selection?: Set<CanvasSelectionNode> };
+type CanvasNode = CanvasCardData & { getData?: () => CanvasCardData };
+type CanvasView = ItemView & {
+	canvas?: { selection?: Set<CanvasNode> };
 	file?: { path?: unknown };
 };
 
-type BrowserLikeWebview = HTMLElement & {
-	executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>;
-	getURL?: () => string;
-	getTitle?: () => string;
-};
-
-const MAX_CANVAS_NODES = 20;
-const MAX_CANVAS_NODE_SUMMARY_CHARS = 180;
-const MAX_BROWSER_SELECTION_CHARS = 4000;
-const SELECTION_POLL_MS = 450;
-const SELECTION_HANDOFF_GRACE_MS = 1500;
+const CANVAS_REFRESH_MS = 450;
+const HANDOFF_GRACE_MS = 1500;
 const ANTIDIAN_FOCUS_SELECTOR =
 	'.antidian-sidebar-container, .antidian-zen, .antidian-session-drawer, .antidian-usage-popup';
 
@@ -57,19 +44,25 @@ export interface WorkspaceAdapterOptions {
 	includeOpenTabs?: () => boolean;
 }
 
+interface DocumentBinding {
+	schedule: () => void;
+	dispose: () => void;
+}
+
 export class ObsidianWorkspaceAdapter implements ContextService {
-	private app: App;
-	private includeOpenTabs: () => boolean;
-	private listeners: Set<(context: ActiveContext) => void> = new Set();
-	private cleanups: (() => void)[] = [];
-	private lastContentLeaf: WorkspaceLeaf | null = null;
+	private readonly app: App;
+	private readonly includeOpenTabs: () => boolean;
+	private readonly listeners = new Set<(context: ActiveContext) => void>();
+	private readonly cleanups: (() => void)[] = [];
+	private readonly documents = new Map<Document, DocumentBinding>();
+	private contentLeaf: WorkspaceLeaf | null = null;
+	private selectionView: MarkdownView | null = null;
 	private cachedEditorSelection: CachedEditorSelection | undefined;
-	private cachedVisualSelection: VisualSelectionRange | undefined;
+	private cachedVisualSelection: VisualSelection | undefined;
 	private cachedCanvasSelection: CanvasSelectionContext | undefined;
-	private cachedBrowserSelection: BrowserSelectionContext | undefined;
-	private handoffGraceUntil = 0;
-	private pollTimer: number | null = null;
-	private pollGeneration = 0;
+	private handoffUntil = 0;
+	private canvasTimer: number | null = null;
+	private destroyed = false;
 
 	constructor(app: App, options: WorkspaceAdapterOptions = {}) {
 		this.app = app;
@@ -78,510 +71,291 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 	}
 
 	getActiveContext(): ActiveContext {
-		this.updateEditorSelectionSync();
-		const activeFile = this.app.workspace.getActiveFile();
-		const markdownView = this.getActiveMarkdownView();
-		const editor = markdownView?.editor;
-		const resolvedPath = activeFile?.path ?? markdownView?.file?.path;
-
-		return {
-			activeFile: resolvedPath,
-			selection: this.cachedEditorSelection?.text,
-			cursor: ObsidianEditorAdapter.getCursor(editor),
-			openFiles: this.includeOpenTabs() ? this.getOpenNotePaths(resolvedPath) : undefined,
-			canvasSelection: this.cachedCanvasSelection,
-			browserSelection: this.cachedBrowserSelection,
-		};
-	}
-
-	private getActiveMarkdownView(): MarkdownView | null {
-		const active = this.app.workspace.getActiveViewOfType(MarkdownView);
-		if (active) return active;
-		const recent = this.resolveContentLeaf()?.view;
-		return recent instanceof MarkdownView ? recent : null;
-	}
-
-	/** Notes open in the main area's tabs, including ones not loaded since startup. */
-	private getOpenNotePaths(activePath?: string): string[] {
-		const paths = new Set<string>();
-		this.app.workspace.iterateRootLeaves((leaf) => {
-			const state = leaf.getViewState();
-			const file: unknown = state.state?.file;
-			if (state.type === 'markdown' && typeof file === 'string' && file !== activePath) {
-				paths.add(file);
-			}
-		});
-		return [...paths];
+		if (this.destroyed) return {};
+		return this.refreshContext().context;
 	}
 
 	onContextChange(callback: (context: ActiveContext) => void): () => void {
+		if (this.destroyed) return () => {};
 		this.listeners.add(callback);
 		callback(this.getActiveContext());
 		return () => {
 			this.listeners.delete(callback);
+			if (this.listeners.size === 0) this.stopCanvasRefresh();
 		};
 	}
 
-	private notify(): void {
-		const context = this.getActiveContext();
-		for (const listener of this.listeners) {
-			listener(context);
-		}
+	private get hostWindow(): Window | null {
+		return this.app.workspace.containerEl.ownerDocument.defaultView;
 	}
 
-	private initListeners(): void {
-		const update = () => {
-			this.updateEditorSelectionSync();
-			this.updateCanvasSelectionSync();
-			void this.pollBrowserSelection();
-			this.notify();
-		};
-
-		const leafRef = this.app.workspace.on('active-leaf-change', (leaf) => {
-			if (leaf && (leaf.view?.getViewType?.() ?? '') !== 'antidian-sidebar') {
-				this.lastContentLeaf = leaf;
-			}
-			update();
-		});
-		const fileRef = this.app.workspace.on('file-open', update);
-		const editorRef = this.app.workspace.on('editor-change', update);
-		const layoutRef = this.app.workspace.on('layout-change', update);
-
-		let highlightFrameId: number | null = null;
-		const scheduleHighlightSync = () => {
-			this.syncSelectionVisualHighlight();
-			if (highlightFrameId !== null) window.cancelAnimationFrame(highlightFrameId);
-			highlightFrameId = window.requestAnimationFrame(() => {
-				highlightFrameId = null;
-				this.syncSelectionVisualHighlight();
-			});
-		};
-
-		const onSelectionChange = () => {
-			update();
-		};
-		const onFocusChange = () => {
-			scheduleHighlightSync();
-		};
-		const onPointerDown = (evt: PointerEvent) => {
-			const target = evt.target as Element | null;
-			if (target?.closest?.(ANTIDIAN_FOCUS_SELECTOR)) {
-				this.handoffGraceUntil = Date.now() + SELECTION_HANDOFF_GRACE_MS;
-			} else {
-				this.handoffGraceUntil = 0;
-			}
-			scheduleHighlightSync();
-		};
-
-		document.addEventListener('selectionchange', onSelectionChange);
-		document.addEventListener('focusin', onFocusChange, true);
-		document.addEventListener('focusout', onFocusChange, true);
-		document.addEventListener('pointerdown', onPointerDown, true);
-		this.pollTimer = window.setInterval(() => {
-			this.pollExternalSelections();
-		}, SELECTION_POLL_MS);
-
-		this.cleanups.push(
-			() => this.app.workspace.offref(leafRef),
-			() => this.app.workspace.offref(fileRef),
-			() => this.app.workspace.offref(editorRef),
-			() => this.app.workspace.offref(layoutRef),
-			() => document.removeEventListener('selectionchange', onSelectionChange),
-			() => document.removeEventListener('focusin', onFocusChange, true),
-			() => document.removeEventListener('focusout', onFocusChange, true),
-			() => document.removeEventListener('pointerdown', onPointerDown, true),
-			() => {
-				if (highlightFrameId !== null) {
-					window.cancelAnimationFrame(highlightFrameId);
-					highlightFrameId = null;
-				}
-			},
-		);
-	}
-
-	private pollExternalSelections(): void {
-		if (this.listeners.size === 0) return;
-		const editorChanged = this.updateEditorSelectionSync();
-		this.syncSelectionVisualHighlight();
-		const leaf = this.getCandidateContentLeaf();
-		const view = leaf?.view as (ItemView & { containerEl?: HTMLElement }) | undefined;
-		const viewType = view?.getViewType?.() ?? '';
-		const needsCanvas = viewType === 'canvas' || Boolean(this.cachedCanvasSelection);
-		const needsBrowser =
-			Boolean(view?.containerEl && this.isBrowserLikeView(viewType, view.containerEl)) ||
-			Boolean(this.cachedBrowserSelection);
-		const canvasChanged = needsCanvas && this.updateCanvasSelectionSync();
-		if (editorChanged || canvasChanged) {
-			this.notify();
-		}
-		if (needsBrowser) {
-			void this.pollBrowserSelection();
-		}
+	private isContentLeaf(leaf: WorkspaceLeaf): boolean {
+		if (leaf.view.getViewType() === 'antidian-sidebar') return false;
+		const root = leaf.getRoot();
+		return root === this.app.workspace.rootSplit || root instanceof WorkspaceWindow;
 	}
 
 	private resolveContentLeaf(): WorkspaceLeaf | null {
-		const recent = this.app.workspace.getMostRecentLeaf?.();
-		if (recent && (recent.view?.getViewType?.() ?? '') !== 'antidian-sidebar') {
-			return recent;
+		if (this.contentLeaf?.view.containerEl.isConnected && this.isContentLeaf(this.contentLeaf)) {
+			return this.contentLeaf;
 		}
-		const rootSplit = (this.app.workspace as { rootSplit?: unknown }).rootSplit;
-		if (rootSplit) {
-			const rootRecent = (
-				this.app.workspace as { getMostRecentLeaf?: (root?: unknown) => WorkspaceLeaf | null }
-			).getMostRecentLeaf?.(rootSplit);
-			if (rootRecent && (rootRecent.view?.getViewType?.() ?? '') !== 'antidian-sidebar') {
-				return rootRecent;
-			}
-		}
-		if (
-			this.lastContentLeaf &&
-			(this.lastContentLeaf.view?.getViewType?.() ?? '') !== 'antidian-sidebar' &&
-			this.lastContentLeaf.view?.containerEl?.isConnected !== false
-		) {
-			return this.lastContentLeaf;
-		}
-		return null;
+		const recent = this.app.workspace.getMostRecentLeaf();
+		this.contentLeaf = recent && this.isContentLeaf(recent) ? recent : null;
+		return this.contentLeaf;
 	}
 
-	private getCandidateContentLeaf(): WorkspaceLeaf | null {
-		return this.resolveContentLeaf();
+	private refreshContext(): { context: ActiveContext; selectionChanged: boolean } {
+		const leaf = this.resolveContentLeaf();
+		const view = leaf?.view;
+		const markdown = view instanceof MarkdownView ? view : null;
+		const path = markdown?.file?.path;
+		const editorChanged = this.updateEditorSelection(markdown);
+		const canvas = view?.getViewType() === 'canvas' ? view as CanvasView : undefined;
+		const nextCanvas = this.readCanvasSelection(canvas);
+		const canvasChanged = canvasSelectionKey(this.cachedCanvasSelection) !== canvasSelectionKey(nextCanvas);
+		this.cachedCanvasSelection = nextCanvas;
+		this.syncCanvasRefresh(Boolean(canvas));
+		return {
+			context: {
+				activeFile: path,
+				selection: this.cachedEditorSelection?.text,
+				cursor: ObsidianEditorAdapter.getCursor(markdown?.editor),
+				openFiles: this.includeOpenTabs() ? this.getOpenNotePaths(path) : undefined,
+				canvasSelection: nextCanvas,
+			},
+			selectionChanged: editorChanged || canvasChanged,
+		};
 	}
 
-	private extractMarkdownSelectionDetails(view: MarkdownView): {
-		text: string;
-		visual: VisualSelectionRange;
-	} | null {
-		const isPreview = view.getMode?.() === 'preview';
-		if (!isPreview) {
-			const cmSel = ObsidianEditorAdapter.getSelection(view.editor);
-			if (cmSel && cmSel.trim().length > 0) {
-				const cm = (view.editor as unknown as { cm?: EditorView }).cm;
-				const main = cm?.state.selection.main;
-				const visual: VisualSelectionRange =
-					cm && main && main.from < main.to
-						? { editorView: cm, from: main.from, to: main.to }
-						: {};
-				return { text: cmSel, visual };
-			}
-		}
+	private notify(onlyWhenSelectionChanges = false): void {
+		if (this.destroyed) return;
+		const { context, selectionChanged } = this.refreshContext();
+		if (onlyWhenSelectionChanges && !selectionChanged) return;
+		for (const listener of this.listeners) listener(context);
+	}
 
-		// Reading View (or embedded blocks when editor DOM holds the selection)
-		if (isPreview || !this.isAntidianFocused()) {
-			const containerEl = view.containerEl;
-			const docSel = containerEl?.ownerDocument?.getSelection?.();
-			if (docSel && docSel.rangeCount > 0 && !docSel.isCollapsed) {
-				const anchorInView = Boolean(docSel.anchorNode && containerEl.contains(docSel.anchorNode));
-				const focusInView = Boolean(docSel.focusNode && containerEl.contains(docSel.focusNode));
-				if (anchorInView || focusInView) {
-					const text = docSel.toString();
-					if (text.trim().length > 0) {
-						const domRanges: Range[] = [];
-						for (let i = 0; i < docSel.rangeCount; i++) {
-							domRanges.push(docSel.getRangeAt(i).cloneRange());
-						}
-						return { text, visual: { domRanges } };
-					}
+	private getOpenNotePaths(activePath?: string): string[] {
+		const paths = new Set<string>();
+		this.app.workspace.iterateRootLeaves((leaf) => {
+			const view = leaf.getViewState();
+			const file: unknown = view.state?.file;
+			if (view.type === 'markdown' && typeof file === 'string' && file !== activePath) paths.add(file);
+		});
+		return [...paths];
+	}
+
+	private initListeners(): void {
+		const workspace = this.app.workspace;
+		const bindExistingDocuments = () => {
+			this.bindDocument(workspace.containerEl.ownerDocument);
+			workspace.iterateAllLeaves((leaf) => this.bindDocument(leaf.view.containerEl.ownerDocument));
+		};
+		const refs = [
+			workspace.on('active-leaf-change', (leaf) => {
+				if (leaf && this.isContentLeaf(leaf) && leaf !== this.contentLeaf) {
+					this.handoffUntil = 0;
+					this.contentLeaf = leaf;
 				}
+				this.notify();
+			}),
+			workspace.on('file-open', () => this.notify()),
+			workspace.on('editor-change', (editor) => {
+				if (editor === this.selectionView?.editor) this.clearEditorSelection();
+				this.notify();
+			}),
+			workspace.on('layout-change', () => { bindExistingDocuments(); this.notify(); }),
+			workspace.on('window-open', (_root, win) => this.bindDocument(win.document)),
+			workspace.on('window-close', (_root, win) => this.unbindWindow(win)),
+		];
+		for (const ref of refs) this.cleanups.push(() => workspace.offref(ref));
+		bindExistingDocuments();
+	}
+
+	private bindDocument(doc: Document): void {
+		if (this.destroyed || this.documents.has(doc)) return;
+		const win = doc.defaultView;
+		if (!win) return;
+		let frame: number | null = null;
+		const schedule = () => {
+			if (frame !== null) return;
+			frame = win.requestAnimationFrame(() => {
+				frame = null;
+				this.notify();
+			});
+		};
+		const pointerDown = (event: PointerEvent) => {
+			const target = event.target as Element | null;
+			this.handoffUntil = target?.closest?.(ANTIDIAN_FOCUS_SELECTOR)
+				? Date.now() + HANDOFF_GRACE_MS : 0;
+			schedule();
+		};
+		doc.addEventListener('pointerdown', pointerDown, true);
+		doc.addEventListener('pointerup', schedule);
+		doc.addEventListener('selectionchange', schedule);
+		doc.addEventListener('focusin', schedule);
+		doc.addEventListener('focusout', schedule);
+		doc.addEventListener('input', schedule);
+		doc.addEventListener('keyup', schedule);
+		win.addEventListener('focus', schedule);
+		this.documents.set(doc, {
+			schedule,
+			dispose: () => {
+				if (frame !== null) win.cancelAnimationFrame(frame);
+				doc.removeEventListener('pointerdown', pointerDown, true);
+				doc.removeEventListener('pointerup', schedule);
+				doc.removeEventListener('selectionchange', schedule);
+				doc.removeEventListener('focusin', schedule);
+				doc.removeEventListener('focusout', schedule);
+				doc.removeEventListener('input', schedule);
+				doc.removeEventListener('keyup', schedule);
+				win.removeEventListener('focus', schedule);
+			},
+		});
+	}
+
+	private unbindWindow(win: Window): void {
+		cancelHighlightRetriesForWindow(win);
+		for (const [doc, binding] of this.documents) {
+			if (doc.defaultView !== win && doc !== win.document) continue;
+			binding.dispose();
+			this.documents.delete(doc);
+			if (this.selectionView?.containerEl.ownerDocument === doc) this.clearEditorSelection(false);
+			if (this.contentLeaf?.view.containerEl.ownerDocument === doc) {
+				this.contentLeaf = null;
+				this.cachedCanvasSelection = undefined;
+				this.stopCanvasRefresh();
 			}
 		}
-		return null;
+		this.handoffUntil = 0;
+		const main = this.app.workspace.containerEl.ownerDocument;
+		this.documents.get(main)?.schedule();
 	}
 
-	private clearSelectionVisualHighlight(target = this.cachedVisualSelection): void {
-		if (target?.editorView) {
-			hideEditorSelectionHighlight(target.editorView);
-		}
-		hideDomSelectionHighlight();
-	}
-
-	private syncSelectionVisualHighlight(): void {
-		const visual = this.cachedVisualSelection;
-		if (!visual || !this.cachedEditorSelection) {
-			this.clearSelectionVisualHighlight();
+	private syncCanvasRefresh(hasCanvas: boolean): void {
+		if (!hasCanvas || this.listeners.size === 0) {
+			this.stopCanvasRefresh();
 			return;
 		}
-		if (visual.editorView && visual.from !== undefined && visual.to !== undefined) {
-			const doc = visual.editorView.dom.ownerDocument ?? document;
-			const activeEl = doc.activeElement as Node | null;
-			const editorFocused = Boolean(
-				visual.editorView.hasFocus ||
-				(activeEl && visual.editorView.dom.contains(activeEl)),
-			);
-			if (editorFocused && !this.isAntidianFocused()) {
-				hideEditorSelectionHighlight(visual.editorView);
-			} else {
-				showEditorSelectionHighlight(visual.editorView, visual.from, visual.to);
-			}
-			return;
-		}
-		if (visual.domRanges && visual.domRanges.length > 0) {
-			if (this.isAntidianFocused() || Date.now() <= this.handoffGraceUntil) {
-				showDomSelectionHighlight(visual.domRanges);
-			} else {
-				hideDomSelectionHighlight();
-			}
-		}
+		if (this.canvasTimer !== null) return;
+		// Canvas has no public selection-change event. Poll only the selected local cards
+		// in the current Canvas, while a composer is present; never poll guest webpages.
+		this.canvasTimer = this.hostWindow?.setInterval(() => this.notify(true), CANVAS_REFRESH_MS) ?? null;
 	}
 
-	private updateEditorSelectionSync(): boolean {
-		const markdownView = this.getActiveMarkdownView();
-		const isMarkdownTarget = Boolean(markdownView);
-		const liveFilePath = markdownView?.file?.path;
-		const details = markdownView ? this.extractMarkdownSelectionDetails(markdownView) : null;
-		const liveSelection = details?.text;
-		const preserveOnBlur =
-			this.isAntidianFocused() || Date.now() <= this.handoffGraceUntil;
+	private stopCanvasRefresh(): void {
+		if (this.canvasTimer !== null) this.hostWindow?.clearInterval(this.canvasTimer);
+		this.canvasTimer = null;
+	}
 
+	private readCanvasSelection(view?: CanvasView): CanvasSelectionContext | undefined {
+		const canvasPath = view?.file?.path;
+		if (typeof canvasPath !== 'string' || !view?.canvas?.selection) return;
+		function* snapshots(nodes: Iterable<CanvasNode>): Iterable<CanvasNodeSnapshot> {
+			for (const node of nodes) {
+				const data = node.getData?.() ?? node;
+				const file = data.file ?? node.file;
+				yield {
+					id: data.id ?? node.id,
+					text: data.text ?? node.text,
+					filePath: typeof file === 'string' ? file : (file as { path?: unknown } | undefined)?.path,
+					label: data.label ?? node.label,
+					isLink: typeof (data.url ?? node.url) === 'string',
+				};
+			}
+		}
+		return buildCanvasSelection(canvasPath, snapshots(view.canvas.selection));
+	}
+
+	private isHandoff(): boolean {
+		const focused = typeof activeDocument !== 'undefined' ? activeDocument.activeElement : null;
+		return Boolean(focused?.closest(ANTIDIAN_FOCUS_SELECTOR)) || Date.now() <= this.handoffUntil;
+	}
+
+	private extractMarkdownSelection(view: MarkdownView, handoff: boolean): {
+		text: string;
+		visual?: VisualSelection;
+	} | null {
+		const preview = view.getMode() === 'preview';
+		if (!preview) {
+			const text = ObsidianEditorAdapter.getSelection(view.editor);
+			if (text?.trim()) {
+				const cm = (view.editor as unknown as { cm?: EditorView }).cm;
+				const range = cm?.state.selection.main;
+				return { text, visual: cm && range && range.from < range.to
+					? { editorView: cm, from: range.from, to: range.to }
+					: undefined };
+			}
+		}
+		if (!preview && handoff) return null;
+
+		const container = view.containerEl;
+		const selection = container.ownerDocument.getSelection();
+		if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+		const ranges: Range[] = [];
+		for (let i = 0; i < selection.rangeCount; i++) {
+			const range = selection.getRangeAt(i);
+			// Both ends must stay inside this note; never pick up adjacent UI text.
+			if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) return null;
+			ranges.push(range.cloneRange());
+		}
+		const text = selection.toString();
+		return text.trim() ? { text, visual: { domRanges: ranges } } : null;
+	}
+
+	private updateEditorSelection(view: MarkdownView | null): boolean {
+		const previous = this.cachedEditorSelection;
+		if (view !== this.selectionView) this.clearEditorSelection();
+		this.selectionView = view;
+		const handoff = this.isHandoff();
+		const details = view ? this.extractMarkdownSelection(view, handoff) : null;
 		const next = resolveNextEditorSelection({
 			cached: this.cachedEditorSelection,
-			liveSelection,
-			liveFilePath,
-			isMarkdownTarget,
-			preserveOnBlur,
+			liveSelection: details?.text,
+			liveFilePath: view?.file?.path,
+			isMarkdownTarget: Boolean(view),
+			preserveOnBlur: handoff,
 		});
-
-		const visualChanged =
-			Boolean(details) &&
-			(this.cachedVisualSelection?.editorView !== details?.visual.editorView ||
-				this.cachedVisualSelection?.from !== details?.visual.from ||
-				this.cachedVisualSelection?.to !== details?.visual.to);
-
-		if (details && next) {
-			if (
-				this.cachedVisualSelection?.editorView &&
-				this.cachedVisualSelection.editorView !== details.visual.editorView
-			) {
-				hideEditorSelectionHighlight(this.cachedVisualSelection.editorView);
+		if (details || !next) {
+			const old = this.cachedVisualSelection;
+			const visual = details?.visual;
+			if (old && 'editorView' in old && (!visual || !('editorView' in visual) || old.editorView !== visual.editorView)) {
+				hideEditorSelectionHighlight(old.editorView);
 			}
-			this.cachedVisualSelection = details.visual;
-		} else if (!next) {
-			this.clearSelectionVisualHighlight();
-			this.cachedVisualSelection = undefined;
+			this.cachedVisualSelection = visual;
 		}
-
-		const textChanged =
-			this.cachedEditorSelection?.filePath !== next?.filePath ||
-			this.cachedEditorSelection?.text !== next?.text;
-
 		this.cachedEditorSelection = next;
-		if (textChanged || visualChanged) {
-			this.syncSelectionVisualHighlight();
-		}
-		return textChanged;
+		const visual = this.cachedVisualSelection;
+		if (visual && 'editorView' in visual) {
+			hideDomSelectionHighlight();
+			if (handoff && !visual.editorView.hasFocus) {
+				showEditorSelectionHighlight(visual.editorView, visual.from, visual.to);
+			} else hideEditorSelectionHighlight(visual.editorView);
+		} else if (visual && handoff) {
+			showDomSelectionHighlight(visual.domRanges);
+		} else hideDomSelectionHighlight();
+		return previous?.filePath !== next?.filePath || previous?.text !== next?.text;
 	}
 
-	private updateCanvasSelectionSync(): boolean {
-		const leaf = this.getCandidateContentLeaf();
-		const view = leaf?.view as CanvasViewLike | undefined;
-		let next: CanvasSelectionContext | undefined;
-
-		if (view?.getViewType?.() === 'canvas' && view.canvas?.selection) {
-			const canvasPath = typeof view.file?.path === 'string' ? view.file.path : '';
-			if (canvasPath) {
-				const selected = [...view.canvas.selection].slice(0, MAX_CANVAS_NODES);
-				const nodeIds: string[] = [];
-				const nodeSummaries: string[] = [];
-				for (const node of selected) {
-					if (typeof node.id !== 'string' || !node.id) continue;
-					nodeIds.push(node.id);
-					nodeSummaries.push(this.formatCanvasNodeSummary(node.id, node));
-				}
-				if (nodeIds.length > 0) {
-					next = { canvasPath, nodeIds, nodeSummaries };
-				}
-			}
-		} else if (
-			this.cachedCanvasSelection &&
-			this.isAntidianFocused() &&
-			this.app.workspace
-				.getLeavesOfType('canvas')
-				.some((l) => (l.view as CanvasViewLike).file?.path === this.cachedCanvasSelection?.canvasPath)
-		) {
-			return false;
-		}
-
-		if (this.isSameCanvasSelection(this.cachedCanvasSelection, next)) {
-			return false;
-		}
-		this.cachedCanvasSelection = next;
-		return true;
-	}
-
-	private formatCanvasNodeSummary(id: string, node: CanvasSelectionNode): string {
-		let detail = '';
-		if (typeof node.file?.path === 'string' && node.file.path) {
-			detail = `file: [[${node.file.path}]]`;
-		} else if (typeof node.text === 'string' && node.text.trim()) {
-			detail = node.text.replace(/\s+/g, ' ').trim();
-		} else if (typeof node.label === 'string' && node.label.trim()) {
-			detail = `group: ${node.label.trim()}`;
-		} else if (typeof node.url === 'string' && node.url.trim()) {
-			detail = node.url.trim();
-		}
-		if (detail.length > MAX_CANVAS_NODE_SUMMARY_CHARS) {
-			detail = `${detail.slice(0, MAX_CANVAS_NODE_SUMMARY_CHARS)}…`;
-		}
-		return detail ? `- ${id}: ${detail}` : `- ${id}`;
-	}
-
-	private isSameCanvasSelection(
-		a: CanvasSelectionContext | undefined,
-		b: CanvasSelectionContext | undefined,
-	): boolean {
-		if (!a && !b) return true;
-		if (!a || !b) return false;
-		return (
-			a.canvasPath === b.canvasPath &&
-			a.nodeIds.length === b.nodeIds.length &&
-			a.nodeIds.every((id, i) => id === b.nodeIds[i])
-		);
-	}
-
-	private isAntidianFocused(): boolean {
-		const activeEl = activeDocument?.activeElement ?? document.activeElement;
-		return Boolean(activeEl?.closest?.(ANTIDIAN_FOCUS_SELECTOR));
-	}
-
-	private isBrowserLikeView(viewType: string, containerEl: HTMLElement): boolean {
-		const normalized = viewType.toLowerCase();
-		if (
-			normalized.includes('surfing') ||
-			normalized.includes('browser') ||
-			normalized.includes('webview') ||
-			normalized === 'webviewer'
-		) {
-			return true;
-		}
-		return Boolean(containerEl.querySelector('webview, iframe'));
-	}
-
-	private async pollBrowserSelection(): Promise<void> {
-		const gen = ++this.pollGeneration;
-		const leaf = this.getCandidateContentLeaf();
-		const view = leaf?.view as (ItemView & { containerEl?: HTMLElement }) | undefined;
-		const containerEl = view?.containerEl;
-		const viewType = view?.getViewType?.() ?? '';
-
-		if (!view || !containerEl || !this.isBrowserLikeView(viewType, containerEl)) {
-			if (this.cachedBrowserSelection && !this.isAntidianFocused()) {
-				this.cachedBrowserSelection = undefined;
-				this.notify();
-			}
-			return;
-		}
-
-		const text = await this.extractBrowserSelectedText(containerEl);
-		if (gen !== this.pollGeneration) return;
-
-		if (!text) {
-			if (this.cachedBrowserSelection && !this.isAntidianFocused()) {
-				this.cachedBrowserSelection = undefined;
-				this.notify();
-			}
-			return;
-		}
-
-		const clipped =
-			text.length > MAX_BROWSER_SELECTION_CHARS
-				? text.slice(0, MAX_BROWSER_SELECTION_CHARS)
-				: text;
-		const { url, title } = this.extractBrowserMeta(view, containerEl);
-		const next: BrowserSelectionContext = {
-			text: clipped,
-			url,
-			title,
-			source: viewType || undefined,
-		};
-
-		if (
-			this.cachedBrowserSelection?.text === next.text &&
-			this.cachedBrowserSelection?.url === next.url &&
-			this.cachedBrowserSelection?.title === next.title
-		) {
-			return;
-		}
-		this.cachedBrowserSelection = next;
-		this.notify();
-	}
-
-	private extractBrowserMeta(
-		view: ItemView,
-		containerEl: HTMLElement,
-	): { url?: string; title?: string } {
-		const state = view.getState?.() as Record<string, unknown> | undefined;
-		const webview = containerEl.querySelector<BrowserLikeWebview>('webview');
-		let url: string | undefined;
-		if (typeof webview?.getURL === 'function') {
-			try {
-				url = webview.getURL() || undefined;
-			} catch {
-				// ignore
-			}
-		}
-		if (!url) {
-			const attrUrl = webview?.getAttribute('src');
-			if (attrUrl) url = attrUrl;
-			else if (typeof state?.url === 'string' && state.url) url = state.url;
-		}
-
-		let title: string | undefined;
-		if (typeof webview?.getTitle === 'function') {
-			try {
-				title = webview.getTitle() || undefined;
-			} catch {
-				// ignore
-			}
-		}
-		if (!title && typeof view.getDisplayText === 'function') {
-			const display = view.getDisplayText();
-			if (display) title = display;
-		}
-		return { url, title };
-	}
-
-	private async extractBrowserSelectedText(containerEl: HTMLElement): Promise<string | null> {
-		const webview = containerEl.querySelector<BrowserLikeWebview>('webview');
-		if (webview && typeof webview.executeJavaScript === 'function') {
-			try {
-				const res = await webview.executeJavaScript('window.getSelection()?.toString() ?? ""', false);
-				if (typeof res === 'string' && res.trim()) {
-					return res.trim();
-				}
-			} catch {
-				// ignore cross-origin or disposed webview errors
-			}
-		}
-
-		const iframe = containerEl.querySelector('iframe');
-		if (iframe) {
-			try {
-				const sel = iframe.contentWindow?.getSelection()?.toString();
-				if (sel && sel.trim()) return sel.trim();
-			} catch {
-				// cross-origin iframe
-			}
-		}
-
-		const docSel = containerEl.ownerDocument?.getSelection?.();
-		if (docSel && docSel.rangeCount > 0 && containerEl.contains(docSel.anchorNode)) {
-			const text = docSel.toString().trim();
-			if (text) return text;
-		}
-		return null;
+	private clearEditorSelection(allowRetry = true): void {
+		const visual = this.cachedVisualSelection;
+		if (visual && 'editorView' in visual) hideEditorSelectionHighlight(visual.editorView, allowRetry);
+		hideDomSelectionHighlight();
+		this.cachedVisualSelection = undefined;
+		this.cachedEditorSelection = undefined;
+		this.selectionView = null;
 	}
 
 	destroy(): void {
-		this.clearSelectionVisualHighlight();
-		this.cachedVisualSelection = undefined;
-		this.cachedEditorSelection = undefined;
-		if (this.pollTimer !== null) {
-			window.clearInterval(this.pollTimer);
-			this.pollTimer = null;
-		}
-		for (const cleanup of this.cleanups) {
-			cleanup();
-		}
-		this.cleanups = [];
+		this.destroyed = true;
+		this.stopCanvasRefresh();
+		this.clearEditorSelection(false);
+		cancelHighlightRetriesForWindow();
+		this.contentLeaf = null;
+		this.cachedCanvasSelection = undefined;
+		for (const binding of this.documents.values()) binding.dispose();
+		this.documents.clear();
+		for (const cleanup of this.cleanups) cleanup();
+		this.cleanups.length = 0;
 		this.listeners.clear();
 	}
 }

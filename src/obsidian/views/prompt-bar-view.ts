@@ -14,7 +14,7 @@ import {
 import type AntidianPlugin from '../../main';
 import { ActiveContext } from '../../core/types/context';
 import { PromptHistoryNavigator } from '../../core/context/prompt-history';
-import { formatSelectionPillLabel } from '../../core/context/selection';
+import { canvasSelectionKey, formatSelectionPillLabel, type VisibleSelectionContext } from '../../core/context/selection';
 import type { QueuedTurnPayload } from '../../core/context/turn-queue';
 import { MediaInput } from '../../core/types/model';
 import type { PermissionMode } from '../../settings';
@@ -181,11 +181,9 @@ export class PromptBarView {
 	private selectionContextLabelEl!: HTMLElement;
 	private canvasContextPillEl!: HTMLElement;
 	private canvasContextLabelEl!: HTMLElement;
-	private browserContextPillEl!: HTMLElement;
-	private browserContextLabelEl!: HTMLElement;
 	private includeSelectionContext = true;
 	private includeCanvasContext = true;
-	private includeBrowserContext = true;
+	private visibleSelections: VisibleSelectionContext = {};
 	private permissionPillEl!: HTMLElement;
 	private permissionIconEl!: HTMLElement;
 	private permissionLabelEl!: HTMLElement;
@@ -450,6 +448,7 @@ export class PromptBarView {
 	public updateActiveNotePill(context?: ActiveContext): void {
 		if (!this.activeNotePillEl || !this.activeNoteLabelEl) return;
 		const ctx = context ?? this.callbacks.getActiveContext();
+		this.updateExternalContextPills(ctx);
 		const hasNote = Boolean(ctx.activeFile);
 		const noteName = hasNote
 			? ctx.activeFile?.replace(/\.md$/, '').split('/').pop() || 'Untitled'
@@ -482,16 +481,17 @@ export class PromptBarView {
 				'Active note excluded from context (click to include)',
 			);
 		}
-
-		this.updateExternalContextPills(ctx);
 	}
 
 	private updateExternalContextPills(ctx: ActiveContext): void {
+		this.visibleSelections = {};
 		if (this.selectionContextPillEl && this.selectionContextLabelEl) {
 			const selected = ctx.selection?.trim() ? ctx.selection : undefined;
 			if (selected) {
 				this.selectionContextPillEl.removeClass('antidian-hidden');
 				this.selectionContextLabelEl.setText(formatSelectionPillLabel(selected));
+				this.selectionContextPillEl.setAttribute('aria-pressed', String(this.includeSelectionContext));
+				if (this.includeSelectionContext) this.visibleSelections.editor = { path: ctx.activeFile, text: selected };
 				this.selectionContextPillEl.toggleClass('is-active', this.includeSelectionContext);
 				this.selectionContextPillEl.toggleClass('is-inactive', !this.includeSelectionContext);
 				const preview = selected.length > 160 ? `${selected.slice(0, 160)}…` : selected;
@@ -511,37 +511,18 @@ export class PromptBarView {
 			if (canvas && canvas.nodeIds.length > 0) {
 				this.canvasContextPillEl.removeClass('antidian-hidden');
 				this.canvasContextLabelEl.setText(`Canvas (${canvas.nodeIds.length})`);
+				this.canvasContextPillEl.setAttribute('aria-pressed', String(this.includeCanvasContext));
+				if (this.includeCanvasContext) this.visibleSelections.canvasKey = canvasSelectionKey(canvas);
 				this.canvasContextPillEl.toggleClass('is-active', this.includeCanvasContext);
 				this.canvasContextPillEl.toggleClass('is-inactive', !this.includeCanvasContext);
 				setTooltip(
 					this.canvasContextPillEl,
 					this.includeCanvasContext
-						? `${canvas.canvasPath}: ${canvas.nodeIds.length} selected node(s) included (click to exclude)`
+						? `${canvas.canvasPath}: ${canvas.nodeIds.length} selected node(s) included (click to exclude)\n${(canvas.nodeSummaries ?? []).join('\n')}`
 						: 'Canvas selection excluded (click to include)',
 				);
 			} else {
 				this.canvasContextPillEl.addClass('antidian-hidden');
-			}
-		}
-
-		if (this.browserContextPillEl && this.browserContextLabelEl) {
-			const browser = ctx.browserSelection;
-			if (browser && browser.text.trim()) {
-				this.browserContextPillEl.removeClass('antidian-hidden');
-				const label = browser.title?.trim() || 'Browser selection';
-				this.browserContextLabelEl.setText(
-					label.length > 22 ? `${label.slice(0, 22)}…` : label,
-				);
-				this.browserContextPillEl.toggleClass('is-active', this.includeBrowserContext);
-				this.browserContextPillEl.toggleClass('is-inactive', !this.includeBrowserContext);
-				setTooltip(
-					this.browserContextPillEl,
-					this.includeBrowserContext
-						? `Selected browser text included${browser.url ? ` (${browser.url})` : ''} (click to exclude)`
-						: 'Browser selection excluded (click to include)',
-				);
-			} else {
-				this.browserContextPillEl.addClass('antidian-hidden');
 			}
 		}
 	}
@@ -550,20 +531,13 @@ export class PromptBarView {
 		return this.includeActiveNote;
 	}
 
-	public isSelectionContextIncluded(): boolean {
-		return this.includeSelectionContext;
-	}
-
-	public isCanvasContextIncluded(): boolean {
-		return this.includeCanvasContext;
-	}
-
-	public isBrowserContextIncluded(): boolean {
-		return this.includeBrowserContext;
+	public getVisibleSelections(): VisibleSelectionContext {
+		return this.visibleSelections;
 	}
 
 	private getObsidianThemeStops(): string[] {
-		const rootStyles = window.getComputedStyle(document.body);
+		const doc = this.rootEl.ownerDocument;
+		const rootStyles = (doc.defaultView ?? window).getComputedStyle(doc.body);
 		const accentRgb = rootStyles.getPropertyValue('--interactive-accent-rgb').trim();
 		if (accentRgb) {
 			const parts = accentRgb.split(',').map((v) => parseInt(v.trim(), 10));
@@ -746,6 +720,7 @@ export class PromptBarView {
 			pillEl.onkeydown = (e) => {
 				if (e.key === 'Enter' || e.key === ' ') {
 					e.preventDefault();
+					e.stopPropagation();
 					onToggle();
 					this.updateActiveNotePill();
 				}
@@ -774,17 +749,6 @@ export class PromptBarView {
 		);
 		this.canvasContextPillEl = canvasPill.pillEl;
 		this.canvasContextLabelEl = canvasPill.labelEl;
-
-		const browserPill = createExternalPill(
-			'globe',
-			'Toggle browser selection context',
-			'',
-			() => {
-				this.includeBrowserContext = !this.includeBrowserContext;
-			},
-		);
-		this.browserContextPillEl = browserPill.pillEl;
-		this.browserContextLabelEl = browserPill.labelEl;
 
 		this.updateActiveNotePill();
 
