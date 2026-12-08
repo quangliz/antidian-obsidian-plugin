@@ -1622,7 +1622,7 @@ export class PromptBarView {
 	/* ------------------------------------------------------------- */
 
 	private parseToken(text: string): { kind: 'at' | 'slash'; query: string; start: number } | null {
-		const match = /(^|\s)([@/])([\w-]*)$/.exec(text);
+		const match = /(^|\s)([@/])([^\s]*)$/.exec(text);
 		if (!match || match[1] === undefined || !match[2]) return null;
 		return {
 			kind: match[2] === '@' ? 'at' : 'slash',
