@@ -35,7 +35,7 @@ import {
 	type InlineWordToken,
 } from '../../core/inline-edit/diff';
 import { InlineEditService } from '../../core/inline-edit/service';
-import type { AvailableCommand } from '../../core/models/antigravity-acp';
+import { mapInlineEditRange } from '../../core/inline-edit/anchor';
 import type { PermissionMode } from '../../settings';
 import { ANTIDIAN_ICON } from '../icon';
 
@@ -57,7 +57,13 @@ type InlineEditWidgetState =
 			pairs: InlineLinePair[];
 	  };
 
-const setInlineEditEffect = StateEffect.define<InlineEditWidgetState | null>();
+interface InlineEditFieldValue {
+	widget: InlineEditWidgetState;
+	session: ActiveInlineEditSession;
+	decorations: DecorationSet;
+}
+
+const setInlineEditEffect = StateEffect.define<Omit<InlineEditFieldValue, 'decorations'> | null>();
 
 class InlineEditWidget extends WidgetType {
 	constructor(
@@ -133,7 +139,6 @@ function buildDecorations(
 export interface InlineEditControllerDeps {
 	app: App;
 	service: InlineEditService;
-	getAvailableCommands: () => AvailableCommand[];
 	getModelLabel: () => { name: string; effort?: string };
 	getPermissionMode?: () => PermissionMode;
 }
@@ -145,8 +150,11 @@ class ActiveInlineEditSession {
 	readonly cursorContext: CursorContext | null;
 	readonly startLine: number;
 	readonly lineCount: number;
-	fromOffset: number;
-	toOffset: number;
+	private readonly initialFrom: number;
+	private readonly initialTo: number;
+	private ready: Promise<void> = Promise.resolve();
+	private submission = 0;
+	private acceptBtn: HTMLButtonElement | null = null;
 
 	private isRunning = false;
 	private hasConversationTurn = false;
@@ -168,6 +176,7 @@ class ActiveInlineEditSession {
 		private readonly controller: InlineEditController,
 		private readonly editor: Editor,
 		private readonly cm: EditorView,
+		private readonly view: MarkdownView,
 		opts: {
 			mode: InlineEditMode;
 			notePath: string;
@@ -185,12 +194,30 @@ class ActiveInlineEditSession {
 		this.cursorContext = opts.cursorContext;
 		this.startLine = opts.startLine;
 		this.lineCount = opts.lineCount;
-		this.fromOffset = opts.fromOffset;
-		this.toOffset = opts.toOffset;
+		this.initialFrom = opts.fromOffset;
+		this.initialTo = opts.toOffset;
+	}
+
+	private get anchors() {
+		return this.controller.getWidget(this.cm, this);
+	}
+
+	private get fromOffset(): number { return this.anchors?.selFrom ?? this.initialFrom; }
+	private get toOffset(): number { return this.anchors?.selTo ?? this.initialTo; }
+
+	private isCurrentNote(): boolean {
+		return this.controller.activeSession === this &&
+			this.cm.dom.isConnected &&
+			this.anchors !== null &&
+			this.view.editor === this.editor &&
+			this.view.getMode() !== 'preview' &&
+			(this.view.file?.path ?? 'Untitled') === this.notePath;
 	}
 
 	open(): void {
-		void this.controller.deps.service.resetSession();
+		this.ready = this.controller.deps.service.resetSession();
+		// Keep anchors mapped while reset settles, but never submit before it completes.
+		void this.ready.catch(() => undefined);
 		this.dispatchState({
 			phase: 'input',
 			pos: this.fromOffset,
@@ -203,6 +230,7 @@ class ActiveInlineEditSession {
 	close(restoreEditorFocus = true): void {
 		this.controller.deps.service.cancel();
 		this.closeMenu();
+		if (!this.cm.dom.isConnected) return;
 		this.cm.dispatch({ effects: setInlineEditEffect.of(null) });
 		if (restoreEditorFocus) {
 			this.cm.focus();
@@ -216,11 +244,12 @@ class ActiveInlineEditSession {
 			this.inputEl = null;
 			this.statusEl = null;
 			this.submitBtnEl = null;
+			this.acceptBtn = null;
 		}
 	}
 
 	private dispatchState(state: InlineEditWidgetState): void {
-		this.cm.dispatch({ effects: setInlineEditEffect.of(state) });
+		this.cm.dispatch({ effects: setInlineEditEffect.of({ widget: state, session: this }) });
 	}
 
 	buildInputDOM(): HTMLElement {
@@ -289,8 +318,7 @@ class ActiveInlineEditSession {
 		this.submitBtnEl = submitBtn;
 		submitBtn.onclick = () => {
 			if (this.isRunning) {
-				this.controller.deps.service.cancel();
-				this.setRunning(false, 'Cancelled');
+				this.stopSubmission();
 			} else {
 				void this.submit();
 			}
@@ -304,26 +332,31 @@ class ActiveInlineEditSession {
 		});
 
 		textarea.addEventListener('keydown', (e: KeyboardEvent) => {
+			if (e.isComposing) return;
 			if (this.menuEl && this.menuRows.length > 0) {
 				if (e.key === 'ArrowDown') {
 					e.preventDefault();
+					e.stopPropagation();
 					this.menuIndex = (this.menuIndex + 1) % this.menuRows.length;
 					this.highlightMenuRow();
 					return;
 				}
 				if (e.key === 'ArrowUp') {
 					e.preventDefault();
+					e.stopPropagation();
 					this.menuIndex = (this.menuIndex - 1 + this.menuRows.length) % this.menuRows.length;
 					this.highlightMenuRow();
 					return;
 				}
-				if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+				if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
 					e.preventDefault();
+					e.stopPropagation();
 					this.menuRows[this.menuIndex]?.click();
 					return;
 				}
 				if (e.key === 'Escape') {
 					e.preventDefault();
+					e.stopPropagation();
 					this.closeMenu();
 					return;
 				}
@@ -331,17 +364,18 @@ class ActiveInlineEditSession {
 
 			if (e.key === 'Escape') {
 				e.preventDefault();
+				e.stopPropagation();
 				if (this.isRunning) {
-					this.controller.deps.service.cancel();
-					this.setRunning(false, 'Cancelled');
+					this.stopSubmission();
 				} else {
 					this.controller.dismiss();
 				}
 				return;
 			}
 
-			if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+			if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
 				e.preventDefault();
+				e.stopPropagation();
 				if (!this.isRunning) {
 					void this.submit();
 				}
@@ -364,18 +398,13 @@ class ActiveInlineEditSession {
 		});
 
 		const actions = header.createDiv({ cls: 'antidian-inline-edit-actions' });
-		const isPlanMode = this.controller.deps.getPermissionMode?.() === 'plan';
 		const acceptBtn = actions.createEl('button', {
 			cls: 'antidian-inline-edit-btn is-accept',
 			text: 'Accept',
-			attr: {
-				type: 'button',
-				...(isPlanMode ? { disabled: 'true' } : {}),
-			},
+			attr: { type: 'button' },
 		});
-		if (isPlanMode) {
-			setTooltip(acceptBtn, 'Blocked in Plan mode. Switch to Ask or Auto to apply.');
-		}
+		this.acceptBtn = acceptBtn;
+		this.refreshPermissionMode();
 		acceptBtn.onclick = () => this.accept();
 
 		const refineBtn = actions.createEl('button', {
@@ -410,14 +439,25 @@ class ActiveInlineEditSession {
 
 		card.tabIndex = -1;
 		card.addEventListener('keydown', (e: KeyboardEvent) => {
-			if (e.key === 'Enter' && !e.shiftKey) {
+			if (e.isComposing) return;
+			if (e.key === 'Escape') {
 				e.preventDefault();
-				this.accept();
-			} else if (e.key === 'Escape') {
-				e.preventDefault();
+				e.stopPropagation();
 				this.controller.dismiss();
-			} else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) {
+				return;
+			}
+			if (e.target !== card) {
+				// Leave Enter/Space on buttons to the browser's native click.
+				if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+				return;
+			}
+			if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
 				e.preventDefault();
+				e.stopPropagation();
+				this.accept();
+			} else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+				e.preventDefault();
+				e.stopPropagation();
 				this.returnToInput();
 			}
 		});
@@ -459,6 +499,19 @@ class ActiveInlineEditSession {
 		}
 	}
 
+	refreshPermissionMode(): void {
+		if (!this.acceptBtn) return;
+		const isPlan = this.controller.deps.getPermissionMode?.() === 'plan';
+		this.acceptBtn.disabled = isPlan;
+		setTooltip(this.acceptBtn, isPlan ? 'Blocked in Plan mode. Switch to Ask or Auto to apply.' : 'Apply the proposed edit');
+	}
+
+	private stopSubmission(): void {
+		this.submission++;
+		this.controller.deps.service.cancel();
+		this.setRunning(false, 'Cancelled');
+	}
+
 	private setRunning(running: boolean, status?: string): void {
 		this.isRunning = running;
 		this.statusText = status ?? (running ? 'Generating…' : 'Enter to apply · Esc to cancel');
@@ -481,7 +534,7 @@ class ActiveInlineEditSession {
 				linkText,
 				this.notePath,
 			);
-			if (!(target instanceof TFile) || seen.has(target.path)) continue;
+			if (!(target instanceof TFile) || target.extension.toLowerCase() !== 'md' || seen.has(target.path)) continue;
 			seen.add(target.path);
 			try {
 				const raw = await this.controller.deps.app.vault.cachedRead(target);
@@ -507,7 +560,28 @@ class ActiveInlineEditSession {
 		this.clarificationText = null;
 		this.setRunning(true, 'Generating…');
 
+		const submission = ++this.submission;
+		const isPending = () => this.controller.activeSession === this && submission === this.submission;
+		try {
+			await this.ready;
+		} catch {
+			if (isPending()) this.setRunning(false, 'Could not reset Inline Edit. Reopen it to try again.');
+			return;
+		}
+		if (!isPending()) return;
+		if (!this.isCurrentNote()) {
+			this.controller.dismiss(false);
+			return;
+		}
 		const contextFiles = await this.resolveMentionedNotes(instruction);
+		if (!isPending()) return;
+		if (!this.isCurrentNote()) {
+			this.controller.dismiss(false);
+			return;
+		}
+		const onStatus = (msg: string) => {
+			if (isPending() && this.isCurrentNote()) this.setRunning(true, msg);
+		};
 		const request: InlineEditRequest =
 			this.mode === 'selection'
 				? {
@@ -531,14 +605,18 @@ class ActiveInlineEditSession {
 			? await this.controller.deps.service.sendFollowUp(
 					instruction,
 					this.mode,
-					this.cursorContext?.isInbetweenLines ?? false,
-					{ onStatus: (msg) => this.setRunning(true, msg) },
+					contextFiles,
+					{ onStatus },
 				)
 			: await this.controller.deps.service.runEdit(request, {
-					onStatus: (msg) => this.setRunning(true, msg),
+					onStatus,
 				});
 
-		if (this.controller.activeSession !== this) return;
+		if (!isPending()) return;
+		if (!this.isCurrentNote()) {
+			this.controller.dismiss(false);
+			return;
+		}
 
 		this.setRunning(false);
 
@@ -607,28 +685,31 @@ class ActiveInlineEditSession {
 	}
 
 	private accept(): void {
-		if (this.proposedText === null) return;
+		if (this.proposedText === null || this.controller.activeSession !== this) return;
+		if (!this.isCurrentNote() || !this.anchors) {
+			this.controller.dismiss(false);
+			new Notice('The original editor is no longer available. Reopen Inline Edit to continue.');
+			return;
+		}
 		if (this.controller.deps.getPermissionMode?.() === 'plan') {
 			new Notice('Cannot apply inline edit in Plan mode. Switch to Ask or Auto first.');
 			return;
 		}
-		const fromPos = this.cm.state.doc.lineAt(
-			Math.min(this.fromOffset, this.cm.state.doc.length),
-		);
-		const fromLine = fromPos.number - 1;
-		const fromCh = Math.max(0, this.fromOffset - fromPos.from);
-		const toPos = this.cm.state.doc.lineAt(
-			Math.min(this.toOffset, this.cm.state.doc.length),
-		);
-		const toLine = toPos.number - 1;
-		const toCh = Math.max(0, this.toOffset - toPos.from);
-
+		const { selFrom: from, selTo: to } = this.anchors;
+		const doc = this.cm.state.doc;
+		if (from < 0 || to < from || to > doc.length ||
+			(this.mode === 'selection' && doc.sliceString(from, to) !== this.selectedText)) {
+			new Notice('The selected text changed. Reopen Inline Edit to generate a new preview.');
+			return;
+		}
+		const fromPos = doc.lineAt(from);
+		const toPos = doc.lineAt(to);
 		const textToApply = this.proposedText;
-		this.close(false);
+		this.controller.dismiss(false);
 		this.editor.replaceRange(
 			textToApply,
-			{ line: fromLine, ch: fromCh },
-			{ line: toLine, ch: toCh },
+			{ line: fromPos.number - 1, ch: from - fromPos.from },
+			{ line: toPos.number - 1, ch: to - toPos.from },
 		);
 		this.cm.focus();
 		new Notice(this.mode === 'selection' ? 'Inline edit applied.' : 'Inserted at cursor.');
@@ -643,32 +724,6 @@ class ActiveInlineEditSession {
 		const caret = textarea.selectionStart ?? textarea.value.length;
 		const before = textarea.value.slice(0, caret);
 
-		const slashMatch = before.match(/^\/(\S*)$/);
-		if (slashMatch) {
-			const query = (slashMatch[1] ?? '').toLowerCase();
-			const commands = this.controller.deps
-				.getAvailableCommands()
-				.filter((c) => !query || c.name.toLowerCase().includes(query))
-				.slice(0, 8);
-			if (commands.length === 0) {
-				this.closeMenu();
-				return;
-			}
-			this.showMenu(
-				commands.map((c) => ({
-					label: `/${c.name}`,
-					desc: c.description,
-					onSelect: () => {
-						textarea.value = `/${c.name} `;
-						this.lastInstruction = textarea.value;
-						this.closeMenu();
-						textarea.focus();
-					},
-				})),
-			);
-			return;
-		}
-
 		const atMatch = before.match(/(?:^|\s)@([^\s]*)$/);
 		if (atMatch) {
 			const query = atMatch[1] ?? '';
@@ -677,7 +732,7 @@ class ActiveInlineEditSession {
 			const scored = files
 				.map((f) => ({
 					file: f,
-					match: fuzzy ? fuzzy(f.path) : null,
+					match: fuzzy ? fuzzy(f.basename) : null,
 				}))
 				.filter((item) => !fuzzy || item.match !== null)
 				.sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0))
@@ -760,39 +815,49 @@ class ActiveInlineEditSession {
 export class InlineEditController {
 	readonly deps: InlineEditControllerDeps;
 	activeSession: ActiveInlineEditSession | null = null;
-	private readonly extension: Extension;
+	private readonly field = StateField.define<InlineEditFieldValue | null>({
+		create: () => null,
+		update: (value, tr) => {
+			for (const effect of tr.effects) {
+				if (effect.is(setInlineEditEffect)) {
+					const next = effect.value;
+					return next ? {
+						...next,
+						decorations: buildDecorations(tr.newDoc, next.widget, next.session),
+					} : null;
+				}
+			}
+			if (!value || !tr.docChanged) return value;
+			const { from, to } = mapInlineEditRange(
+				{ from: value.widget.selFrom, to: value.widget.selTo },
+				tr.changes,
+			);
+			const widget = {
+				...value.widget,
+				pos: value.widget.phase === 'input' ? from : to,
+				selFrom: from,
+				selTo: to,
+			};
+			return { ...value, widget, decorations: value.decorations.map(tr.changes) };
+		},
+		provide: (field) => EditorView.decorations.from(field, (value) => value?.decorations ?? Decoration.none),
+	});
 
 	constructor(deps: InlineEditControllerDeps) {
 		this.deps = deps;
-		this.extension = StateField.define<DecorationSet>({
-			create: () => Decoration.none,
-			update: (decorations, tr) => {
-				for (const effect of tr.effects) {
-					if (effect.is(setInlineEditEffect)) {
-						return buildDecorations(tr.state.doc, effect.value, this.activeSession);
-					}
-				}
-				if (tr.docChanged) {
-					if (this.activeSession) {
-						this.activeSession.fromOffset = tr.changes.mapPos(
-							this.activeSession.fromOffset,
-							1,
-						);
-						this.activeSession.toOffset = tr.changes.mapPos(
-							this.activeSession.toOffset,
-							-1,
-						);
-					}
-					return decorations.map(tr.changes);
-				}
-				return decorations;
-			},
-			provide: (f) => EditorView.decorations.from(f),
-		});
 	}
 
 	getEditorExtension(): Extension {
-		return this.extension;
+		return this.field;
+	}
+
+	getWidget(cm: EditorView, session: ActiveInlineEditSession): InlineEditWidgetState | null {
+		const value = cm.state.field(this.field, false);
+		return value?.session === session ? value.widget : null;
+	}
+
+	refreshPermissionMode(): void {
+		this.activeSession?.refreshPermissionMode();
 	}
 
 	open(editor: Editor, view: MarkdownView): void {
@@ -810,7 +875,7 @@ export class InlineEditController {
 
 		const selectedText = editor.getSelection();
 		const notePath = view.file?.path || 'Untitled';
-		const isSelection = selectedText.trim().length > 0;
+		const isSelection = selectedText.length > 0;
 		const fromCursor = editor.getCursor('from');
 		const toCursor = editor.getCursor('to');
 		const fromOffset = editor.posToOffset(fromCursor);
@@ -825,7 +890,7 @@ export class InlineEditController {
 					fromCursor.ch,
 				);
 
-		const session = new ActiveInlineEditSession(this, editor, cm, {
+		const session = new ActiveInlineEditSession(this, editor, cm, view, {
 			mode: isSelection ? 'selection' : 'cursor',
 			notePath,
 			selectedText,

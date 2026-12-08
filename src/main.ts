@@ -174,7 +174,6 @@ export default class AntidianPlugin extends Plugin {
 		this.inlineEditController = new InlineEditController({
 			app: this.app,
 			service: this.inlineEditService,
-			getAvailableCommands: () => this.antigravityProvider.getAvailableCommands(),
 			getModelLabel: () => {
 				const cfg = this.antigravityProvider.getModelConfig();
 				const currentVal = this.settings.model || cfg?.model.current || '';
@@ -297,6 +296,7 @@ export default class AntidianPlugin extends Plugin {
 	}
 
 	async saveSettings(): Promise<void> {
+		this.inlineEditController?.refreshPermissionMode();
 		await this.saveData(this.settings);
 		this.applyRuntimeSettings();
 	}

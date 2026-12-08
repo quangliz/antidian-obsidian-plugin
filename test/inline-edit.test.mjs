@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
 	buildCursorContext,
 	buildInlineEditPrompt,
-	normalizeInsertionText,
+	buildInlineEditFollowUp,
 	parseInlineEditResponse,
 } from '../src/core/inline-edit/prompt.ts';
 import {
@@ -37,7 +37,7 @@ test('buildCursorContext captures surrounding lines and blank-line gap', () => {
 	assert.ok(ctx.beforeCursor.includes('First paragraph.'));
 	assert.ok(ctx.afterCursor.includes('Second paragraph.'));
 
-	assert.equal(normalizeInsertionText('\n\nInserted\n', true), 'Inserted');
+	assert.equal(parseInlineEditResponse('<insertion>\n\nInserted\n</insertion>').insertedText, '\nInserted');
 });
 
 test('buildInlineEditPrompt includes instruction, target, and referenced notes', () => {
@@ -68,4 +68,25 @@ test('computeWordDiffTokens and buildInlineDiffPairs highlight intra-line change
 	assert.equal(pairs.length, 2);
 	assert.equal(pairs[0]?.kind, 'equal');
 	assert.equal(pairs[1]?.kind, 'replace');
+});
+
+test('strip only paired framing line breaks and preserve meaningful Markdown whitespace', () => {
+	assert.deepEqual(parseInlineEditResponse('<replacement>\r\n    code\r\n\r\n</replacement>', 'selection'),
+		{ success: true, editedText: '    code\r\n' });
+	assert.deepEqual(parseInlineEditResponse('<replacement></replacement>', 'selection'),
+		{ success: true, editedText: '' });
+	assert.equal(parseInlineEditResponse('<replacement>hello</replacement>', 'cursor').success, false);
+});
+
+test('follow-up retains referenced note text and escapes path attribute', () => {
+	const prompt = buildInlineEditFollowUp('Try again', 'cursor', [{ path: 'Notes/A&B.md', content: 'Reference' }]);
+	assert.match(prompt, /<insertion>/);
+	assert.match(prompt, /<referenced_note path="Notes\/A&amp;B.md">\nReference\n<\/referenced_note>/);
+});
+
+test('diff preserves a blank line and represents deletion of the selection', () => {
+	const deleted = buildInlineDiffPairs(computeInlineDiffOps('one\ntwo', ''));
+	assert.equal(deleted.map((pair) => pair.oldLine).join('\n'), 'one\ntwo');
+	const withGap = buildInlineDiffPairs(computeInlineDiffOps('one\ntwo', 'one\n\ntwo'));
+	assert.ok(withGap.some((pair) => pair.kind === 'insert' && pair.newLine === ''));
 });
