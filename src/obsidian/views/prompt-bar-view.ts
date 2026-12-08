@@ -31,10 +31,12 @@ import {
 import { promises as fsp } from 'fs';
 import * as nodePath from 'path';
 import {
+	AutocompleteToken,
 	PromptChip,
 	PromptChipKind,
 	chipAtCaret,
 	formatQuoteChipLabel,
+	parseAutocompleteToken,
 	rebaseChips,
 	segmentPrompt,
 } from './prompt-chips';
@@ -1621,14 +1623,8 @@ export class PromptBarView {
 	/* Autocomplete & @ / / Menus                                    */
 	/* ------------------------------------------------------------- */
 
-	private parseToken(text: string): { kind: 'at' | 'slash'; query: string; start: number } | null {
-		const match = /(^|\s)([@/])([^\s]*)$/.exec(text);
-		if (!match || match[1] === undefined || !match[2]) return null;
-		return {
-			kind: match[2] === '@' ? 'at' : 'slash',
-			query: match[3]?.toLowerCase() ?? '',
-			start: match.index + match[1].length,
-		};
+	private parseToken(text: string): AutocompleteToken | null {
+		return parseAutocompleteToken(text);
 	}
 
 	private togglePlusMenu(): void {

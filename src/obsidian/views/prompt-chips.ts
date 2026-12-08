@@ -98,3 +98,37 @@ export function segmentPrompt(text: string, chips: PromptChip[]): PromptSegment[
 	if (pos < text.length) segments.push({ text: text.slice(pos) });
 	return segments;
 }
+
+export interface AutocompleteToken {
+	kind: 'at' | 'slash';
+	query: string;
+	start: number;
+}
+
+/**
+ * Extracts a trailing `@` mention or `/` slash-command trigger token.
+ * `@` accepts any non-whitespace characters (including Unicode note names);
+ * `/` restricts queries to command-name characters so Unix paths like
+ * `/usr/local/bin` or trailing punctuation don't keep the empty menu open.
+ */
+export function parseAutocompleteToken(text: string): AutocompleteToken | null {
+	const atMatch = /(^|\s)@([^\s]*)$/.exec(text);
+	if (atMatch && atMatch[1] !== undefined) {
+		return {
+			kind: 'at',
+			query: (atMatch[2] ?? '').toLowerCase(),
+			start: atMatch.index + atMatch[1].length,
+		};
+	}
+
+	const slashMatch = /(^|\s)\/([\p{L}\p{M}\p{N}_:-]*)$/u.exec(text);
+	if (slashMatch && slashMatch[1] !== undefined) {
+		return {
+			kind: 'slash',
+			query: (slashMatch[2] ?? '').toLowerCase(),
+			start: slashMatch.index + slashMatch[1].length,
+		};
+	}
+
+	return null;
+}
