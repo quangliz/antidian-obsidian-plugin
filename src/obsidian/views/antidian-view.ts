@@ -75,6 +75,16 @@ import {
 import type { BlockedTool } from '../../core/types/permissions';
 import { ThinkingStateView } from './thinking-state-view';
 import { linkifyCodeWikilinks, markTableWrappers, registerInternalLinkHandlers } from './note-link';
+import {
+	formatZenToolLabel,
+	type ZenActivityPhase,
+} from '../../core/zen/activity';
+import {
+	type ZenModeSlots,
+	type ZenModeSource,
+	type ZenPresentation,
+	type ZenScrollSnapshot,
+} from './zen-mode';
 import { ANTIDIAN_ICON } from '../icon';
 
 export const ANTIDIAN_VIEW_TYPE = 'antidian-sidebar';
@@ -91,7 +101,7 @@ interface RenderedTurn {
 	thinkingState?: ThinkingStateView;
 }
 
-export class AntidianView extends ItemView implements HoverParent {
+export class AntidianView extends ItemView implements HoverParent, ZenModeSource {
 	hoverPopover: HoverPopover | null = null;
 	private plugin: AntidianPlugin;
 	private contextService: ContextService;
@@ -137,6 +147,19 @@ export class AntidianView extends ItemView implements HoverParent {
 	private centerContainerEl: HTMLElement | null = null;
 	private messagesEl: HTMLElement | null = null;
 	private jumpToLatestBtnEl: HTMLButtonElement | null = null;
+	private zenPresentationListeners = new Set<() => void>();
+	private zenActivityListeners = new Set<() => void>();
+	private unregisterZen: (() => void) | null = null;
+	private zenSearchTriggerEl: HTMLElement | null = null;
+	private activeFocusText = '';
+	private activeZenInteractions = 0;
+	private activeZenAnswerPreview = '';
+	private activeLastError = false;
+	private activeZenPhase: ZenActivityPhase | undefined;
+	private lastTurnDurationMs: number | undefined;
+	private activeJustCompleted = false;
+	private justCompletedTimer: number | null = null;
+	private zenPresentation: ZenPresentation | null = null;
 	private scrollAnchor = new ScrollAnchor();
 	private messagesResizeObserver: ResizeObserver | null = null;
 
@@ -226,9 +249,10 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	/** Opens the conversation drawer with search focused. */
 	public openSessionSearch(): void {
-		if (!this.sessionMenu || !this.sessionSearchBtnEl) return;
+		const trigger = this.zenSearchTriggerEl ?? this.sessionSearchBtnEl;
+		if (!this.sessionMenu || !trigger) return;
 		this.modelMenuController.closeMenu();
-		this.sessionMenu.openSearch(this.sessionSearchBtnEl);
+		this.sessionMenu.openSearch(trigger);
 	}
 
 	/** Cycles permission mode (Ask → Plan → Auto → Ask). */
@@ -286,7 +310,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			},
 		);
 
-		this.registerDomEvent(document, 'click', (evt: MouseEvent) => {
+		this.registerDomEvent(this.rootEl.ownerDocument, 'click', (evt: MouseEvent) => {
 			const target = evt.target as HTMLElement;
 			if (
 				this.modelMenuController.isOpen() &&
@@ -301,6 +325,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				this.sessionMenu?.isOpen() &&
 				!target.closest('.antidian-session-drawer-panel') &&
 				!target.closest('.antidian-session-trigger') &&
+				!target.closest('.antidian-zen-action-btn') &&
 				!target.closest('.menu')
 			) {
 				this.sessionMenu.close();
@@ -314,10 +339,19 @@ export class AntidianView extends ItemView implements HoverParent {
 			}
 		});
 
+		this.unregisterZen = this.plugin.zenModeController?.register(this) ?? null;
+
 		void this.connect();
 	}
 
 	async onClose(): Promise<void> {
+		// Restore any nodes moved to Zen Mode before emptying the sidebar DOM.
+		this.unregisterZen?.();
+		this.unregisterZen = null;
+		this.zenPresentation = null;
+		this.zenPresentationListeners.clear();
+		this.zenActivityListeners.clear();
+		this.clearZenCompletionState();
 		// Cancel any active run and pending write approvals so nothing hangs after close.
 		this.turnToken++;
 		this.elicitationCard?.cancel();
@@ -492,6 +526,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.sessionTitleEl.setText(title);
 		this.sessionTitleEl.setAttribute('title', title);
 		this.sessionTitleEl.toggleClass('is-loading', !!this.loadingSession);
+		this.emitZenActivityChanged();
 	}
 
 	private renameSession(sessionId: string, newTitle: string): void {
@@ -538,6 +573,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	}
 
 	private async switchSession(session: AcpSessionSummary): Promise<void> {
+		this.clearZenCompletionState();
 		if (session.sessionId === this.plugin.antigravityProvider.getSessionId()) {
 			return;
 		}
@@ -1053,6 +1089,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.lastReviewedCallId = null;
 		}
 		this.pendingChangesBar?.update(items, this.lastReviewedCallId);
+		this.emitZenActivityChanged();
 	}
 
 	/** Approves or rejects every write still waiting; returns how many were decided. */
@@ -1096,6 +1133,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	}
 
 	public startNewSession(): void {
+		this.clearZenCompletionState();
 		this.sessionMenu?.close();
 		this.modelMenuController.closeMenu();
 		this.turnToken++;
@@ -1131,6 +1169,211 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.plugin.antigravityProvider.getConnection().status === 'ready';
 		this.rootEl?.toggleClass('needs-sign-in', !ready);
 		this.signInView?.render();
+		this.emitZenActivityChanged();
+	}
+
+	getZenPresentation(): ZenPresentation | null {
+		if (!this.rootEl || !this.messagesEl || !this.centerContainerEl) {
+			return null;
+		}
+		if (!this.zenPresentation) {
+			const getHasHistory = () => this.renderedTurns.length > 0;
+			const getSessionTitle = () =>
+				this.sessionTitleEl?.textContent?.trim() || UNTITLED_SESSION;
+			const getConnectionHint = (): ZenPresentation['connectionHint'] => {
+				const conn = this.plugin.antigravityProvider.getConnection();
+				if (conn.status === 'checking') {
+					return { text: 'Connecting to Antigravity…', tone: 'working' };
+				}
+				if (conn.status === 'signed-out' || conn.status === 'not-installed') {
+					return { text: 'Sign in required — expand sidebar to sign in', tone: 'action-required' };
+				}
+				if (conn.status === 'error') {
+					return { text: conn.message || 'Connection error — expand sidebar', tone: 'error' };
+				}
+				return null;
+			};
+			const getActivity = () => {
+				const lastTurn = this.renderedTurns[this.renderedTurns.length - 1];
+				return {
+					isRunning: this.isRunning,
+					requiresAction: this.activeZenInteractions > 0,
+					pendingApprovalCount: this.pendingApprovalCount(),
+					focusText: this.activeFocusText || undefined,
+					phase: this.activeZenPhase,
+					lastUserText: lastTurn?.userText,
+					lastAgentText: this.isRunning ? this.activeZenAnswerPreview : lastTurn?.agentText,
+					hasError: this.activeLastError,
+					durationMs: this.lastTurnDurationMs,
+					justCompleted: this.activeJustCompleted,
+				};
+			};
+			const getWindow = () => this.rootEl?.win ?? window;
+			this.zenPresentation = {
+				get hasHistory(): boolean {
+					return getHasHistory();
+				},
+				get sessionTitle(): string {
+					return getSessionTitle();
+				},
+				get connectionHint() {
+					return getConnectionHint();
+				},
+				get activity() {
+					return getActivity();
+				},
+				get window(): Window {
+					return getWindow();
+				},
+				focusPrompt: () => {
+					this.focusPrompt();
+				},
+				cancelTurn: () => {
+					if (!this.isRunning) return false;
+					this.handleCancel();
+					return true;
+				},
+				openSessionMenu: (triggerEl, options) => {
+					this.modelMenuController.closeMenu();
+					if (options?.search) {
+						this.sessionMenu?.openSearch(triggerEl);
+					} else {
+						this.sessionMenu?.toggle(triggerEl);
+					}
+				},
+				startNewSession: () => {
+					this.startNewSession();
+				},
+				captureScroll: (): ZenScrollSnapshot | null => {
+					const el = this.messagesEl;
+					if (!el) return null;
+					return {
+						scrollTop: el.scrollTop,
+						scrollHeight: el.scrollHeight,
+						clientHeight: el.clientHeight,
+					};
+				},
+				restoreScroll: (snapshot?: ZenScrollSnapshot | null) => {
+					const el = this.messagesEl;
+					if (!el) return;
+					if (snapshot) {
+						const wasAtBottom =
+							snapshot.scrollHeight - snapshot.scrollTop - snapshot.clientHeight <= 24;
+						el.scrollTop = wasAtBottom ? el.scrollHeight : snapshot.scrollTop;
+					} else {
+						el.scrollTop = el.scrollHeight;
+					}
+				},
+				subscribe: (listener: () => void) => {
+					this.zenActivityListeners.add(listener);
+					return () => this.zenActivityListeners.delete(listener);
+				},
+			};
+		}
+		return this.zenPresentation;
+	}
+
+	attachZenPresentation(slots: ZenModeSlots): () => void {
+		const root = this.rootEl;
+		const messages = this.messagesEl;
+		const center = this.centerContainerEl;
+		if (!root || !messages || !center) return () => undefined;
+
+		this.sessionMenu?.setHostEl(slots.overlayHostEl);
+		this.zenSearchTriggerEl = slots.searchTriggerEl;
+		root.addClass('antidian-zen-attached');
+		slots.historyEl.appendChild(messages);
+		slots.composerEl.appendChild(center);
+		this.responseQuotePopover?.setHostEl(slots.historyEl.doc.body);
+		root.win.requestAnimationFrame(() => this.promptBar?.refreshLayout());
+
+		return () => {
+			this.sessionMenu?.setHostEl(root);
+			this.zenSearchTriggerEl = null;
+			if (root.isConnected || this.topNavEl) {
+				root.removeClass('antidian-zen-attached');
+				root.appendChild(messages);
+				root.appendChild(center);
+				this.responseQuotePopover?.setHostEl(root);
+				root.win.requestAnimationFrame(() => this.promptBar?.refreshLayout());
+			}
+		};
+	}
+
+	onZenPresentationChanged(listener: () => void): () => void {
+		this.zenPresentationListeners.add(listener);
+		return () => this.zenPresentationListeners.delete(listener);
+	}
+
+	private clearZenCompletionState(): void {
+		if (this.justCompletedTimer !== null) {
+			window.clearTimeout(this.justCompletedTimer);
+			this.justCompletedTimer = null;
+		}
+		this.activeJustCompleted = false;
+		this.lastTurnDurationMs = undefined;
+		this.activeZenPhase = undefined;
+		this.activeFocusText = '';
+		this.activeLastError = false;
+		this.activeZenAnswerPreview = '';
+		this.activeZenInteractions = 0;
+	}
+
+	private emitZenActivityChanged(): void {
+		for (const listener of this.zenActivityListeners) {
+			listener();
+		}
+	}
+
+	private updateZenStep(step: AgentStepEvent): void {
+		switch (step.type) {
+			case 'thinking':
+				this.activeZenPhase = { kind: 'thinking' };
+				break;
+			case 'tool_start':
+				this.activeZenPhase = {
+					kind: 'tool', toolName: step.toolName, callId: step.callId,
+					label: formatZenToolLabel(step.toolName, step.toolArgs),
+				};
+				break;
+			case 'tool_end':
+				if (this.activeZenPhase?.kind !== 'tool' ||
+					this.activeZenPhase.toolName !== step.toolName ||
+					(step.callId && this.activeZenPhase.callId && this.activeZenPhase.callId !== step.callId)) return;
+				this.activeZenPhase = { kind: 'thinking' };
+				break;
+			case 'focus_update':
+				this.activeFocusText = step.focus;
+				break;
+			case 'answer_start':
+				this.activeZenPhase = { kind: 'text' };
+				this.activeFocusText = '';
+				this.activeZenAnswerPreview = '';
+				break;
+			case 'answer_delta':
+				if (this.activeZenAnswerPreview.length >= 240) return;
+				this.activeZenAnswerPreview = (this.activeZenAnswerPreview + step.text.slice(0, 240)).slice(0, 240);
+				break;
+			case 'error':
+				this.activeLastError = true;
+				break;
+			default:
+				return;
+		}
+		this.emitZenActivityChanged();
+	}
+
+	private async withZenInteraction<T>(token: number, show: () => Promise<T>): Promise<T> {
+		this.activeZenInteractions++;
+		this.emitZenActivityChanged();
+		try {
+			return await show();
+		} finally {
+			if (token === this.turnToken) {
+				this.activeZenInteractions = Math.max(0, this.activeZenInteractions - 1);
+				this.emitZenActivityChanged();
+			}
+		}
 	}
 
 	private async handleSend(
@@ -1146,7 +1389,10 @@ export class AntidianView extends ItemView implements HoverParent {
 		}
 
 		const myToken = ++this.turnToken;
+		const turnStartedAt = Date.now();
+		this.clearZenCompletionState();
 		this.isRunning = true;
+		this.activeZenPhase = { kind: 'thinking' };
 		this.promptBar.setRunning(true);
 		/** Whether the turn ended normally, so a queued message may follow it. */
 		let turnCompleted = false;
@@ -1187,6 +1433,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		});
 		turnRecord.agentEl = agentMsg;
 		this.renderedTurns.push(turnRecord);
+		this.emitZenActivityChanged();
 
 		const thinkingState = new ThinkingStateView(agentMsg, this.app, this, {
 			hoverParent: this,
@@ -1308,6 +1555,8 @@ export class AntidianView extends ItemView implements HoverParent {
 				activeCtx,
 				this.history,
 				(step: AgentStepEvent) => {
+					if (myToken !== this.turnToken) return;
+					this.updateZenStep(step);
 					if (step.type === 'answer_start') {
 						if (streamAnimationFrame !== null) {
 							window.cancelAnimationFrame(streamAnimationFrame);
@@ -1378,14 +1627,16 @@ export class AntidianView extends ItemView implements HoverParent {
 						return { action: 'cancel' };
 					}
 					this.scrollToBottom();
-					return await this.elicitationCard.show(request);
+					const card = this.elicitationCard;
+					return await this.withZenInteraction(myToken, () => card.show(request));
 				},
 				async (request) => {
 					if (myToken !== this.turnToken || !this.permissionCard) {
 						return 'cancel';
 					}
 					this.scrollToBottom();
-					return await this.permissionCard.show(request);
+					const card = this.permissionCard;
+					return await this.withZenInteraction(myToken, () => card.show(request));
 				},
 			);
 
@@ -1399,7 +1650,16 @@ export class AntidianView extends ItemView implements HoverParent {
 
 			this.history = result.updatedHistory;
 			this.updateSessionTitle();
-			turnCompleted = !result.cancelled;
+			turnCompleted = !result.cancelled && !this.activeLastError;
+			if (turnCompleted) {
+				this.lastTurnDurationMs = Date.now() - turnStartedAt;
+				this.activeJustCompleted = true;
+				this.justCompletedTimer = window.setTimeout(() => {
+					this.justCompletedTimer = null;
+					this.activeJustCompleted = false;
+					this.emitZenActivityChanged();
+				}, 6000);
+			}
 
 			if (result.cancelled) {
 				thinkingState.settle({ cancelled: true });
@@ -1478,6 +1738,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		} catch (err) {
 			turnCompleted = false;
 			if (myToken !== this.turnToken) return;
+			this.activeLastError = true;
 			thinkingState.settle();
 			streamingFinished = true;
 			if (streamAnimationFrame !== null) {
@@ -1494,9 +1755,11 @@ export class AntidianView extends ItemView implements HoverParent {
 			if (myToken === this.turnToken) {
 				// agy may end the turn while a permission question is still open.
 				this.permissionCard?.cancel();
+				this.activeZenInteractions = 0;
 				this.isRunning = false;
 				this.promptBar.setRunning(false);
 				this.scrollToBottom();
+				this.emitZenActivityChanged();
 				if (turnCompleted) {
 					const next = this.turnQueue.take();
 					this.promptBar.setQueuedPrompt(null);
@@ -1891,6 +2154,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	 * current one, so the agent still knows the turns left on screen.
 	 */
 	private async continueInForkedSession(keptTurns: RenderedTurn[]): Promise<void> {
+		this.clearZenCompletionState();
 		const forkedHistory = keptTurns.map((t) => ({
 			userText: t.userText,
 			agentText: t.agentText ?? '',

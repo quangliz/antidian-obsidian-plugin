@@ -26,6 +26,7 @@ export class ResponseQuotePopover {
 	private isVisible = false;
 	private isSelecting = false;
 	private refreshFrameId: number | null = null;
+	private boundDocument: Document | null = null;
 
 	private onMessagesMouseDown = (e: MouseEvent): void => {
 		if (e.button !== 0) return;
@@ -121,14 +122,33 @@ export class ResponseQuotePopover {
 			addActionButton('Insert', 'Insert selection into active note', onInsert);
 		}
 
-		const doc = this.rootEl.doc;
 		this.messagesEl.addEventListener('mousedown', this.onMessagesMouseDown);
 		this.messagesEl.addEventListener('keyup', this.onMessagesKeyUp);
 		this.messagesEl.addEventListener('scroll', this.onMessagesScroll, { passive: true });
+		this.bindDocument(this.rootEl.doc);
+	}
+
+	private bindDocument(doc: Document): void {
+		this.boundDocument = doc;
 		doc.addEventListener('mouseup', this.onDocMouseUp);
 		doc.addEventListener('selectionchange', this.onSelectionChange);
 		doc.addEventListener('pointerdown', this.onDocPointerDown);
 		doc.addEventListener('keydown', this.onDocKeyDown);
+	}
+
+	private unbindDocument(): void {
+		const doc = this.boundDocument;
+		this.boundDocument = null;
+		doc?.removeEventListener('mouseup', this.onDocMouseUp);
+		doc?.removeEventListener('selectionchange', this.onSelectionChange);
+		doc?.removeEventListener('pointerdown', this.onDocPointerDown);
+		doc?.removeEventListener('keydown', this.onDocKeyDown);
+	}
+
+	private cancelRefresh(): void {
+		if (this.refreshFrameId === null) return;
+		this.rootEl.win.cancelAnimationFrame(this.refreshFrameId);
+		this.refreshFrameId = null;
 	}
 
 	public hide(): void {
@@ -137,19 +157,25 @@ export class ResponseQuotePopover {
 		this.popoverEl.addClass('antidian-hidden');
 	}
 
-	public destroy(): void {
-		if (this.refreshFrameId !== null) {
-			this.rootEl.win.cancelAnimationFrame(this.refreshFrameId);
-			this.refreshFrameId = null;
+	public setHostEl(hostEl: HTMLElement): void {
+		if (this.rootEl === hostEl) return;
+		this.cancelRefresh();
+		this.isSelecting = false;
+		this.hide();
+		if (hostEl.doc !== this.boundDocument) {
+			this.unbindDocument();
+			this.bindDocument(hostEl.doc);
 		}
-		const doc = this.rootEl.doc;
+		this.rootEl = hostEl;
+		hostEl.appendChild(this.popoverEl);
+	}
+
+	public destroy(): void {
+		this.cancelRefresh();
+		this.unbindDocument();
 		this.messagesEl.removeEventListener('mousedown', this.onMessagesMouseDown);
 		this.messagesEl.removeEventListener('keyup', this.onMessagesKeyUp);
 		this.messagesEl.removeEventListener('scroll', this.onMessagesScroll);
-		doc.removeEventListener('mouseup', this.onDocMouseUp);
-		doc.removeEventListener('selectionchange', this.onSelectionChange);
-		doc.removeEventListener('pointerdown', this.onDocPointerDown);
-		doc.removeEventListener('keydown', this.onDocKeyDown);
 		this.popoverEl.remove();
 	}
 
@@ -212,22 +238,22 @@ export class ResponseQuotePopover {
 		this.popoverEl.removeClass('antidian-hidden');
 		this.isVisible = true;
 
-		const rootRect = this.rootEl.getBoundingClientRect();
 		const popRect = this.popoverEl.getBoundingClientRect();
 		const popWidth = popRect.width || 110;
 		const popHeight = popRect.height || 30;
 
-		const belowTop = lastRect.bottom - rootRect.top + POPOVER_GAP_PX;
-		const maxBottom = msgRect.bottom - rootRect.top - 4;
+		const belowTop = lastRect.bottom + POPOVER_GAP_PX;
+		const maxBottom = msgRect.bottom - 4;
 		let top = belowTop;
 		if (belowTop + popHeight > maxBottom) {
-			top = firstRect.top - rootRect.top - popHeight - POPOVER_GAP_PX;
+			top = firstRect.top - popHeight - POPOVER_GAP_PX;
 		}
-		top = Math.max(EDGE_PADDING_PX, top);
+		top = Math.max(EDGE_PADDING_PX, msgRect.top + 4, top);
 
-		const idealLeft = lastRect.left + lastRect.width / 2 - rootRect.left - popWidth / 2;
-		const maxLeft = Math.max(EDGE_PADDING_PX, rootRect.width - popWidth - EDGE_PADDING_PX);
-		const left = Math.min(Math.max(EDGE_PADDING_PX, idealLeft), maxLeft);
+		const idealLeft = lastRect.left + lastRect.width / 2 - popWidth / 2;
+		const minLeft = Math.max(EDGE_PADDING_PX, msgRect.left + EDGE_PADDING_PX);
+		const maxLeft = Math.max(minLeft, msgRect.right - popWidth - EDGE_PADDING_PX);
+		const left = Math.min(Math.max(minLeft, idealLeft), maxLeft);
 
 		this.popoverEl.setCssProps({
 			left: `${Math.round(left)}px`,

@@ -42,6 +42,10 @@ Antidian enforces a strict one-way dependency boundary (`src/main.ts` → `src/o
 - `src/main.ts` — Thin composition root that wires services, registers tools/views/commands, and handles lifecycle cleanup.
 - `src/settings.ts` — Persisted plugin settings and `AntidianSettingTab`.
 
+## Zen Mode
+
+Zen moves the existing composer and transcript into a floating presentation when their sidebar is collapsed. The existing session controller temporarily targets the central overlay so Conversations and Search work even on an empty chat; exiting returns it to the sidebar. The Zen activity strip observes turn, tool, connection and approval state, including the first prompt. Layout measurements do not invalidate the observer that requested them. Keyboard isolation applies to the focused Zen input only; undo, redo and paste still use native editing and the same clipboard handler as the sidebar. Escape first respects focused overlays, then stops an active generation.
+
 ## MCP Tools (`antidian-vault`)
 
 Note access goes through `ToolRegistry` exposed over `McpToolServer` so the model never bypasses Obsidian's vault boundaries:

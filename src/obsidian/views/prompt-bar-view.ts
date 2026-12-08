@@ -480,6 +480,10 @@ export class PromptBarView {
 		return this.includeActiveNote;
 	}
 
+	public refreshLayout(): void {
+		this.adjustTextareaHeight();
+	}
+
 	private getObsidianThemeStops(): string[] {
 		const rootStyles = window.getComputedStyle(document.body);
 		const accentRgb = rootStyles.getPropertyValue('--interactive-accent-rgb').trim();

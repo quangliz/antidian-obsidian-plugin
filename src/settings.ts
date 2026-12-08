@@ -48,6 +48,10 @@ export interface AntidianSettings {
 	caCertificates?: string;
 	/** Highlight pending write approvals inline in open Markdown editors. */
 	enableInlineDiff?: boolean;
+	/** Float a compact chat bar at the bottom of the workspace when the sidebar collapses. */
+	enableZenMode?: boolean;
+	/** Dragged offset of the floating Zen panel (null = docked). */
+	zenModePosition?: { x: number; y: number } | null;
 	/** Send the outlines (not the text) of other notes open in tabs with each prompt. */
 	includeOpenTabs?: boolean;
 	/** Show raw tool arguments and output in the thinking trace (for debugging). */
@@ -77,6 +81,8 @@ export const DEFAULT_SETTINGS: AntidianSettings = {
 	cliPath: '',
 	caCertificates: '',
 	enableInlineDiff: true,
+	enableZenMode: true,
+	zenModePosition: null,
 	includeOpenTabs: false,
 	showRawToolData: false,
 };
@@ -181,6 +187,11 @@ export class AntidianSettingTab extends PluginSettingTab {
 						name: 'Inline editor diff',
 						desc: 'Show pending write approvals directly inside open notes with accept and reject actions.',
 						render: (setting) => this.renderInlineDiff(setting),
+					},
+					{
+						name: 'Zen mode',
+						desc: 'Show a compact floating chat panel at the bottom of the workspace when the Antidian sidebar is collapsed.',
+						render: (setting) => this.renderZenMode(setting),
 					},
 					{
 						name: 'Include open tabs',
@@ -337,6 +348,18 @@ export class AntidianSettingTab extends PluginSettingTab {
 						this.plugin.inlineDiffController.clearAll();
 					}
 					await this.plugin.saveSettings();
+				});
+		});
+	}
+
+	private renderZenMode(setting: Setting): void {
+		setting.addToggle((toggle) => {
+			toggle
+				.setValue(this.plugin.settings.enableZenMode ?? true)
+				.onChange(async (value) => {
+					this.plugin.settings.enableZenMode = value;
+					await this.plugin.saveSettings();
+					this.plugin.zenModeController?.reconcile();
 				});
 		});
 	}

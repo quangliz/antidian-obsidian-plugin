@@ -19,9 +19,48 @@ export function registerCommands(plugin: AntidianPlugin): void {
 	});
 
 	plugin.addCommand({
+		id: 'toggle-zen-mode',
+		name: 'Toggle zen mode',
+		checkCallback: (checking) => {
+			if (!plugin.zenModeController) return false;
+			if (!checking) {
+				if (!plugin.zenModeController.toggleVisibility()) {
+					new Notice('Collapse the sidebar to use zen mode.');
+				}
+			}
+			return true;
+		},
+	});
+
+	plugin.addCommand({
+		id: 'toggle-zen-mode-history',
+		name: 'Toggle zen mode history',
+		checkCallback: (checking) => {
+			if (!plugin.zenModeController?.hasHistory()) return false;
+			if (!checking) {
+				plugin.zenModeController.toggleHistory();
+			}
+			return true;
+		},
+	});
+
+	plugin.addCommand({
+		id: 'focus-zen-mode-input',
+		name: 'Focus zen mode input',
+		checkCallback: (checking) => {
+			if (!plugin.zenModeController?.hasActivePanel()) return false;
+			if (!checking) {
+				plugin.zenModeController.focusInput();
+			}
+			return true;
+		},
+	});
+
+	plugin.addCommand({
 		id: 'new-conversation',
 		name: 'New conversation',
 		callback: () => {
+			if (plugin.zenModeController?.startNewSession()) return;
 			void plugin.activateView().then((view) => {
 				view?.startNewSession();
 			});
@@ -32,9 +71,22 @@ export function registerCommands(plugin: AntidianPlugin): void {
 		id: 'search-conversations',
 		name: 'Search conversations',
 		callback: () => {
+			if (plugin.zenModeController?.openSessionSearch()) return;
 			void plugin.activateView({ focusPrompt: false }).then((view) => {
 				view?.openSessionSearch();
 			});
+		},
+	});
+
+	plugin.addCommand({
+		id: 'cycle-zen-mode-window',
+		name: 'Switch zen mode chat window',
+		checkCallback: (checking) => {
+			if (!plugin.zenModeController?.hasActivePanel()) return false;
+			if (!checking && !plugin.zenModeController.cycleSource()) {
+				new Notice('Only one antidian view is in the collapsed sidebar.');
+			}
+			return true;
 		},
 	});
 
