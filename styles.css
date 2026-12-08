@@ -4380,3 +4380,19 @@ button.antidian-jump-to-latest:focus-visible {
 		transform: translate(-50%, 0);
 	}
 }
+
+/* ── Custom Sidebar & Zen Font Sizes ─────────────────────────────────────── */
+
+.antidian-sidebar-container .antidian-message-user p,
+.antidian-sidebar-container .antidian-answer-body,
+.antidian-sidebar-container .antidian-answer-body p,
+.antidian-sidebar-container .antidian-answer-body li {
+	font-size: var(--antidian-sidebar-font-size, var(--font-ui-small)) !important;
+}
+
+.antidian-zen-history .antidian-message-user p,
+.antidian-zen-history .antidian-answer-body,
+.antidian-zen-history .antidian-answer-body p,
+.antidian-zen-history .antidian-answer-body li {
+	font-size: var(--antidian-zen-font-size, var(--font-ui-small)) !important;
+}

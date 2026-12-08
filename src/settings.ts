@@ -48,6 +48,10 @@ export interface AntidianSettings {
 	caCertificates?: string;
 	/** Highlight pending write approvals inline in open Markdown editors. */
 	enableInlineDiff?: boolean;
+	/** Custom font size in px for the sidebar chat (0 or undefined = Obsidian default). */
+	sidebarFontSize?: number;
+	/** Custom font size in px for Zen mode (0 or undefined = Obsidian default). */
+	zenFontSize?: number;
 	/** Send the outlines (not the text) of other notes open in tabs with each prompt. */
 	includeOpenTabs?: boolean;
 	/** Show raw tool arguments and output in the thinking trace (for debugging). */
@@ -77,6 +81,8 @@ export const DEFAULT_SETTINGS: AntidianSettings = {
 	cliPath: '',
 	caCertificates: '',
 	enableInlineDiff: true,
+	sidebarFontSize: 0,
+	zenFontSize: 0,
 	includeOpenTabs: false,
 	showRawToolData: false,
 };
@@ -181,6 +187,16 @@ export class AntidianSettingTab extends PluginSettingTab {
 						name: 'Inline editor diff',
 						desc: 'Show pending write approvals directly inside open notes with accept and reject actions.',
 						render: (setting) => this.renderInlineDiff(setting),
+					},
+					{
+						name: 'Sidebar font size',
+						desc: 'Override the message font size in the Antidian sidebar.',
+						render: (setting) => this.renderFontSize(setting, 'sidebarFontSize'),
+					},
+					{
+						name: 'Zen mode font size',
+						desc: 'Override the message font size in Zen mode.',
+						render: (setting) => this.renderFontSize(setting, 'zenFontSize'),
 					},
 					{
 						name: 'Include open tabs',
@@ -337,6 +353,32 @@ export class AntidianSettingTab extends PluginSettingTab {
 						this.plugin.inlineDiffController.clearAll();
 					}
 					await this.plugin.saveSettings();
+				});
+		});
+	}
+
+	private renderFontSize(
+		setting: Setting,
+		key: 'sidebarFontSize' | 'zenFontSize',
+	): void {
+		const options: Record<string, string> = {
+			'0': 'Default',
+			'12': '12 px',
+			'13': '13 px',
+			'14': '14 px',
+			'15': '15 px',
+			'16': '16 px',
+			'18': '18 px',
+		};
+		setting.addDropdown((dropdown) => {
+			dropdown
+				.addOptions(options)
+				.setValue(String(this.plugin.settings[key] ?? 0))
+				.onChange(async (value) => {
+					const parsed = Number(value);
+					this.plugin.settings[key] = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+					await this.plugin.saveSettings();
+					this.plugin.applyFontSizes();
 				});
 		});
 	}

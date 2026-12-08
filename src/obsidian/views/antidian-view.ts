@@ -314,7 +314,19 @@ export class AntidianView extends ItemView implements HoverParent {
 			}
 		});
 
+		this.applyFontSizes();
 		void this.connect();
+	}
+
+	public applyFontSizes(): void {
+		const sidebarSize = this.plugin.settings.sidebarFontSize ?? 0;
+		const zenSize = this.plugin.settings.zenFontSize ?? 0;
+		const zenVal = zenSize > 0 ? `${zenSize}px` : '';
+		this.messagesEl?.setCssProps({ '--antidian-zen-font-size': zenVal });
+		this.rootEl?.setCssProps({
+			'--antidian-sidebar-font-size': sidebarSize > 0 ? `${sidebarSize}px` : '',
+			'--antidian-zen-font-size': zenVal,
+		});
 	}
 
 	async onClose(): Promise<void> {
