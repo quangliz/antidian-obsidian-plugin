@@ -24,7 +24,7 @@ export default defineConfig(
 			},
 			parserOptions: {
 				projectService: {
-					allowDefaultProject: ['eslint.config.mts', 'manifest.json', 'test/*.mjs'],
+					allowDefaultProject: ['eslint.config.mts', 'manifest.json', 'test/*.mjs', 'eval/*.mjs'],
 					// test/*.mjs files sit outside tsconfig; allow more than the default 8.
 					maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 64,
 				},
