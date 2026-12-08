@@ -2,9 +2,11 @@ import type {
 	ChangeSet,
 	ValidationError,
 	ValidationResult,
+	ValidationWarning,
 } from '../types/changes';
 import type { VaultInspectionService, VaultService } from '../types/vault';
 import { binaryMimeForPath } from '../files';
+import { inspectContentGuardrails } from './content-guards';
 import { applyOperationToContent } from './overlay';
 
 type ValidatorVault = VaultInspectionService &
@@ -19,6 +21,7 @@ export class ChangeSetValidator {
 
 	async validate(changeSet: ChangeSet): Promise<ValidationResult> {
 		const errors: ValidationError[] = [];
+		const warnings: ValidationWarning[] = [];
 		const seenCreatedPaths = new Set<string>();
 		const virtualContents = new Map<string, string | null>();
 		const diskMtimeChecked = new Set<string>();
@@ -179,12 +182,28 @@ export class ChangeSetValidator {
 				continue;
 			}
 
+			const guard = inspectContentGuardrails(
+				normPath,
+				currentContent,
+				applied.content,
+			);
+			for (const err of guard.errors) {
+				errors.push({ operationIndex: i, ...err });
+			}
+			for (const warn of guard.warnings) {
+				warnings.push({ operationIndex: i, ...warn });
+			}
+			if (guard.errors.length > 0) {
+				continue;
+			}
+
 			virtualContents.set(normPath, applied.content);
 		}
 
 		return {
 			valid: errors.length === 0,
 			errors,
+			...(warnings.length > 0 ? { warnings } : {}),
 		};
 	}
 

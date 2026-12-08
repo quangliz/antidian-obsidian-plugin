@@ -91,9 +91,20 @@ export interface ValidationError {
 	message: string;
 }
 
+export type ValidationWarningCode = 'dropped_block_ids' | 'unclosed_code_fence';
+
+export interface ValidationWarning {
+	operationIndex: number;
+	path: string;
+	code: ValidationWarningCode;
+	message: string;
+}
+
 export interface ValidationResult {
 	valid: boolean;
 	errors: ValidationError[];
+	/** Non-blocking structural warnings surfaced to the model in tool output. */
+	warnings?: ValidationWarning[];
 }
 
 export type DiffLineType = 'context' | 'added' | 'removed';

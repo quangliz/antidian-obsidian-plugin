@@ -113,12 +113,14 @@ export class MutationGate {
 			};
 		}
 
+		const warnings = validation.warnings?.map((w) => w.message);
+
 		const diff = (await this.deps.diffGenerator.generate(single)).files[0];
 		if (!diff) {
 			return { staged: false, applied: false, error: 'Could not compute a diff for this change.' };
 		}
 
-		if (opts.mode === 'auto') return this.apply(single, diff, opts);
+		if (opts.mode === 'auto') return this.apply(single, diff, opts, warnings);
 
 		// Ask mode: ask now, answer the tool call without waiting for the user.
 		this.awaiting.set(path, single.id);
@@ -132,6 +134,7 @@ export class MutationGate {
 			changeId: single.id,
 			_diff: diff,
 			message: PENDING_MESSAGE,
+			...(warnings && warnings.length > 0 ? { warnings } : {}),
 		};
 	}
 
@@ -209,6 +212,7 @@ export class MutationGate {
 		single: ChangeSet,
 		diff: FileDiff,
 		opts: MutationReviewOptions,
+		warnings?: string[],
 	): Promise<Record<string, unknown>> {
 		try {
 			const diffSummary =
@@ -243,6 +247,7 @@ export class MutationGate {
 				opts.mode === 'auto'
 					? 'Change applied automatically (auto mode).'
 					: 'The user approved this change and it has been applied to the vault.',
+			...(warnings && warnings.length > 0 ? { warnings } : {}),
 		};
 	}
 }
