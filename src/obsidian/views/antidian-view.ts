@@ -837,7 +837,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		// Wikilinks in rendered answers and thoughts open notes like in the editor.
 		registerInternalLinkHandlers(this, this.app, this.messagesEl, () => '', this);
 		this.responseQuotePopover = new ResponseQuotePopover(
-			this.rootEl,
+			this.rootEl.doc.body,
 			this.messagesEl,
 			(text) => this.promptBar?.addQuote(text),
 			(text) => {
