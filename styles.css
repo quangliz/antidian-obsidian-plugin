@@ -3408,7 +3408,7 @@ button.antidian-msg-action-btn:disabled {
 /* ── Floating Selection Actions Popover on Response Selection ─────────────── */
 
 .antidian-quote-popover {
-	position: absolute;
+	position: fixed;
 	z-index: 40;
 	display: flex;
 	align-items: center;
