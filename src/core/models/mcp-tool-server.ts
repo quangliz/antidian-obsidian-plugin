@@ -25,6 +25,12 @@ interface JsonRpcRequest {
 
 const MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024;
 
+/**
+ * Shared by every server in the process: approvals shown in notes are keyed
+ * by call ID, and conversation tabs each run their own server.
+ */
+let callCounter = 0;
+
 export class McpToolServer {
 	private registry: ToolRegistry;
 	private server: http.Server | null = null;
@@ -32,7 +38,6 @@ export class McpToolServer {
 	private info: McpToolServerInfo | null = null;
 	private activeTurnContext: ToolContext | undefined;
 	private onToolStart?: (event: McpToolCallEvent) => void;
-	private callCounter = 0;
 	private onToolEnd?: (event: McpToolCallEvent) => void;
 
 	constructor(registry: ToolRegistry) {
@@ -250,7 +255,7 @@ export class McpToolServer {
 				return;
 			}
 
-			const callId = `mcp-${++this.callCounter}`;
+			const callId = `mcp-${++callCounter}`;
 			this.onToolStart?.({ callId, toolName: name, toolArgs: args });
 
 			if (

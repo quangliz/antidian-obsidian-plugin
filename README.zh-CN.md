@@ -46,6 +46,7 @@ Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨�
 - **斜杠命令和技能（skills）。** 智能体提供的每个命令和技能都会出现在 `/` 菜单中，每个命令也会以 `Antidian: Run /<name>` 的形式出现在命令面板里，因此可以为它绑定快捷键。如果有选中的文本，命令会作用于选中内容。
 - **每个仓库、每个文件夹都有自己的规则。** 在 `AGENTS.md` 中描述你的仓库是如何组织的，智能体在每次对话中都会遵循。放在某个文件夹里的 `AGENTS.md` 会为其中的笔记补充规则。
 - **需要时可以接入更多工具。** Excalidraw MCP 等配套插件会自动连接，你也可以在设置中添加其他工具服务器（MCP）。
+- **同时进行多个对话。** 点击 **+** 旁边的 **New conversation tab** 按钮（或使用同名命令），即可在当前对话旁边再打开一个对话。每个标签页都有自己的回复、待审阅的修改和旁支提问，因此一个标签页工作时，你可以在另一个里继续对话；顶部栏会用标签页列表代替标题，显示所有标签页以及哪些正在回复；中键点击标签页即可关闭。这些标签页就是普通的 Obsidian 标签页：可以拖到编辑区，或拖出成为独立窗口。每多一个标签页就会多运行一个 Antigravity CLI 进程，所选模型对所有标签页生效。
 - **旁支提问和分叉对话。** 输入 `/btw` 加上问题，即可在侧边卡片中就当前对话提问，而不会把它加入对话；后续追问留在这个旁支线程中，直到你关闭卡片。在任意回复上点击 **Fork conversation from here**，会从该处开始一个新对话，原对话保持不变。
 - **笔记中的按钮和供其他插件使用的 API。** 像 ```` ```antidian ```` 这样带有 `label:` 和 `prompt:` 行的代码块（加上 `new: true` 则在新对话中发送）会变成一个按钮，把其中的提示词发送到侧边栏；提示词会显示在按钮下方，在你点击之前什么都不会运行。其他插件（QuickAdd、Templater 或你自己的脚本）可以通过 `app.plugins.plugins.antidian.api` 发送提示词和运行命令。
 - **保留对话成果。** 可以把任意回复（或其中高亮的片段）插入当前笔记，把回复变成一篇新笔记，把整个对话保存为笔记，按时间分组浏览或搜索对话，还可以撤销某一轮对话后重试。
@@ -97,6 +98,7 @@ Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨�
 | --- | --- |
 | `Antidian: Open sidebar` | 打开对话侧边栏并聚焦输入框 |
 | `Antidian: New conversation` | 开始新对话并聚焦输入框 |
+| `Antidian: New conversation tab` | 在当前对话旁边再打开一个对话 |
 | `Antidian: Search conversations` | 打开对话抽屉并聚焦搜索框 |
 | `Antidian: Cycle permission mode` | 在 Ask、Plan 和 Auto 之间切换 |
 | `Antidian: Toggle active note context` | 开启或关闭自动附带当前笔记作为上下文 |

@@ -1,0 +1,70 @@
+import type { ChangeStagingManager, StagedVaultOverlay } from '../transactions';
+import type { NoteTemplateService } from '../types/templates';
+import type { VaultService } from '../types/vault';
+import {
+	ToolRegistry,
+	createAppendNoteTool,
+	createCreateNoteTool,
+	createDeleteNoteTool,
+	createEditNoteTool,
+	createGetNoteOutlineTool,
+	createGetVaultOverviewTool,
+	createInspectLinksTool,
+	createListNotesTool,
+	createMoveNoteTool,
+	createPatchNoteTool,
+	createReadNoteTool,
+	createReplaceBlockTool,
+	createSearchNotesTool,
+	createUpdateFocusTool,
+	createUpdateFrontmatterTool,
+} from './index';
+import { createGetDailyNoteTool, createGetTemplateTool } from './templates';
+
+export interface VaultToolDeps {
+	vault: VaultService;
+	templates: NoteTemplateService;
+}
+
+/** The tools that only read the vault. */
+export function createReadOnlyToolRegistry(deps: VaultToolDeps): ToolRegistry {
+	const registry = new ToolRegistry();
+	registry.register(createGetVaultOverviewTool(deps.vault));
+	registry.register(createListNotesTool(deps.vault));
+	registry.register(createGetNoteOutlineTool(deps.vault));
+	registry.register(createInspectLinksTool(deps.vault));
+	registry.register(createSearchNotesTool(deps.vault));
+	registry.register(createReadNoteTool(deps.vault));
+	registry.register(createGetDailyNoteTool(deps.templates));
+	registry.register(createGetTemplateTool(deps.templates));
+	return registry;
+}
+
+/**
+ * Every `antidian-vault` tool of one conversation: writes are staged in
+ * `staging`, and reads see the staged changes through `overlay`.
+ */
+export function createVaultToolRegistry(
+	deps: VaultToolDeps & { staging: ChangeStagingManager; overlay: StagedVaultOverlay },
+): ToolRegistry {
+	const { vault, staging, overlay } = deps;
+	const registry = new ToolRegistry();
+	registry.register(createGetVaultOverviewTool(vault));
+	registry.register(createListNotesTool(vault));
+	registry.register(createGetNoteOutlineTool(vault, overlay));
+	registry.register(createInspectLinksTool(vault));
+	registry.register(createSearchNotesTool(vault));
+	registry.register(createReadNoteTool(vault, overlay));
+	registry.register(createCreateNoteTool(staging));
+	registry.register(createPatchNoteTool(staging));
+	registry.register(createReplaceBlockTool(staging));
+	registry.register(createAppendNoteTool(staging));
+	registry.register(createUpdateFrontmatterTool(staging));
+	registry.register(createEditNoteTool(staging));
+	registry.register(createMoveNoteTool(staging));
+	registry.register(createDeleteNoteTool(staging));
+	registry.register(createGetDailyNoteTool(deps.templates));
+	registry.register(createGetTemplateTool(deps.templates));
+	registry.register(createUpdateFocusTool());
+	return registry;
+}

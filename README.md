@@ -44,6 +44,7 @@ Antidian brings Google's Antigravity agent into Obsidian and gives it careful, r
 - **Slash commands and skills.** Every command and skill the agent offers shows up after `/`, and each command also appears in the command palette as `Antidian: Run /<name>`, so you can bind it to a hotkey. It runs on the selected text, if any.
 - **Your rules, per vault and per folder.** Describe how your vault is organized in `AGENTS.md` and the agent follows it in every conversation. An `AGENTS.md` inside a folder adds rules for the notes in it.
 - **More tools when you need them.** Companion plugins such as Excalidraw MCP connect on their own, and you can add other tool servers (MCP) in Settings.
+- **Several conversations at once.** **New conversation tab** (the button next to **+**, or the command) opens another conversation beside the current one. Each tab has its own answer, edits to review, and side questions, so one can work while you talk in another; the top bar lists every tab in place of the title and shows which ones are answering; middle-click a tab to close it. Tabs are ordinary Obsidian tabs: drag one into the editor area or out into its own window. Each extra tab runs its own copy of the Antigravity CLI, and the model choice applies to all of them.
 - **Side questions and forks.** Type `/btw` and a question to ask about the conversation in a side card without adding to it; follow-ups stay in that side thread until you close it. **Fork conversation from here** on any response starts a new conversation from that point and leaves the original as it was.
 - **Buttons in notes and an API for other plugins.** A code block such as ```` ```antidian ```` with `label:` and `prompt:` lines (and `new: true` for a fresh conversation) becomes a button that sends its prompt to the sidebar; the prompt is shown under it, and nothing runs until you click. Other plugins (QuickAdd, Templater, your own scripts) can send prompts and run commands through `app.plugins.plugins.antidian.api`.
 - **Keep the conversation.** Insert any response (or highlighted excerpt) into your active note, turn a response into a new note, save a full conversation as a note, browse conversations grouped by recency or search them, and undo a turn to try again.
@@ -95,6 +96,7 @@ In every mode, an edit is only applied if it targets a path inside your vault, t
 | --- | --- |
 | `Antidian: Open sidebar` | Open the chat sidebar and focus the composer |
 | `Antidian: New conversation` | Start a fresh conversation and focus the composer |
+| `Antidian: New conversation tab` | Open another conversation next to the current one |
 | `Antidian: Search conversations` | Open the conversation drawer with search focused |
 | `Antidian: Cycle permission mode` | Switch between Ask, Plan, and Auto |
 | `Antidian: Toggle active note context` | Turn automatic active-note context on or off |

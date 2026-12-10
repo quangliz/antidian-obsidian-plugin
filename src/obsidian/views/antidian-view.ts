@@ -16,6 +16,7 @@ import {
 	ContextService,
 } from '../../core/types/context';
 import { Agent, AgentStepEvent } from '../../core/agent';
+import type { ConversationRuntime } from '../../core/conversation-runtime';
 import { Message, MediaInput } from '../../core/types/model';
 import { ChangeSetValidator, type ApprovalDecision } from '../../core/transactions';
 import {
@@ -108,6 +109,9 @@ export class AntidianView extends ItemView implements HoverParent {
 	private plugin: AntidianPlugin;
 	private contextService: ContextService;
 	private agent: Agent;
+	/** This tab's own `agy` process, MCP server, and staged changes. */
+	private readonly runtime: ConversationRuntime;
+	private tabStripEl: HTMLElement | null = null;
 	private validator?: ChangeSetValidator;
 	private unsubscribeContext: (() => void) | null = null;
 	private unsubscribeSessionInfo: (() => void) | null = null;
@@ -150,7 +154,18 @@ export class AntidianView extends ItemView implements HoverParent {
 	private messagesResizeObserver: ResizeObserver | null = null;
 
 	private history: Message[] = [];
-	private isRunning = false;
+	private running = false;
+
+	/** Whether an answer is coming in this tab; other tabs show it in their tab list. */
+	private get isRunning(): boolean {
+		return this.running;
+	}
+
+	private set isRunning(value: boolean) {
+		if (this.running === value) return;
+		this.running = value;
+		this.plugin.notifyTabsChanged();
+	}
 	private turnToken = 0;
 
 	// Live session usage tracking
@@ -165,7 +180,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		super(leaf);
 		this.plugin = plugin;
 		this.contextService = plugin.workspaceAdapter;
-		this.agent = plugin.agent;
+		this.runtime = plugin.claimRuntime(this);
+		this.agent = this.runtime.agent;
 		this.validator = plugin.validator;
 
 		this.modelMenuController = new ModelMenuController({
@@ -180,7 +196,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			fetchUserQuota: () =>
 				this.plugin.antigravityProvider.fetchUserQuota(),
 			getContextUsage: () =>
-				this.plugin.antigravityProvider.getContextUsage(),
+				this.provider.getContextUsage(),
 			getSessionStats: () => ({
 				promptTokens: this.sessionPromptTokens,
 				candidateTokens: this.sessionCandidateTokens,
@@ -196,7 +212,17 @@ export class AntidianView extends ItemView implements HoverParent {
 	}
 
 	getDisplayText(): string {
-		return 'Antidian';
+		return this.runtime ? this.currentTitle() : 'Antidian';
+	}
+
+	/** This tab's conversation backend (its session, title, and context use). */
+	private get provider() {
+		return this.runtime.provider;
+	}
+
+	/** The conversation open in this tab, once it has started. */
+	public getSessionId(): string | null {
+		return this.provider.getSessionId();
 	}
 
 	getIcon(): string {
@@ -306,8 +332,9 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.renderInputCard();
 
 		this.unsubscribeSessionInfo =
-			this.plugin.antigravityProvider.onSessionInfoChange(() => {
+			this.provider.onSessionInfoChange(() => {
 				this.recordPendingForkIfReady();
+				this.plugin.notifyTabsChanged();
 				this.updateSessionTitle();
 				this.updateModelChoice();
 			});
@@ -384,6 +411,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.promptBar?.destroy();
 		this.modelMenuController.closeMenu();
 		this.contentEl.empty();
+		this.tabStripEl = null;
+		this.plugin.releaseRuntime(this, this.runtime);
 	}
 
 	private renderTopNav(): void {
@@ -401,7 +430,7 @@ export class AntidianView extends ItemView implements HoverParent {
 					: sessions;
 			},
 			getCurrentSessionId: () =>
-				this.plugin.antigravityProvider.getSessionId(),
+				this.provider.getSessionId(),
 			getSessionForks: () => this.plugin.settings.sessionForks ?? {},
 			getSessionTitles: () => this.plugin.settings.sessionTitles ?? {},
 			loadDrawerWidth: () => {
@@ -447,6 +476,11 @@ export class AntidianView extends ItemView implements HoverParent {
 		);
 
 		this.sessionTitleEl = this.topNavEl.createSpan({ cls: 'antidian-nav-title' });
+		// With several tabs open, their list takes the title's place in this row.
+		this.tabStripEl = this.topNavEl.createDiv({
+			cls: 'antidian-tab-strip',
+			attr: { role: 'tablist', 'aria-label': 'Conversation tabs' },
+		});
 		this.updateSessionTitle();
 
 		const rightGroup = this.topNavEl.createDiv({
@@ -478,6 +512,14 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.sessionMenu?.close();
 			this.startNewSession();
 		};
+
+		const newTabBtn = rightGroup.createEl('button', { cls: 'antidian-nav-btn' });
+		setIcon(newTabBtn, 'square-plus');
+		setTooltip(newTabBtn, 'New conversation tab');
+		newTabBtn.onclick = () => {
+			this.sessionMenu?.close();
+			void this.plugin.openConversationTab(this);
+		};
 	}
 
 	/** The conversation as a note's content, or null before anything was said. */
@@ -490,7 +532,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				notes: t.thinkingState?.notePaths(),
 			}));
 		if (turns.length === 0) return null;
-		const provider = this.plugin.antigravityProvider;
+		const provider = this.provider;
 		const sessionId = provider.getSessionId() ?? undefined;
 		const title =
 			(sessionId ? this.plugin.settings.sessionTitles?.[sessionId]?.trim() : undefined) ||
@@ -511,26 +553,101 @@ export class AntidianView extends ItemView implements HoverParent {
 		return null;
 	}
 
-	private updateSessionTitle(): void {
-		if (!this.sessionTitleEl) return;
-		const provider = this.plugin.antigravityProvider;
+	/** The title shown for this conversation in the nav bar and the tab list. */
+	private currentTitle(): string {
+		const provider = this.provider;
 		const currentId = provider.getSessionId();
 		const customTitle = currentId
 			? this.plugin.settings.sessionTitles?.[currentId]?.trim()
 			: undefined;
-		const title = this.loadingSession
+		return this.loadingSession
 			? (this.plugin.settings.sessionTitles?.[this.loadingSession.sessionId]?.trim() ||
 				this.loadingSession.title ||
 				UNTITLED_SESSION)
-			: (customTitle ??
-				provider.getSessionTitle() ??
-				this.resumedTitle ??
+			: (customTitle ||
+				provider.getSessionTitle() ||
+				this.resumedTitle ||
 				(currentId && this.history.length > 0
 					? UNTITLED_SESSION
 					: 'New chat'));
+	}
+
+	private updateSessionTitle(): void {
+		if (!this.sessionTitleEl) return;
+		const title = this.currentTitle();
 		this.sessionTitleEl.setText(title);
 		this.sessionTitleEl.setAttribute('title', title);
 		this.sessionTitleEl.toggleClass('is-loading', !!this.loadingSession);
+		// Obsidian's tab header and tooltip read getDisplayText(); it has no public refresh.
+		(this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+		this.plugin.notifyTabsChanged();
+	}
+
+	/**
+	 * Lists the open conversation tabs under the nav bar when there is more
+	 * than one: their titles, which ones are answering, and a way to close them.
+	 */
+	public refreshTabStrip(): void {
+		const strip = this.tabStripEl;
+		if (!strip) return;
+		const views = this.plugin.listViews();
+		const several = views.length > 1;
+		strip.empty();
+		strip.toggle(several);
+		this.sessionTitleEl?.toggle(!several);
+		strip.parentElement?.toggleClass('has-tabs', several);
+		if (!several) return;
+		views.forEach((view, index) => {
+			const isSelf = view === this;
+			const title = view.tabTitle();
+			const tab = strip.createDiv({
+				cls: 'antidian-tab' + (isSelf ? ' is-active' : ''),
+				attr: {
+					role: 'tab',
+					'aria-selected': String(isSelf),
+					tabindex: isSelf ? '-1' : '0',
+				},
+			});
+			if (view.loadingSession) tab.addClass('is-loading');
+			if (view.isAnswering()) {
+				tab.addClass('is-running');
+				const dot = tab.createSpan({ cls: 'antidian-tab-running' });
+				setTooltip(dot, 'Answering');
+			}
+			tab.createSpan({ cls: 'antidian-tab-title', text: title });
+			setTooltip(tab, isSelf ? title : `${title} (middle-click to close)`);
+			if (!isSelf) {
+				const open = () => void this.plugin.revealView(view);
+				tab.addEventListener('click', open);
+				tab.addEventListener('keydown', (evt) => {
+					if (evt.key === 'Enter' || evt.key === ' ') {
+						evt.preventDefault();
+						open();
+					}
+				});
+			}
+			// Middle-click closes any tab; only the active one shows a close button.
+			tab.addEventListener('auxclick', (evt) => {
+				if (evt.button !== 1) return;
+				evt.preventDefault();
+				view.leaf.detach();
+			});
+			if (!isSelf) return;
+			const close = tab.createEl('button', {
+				cls: 'clickable-icon antidian-tab-close',
+				attr: { 'aria-label': `Close ${title}` },
+			});
+			setIcon(close, 'x');
+			close.addEventListener('click', (evt) => {
+				evt.stopPropagation();
+				view.leaf.detach();
+			});
+		});
+	}
+
+	/** Short title for the tab list. */
+	public tabTitle(): string {
+		return this.currentTitle();
 	}
 
 	private renameSession(sessionId: string, newTitle: string): void {
@@ -541,7 +658,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.plugin.settings.sessionTitles = titles;
 		void this.plugin.saveData(this.plugin.settings);
 
-		if (this.plugin.antigravityProvider.getSessionId() === sessionId) {
+		if (this.provider.getSessionId() === sessionId) {
 			this.resumedTitle = trimmed;
 			this.updateSessionTitle();
 		}
@@ -570,14 +687,21 @@ export class AntidianView extends ItemView implements HoverParent {
 		await this.plugin.saveData(this.plugin.settings);
 		void deleteAgySessionData(sessionId);
 
-		if (this.plugin.antigravityProvider.getSessionId() === sessionId) {
+		if (this.provider.getSessionId() === sessionId) {
 			this.startNewSession();
 		}
 		new Notice('Conversation deleted.');
 	}
 
 	private async switchSession(session: AcpSessionSummary): Promise<void> {
-		if (session.sessionId === this.plugin.antigravityProvider.getSessionId()) {
+		if (session.sessionId === this.provider.getSessionId()) {
+			return;
+		}
+		// Two `agy` processes must not continue one session: show the tab that has it.
+		const openIn = this.plugin.findViewWithSession(session.sessionId, this);
+		if (openIn) {
+			this.sessionMenu?.close();
+			await this.plugin.revealView(openIn);
 			return;
 		}
 		if (this.isRunning) {
@@ -950,13 +1074,13 @@ export class AntidianView extends ItemView implements HoverParent {
 			app: this.app,
 			component: this,
 			ask: (question, callbacks) =>
-				this.plugin.sideChatService.ask(
+				this.runtime.sideChat.ask(
 					question,
 					this.renderedTurns.map((t) => ({ userText: t.userText, agentText: t.agentText ?? '' })),
 					callbacks,
 				),
-			cancel: () => this.plugin.sideChatService.cancel(),
-			endThread: () => void this.plugin.sideChatService.close(),
+			cancel: () => this.runtime.sideChat.cancel(),
+			endThread: () => void this.runtime.sideChat.close(),
 		});
 		const pendingBarSlotEl = this.centerContainerEl.createDiv({
 			cls: 'antidian-elicitation-slot',
@@ -1025,11 +1149,14 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	/** Saving also passes the choice on to the backend. */
 	private saveModelChoice(): void {
-		void this.plugin.saveSettings().then(() => this.updateModelChoice());
+		// The model is a setting for every tab: update their pickers too.
+		void this.plugin.saveSettings().then(() => {
+			for (const view of this.plugin.listViews()) view.updateModelChoice();
+		});
 		this.promptBar?.playRainbowSweep();
 	}
 
-	private updateModelChoice(): void {
+	public updateModelChoice(): void {
 		this.promptBar?.updateModelLabel();
 		this.modelMenuController.refresh();
 	}
@@ -1606,7 +1733,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	private recordPendingForkIfReady(): void {
 		const pending = this.pendingForkParent;
 		if (!pending || pending.forking) return;
-		const childId = this.plugin.antigravityProvider.getSessionId();
+		const childId = this.provider.getSessionId();
 		if (!childId || childId === pending.parentId) return;
 		this.pendingForkParent = null;
 		const forks = { ...(this.plugin.settings.sessionForks ?? {}) };
@@ -1973,9 +2100,8 @@ export class AntidianView extends ItemView implements HoverParent {
 			}
 		}
 
-		const parentSessionId = this.plugin.antigravityProvider.getSessionId();
-		const parentTitle =
-			this.plugin.antigravityProvider.getSessionTitle() ?? this.resumedTitle;
+		const parentSessionId = this.provider.getSessionId();
+		const parentTitle = this.provider.getSessionTitle() ?? this.resumedTitle;
 		const forkTitle = parentTitle
 			? /\(fork\)$/i.test(parentTitle)
 				? parentTitle

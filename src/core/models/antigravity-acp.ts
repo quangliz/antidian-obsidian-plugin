@@ -43,6 +43,7 @@ import {
 	wasSuspendedSince,
 } from './agy-diagnostics';
 import { resolveAppDataDir } from './app-data-dir';
+import { cleanSessionTitle } from '../sessions/title';
 import type { McpToolServer } from './mcp-tool-server';
 import {
 	classifyToolPermission,
@@ -2089,8 +2090,9 @@ export class AntigravityAcpClient {
 		if (!update?.sessionUpdate) return;
 
 		if (update.sessionUpdate === 'session_info_update') {
-			if (typeof update.title === 'string' && update.title.trim()) {
-				this.sessionTitle = update.title.trim();
+			const title = cleanSessionTitle(update.title);
+			if (title) {
+				this.sessionTitle = title;
 				this.emitSessionInfo();
 			}
 			return;
@@ -2307,10 +2309,7 @@ export function parseSessionList(
 		if (typeof e.cwd === 'string' && !sameCwd(e.cwd, cwd)) continue;
 		out.push({
 			sessionId: e.sessionId,
-			title:
-				typeof e.title === 'string' && e.title.trim()
-					? e.title.trim()
-					: undefined,
+			title: cleanSessionTitle(e.title),
 			updatedAt: typeof e.updatedAt === 'string' ? e.updatedAt : undefined,
 		});
 	}
