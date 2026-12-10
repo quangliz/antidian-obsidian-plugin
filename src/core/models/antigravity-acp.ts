@@ -181,10 +181,12 @@ export interface AntigravityAcpOptions {
 	/** Injectable quota fetcher for unit tests. */
 	quotaFetcher?: () => Promise<UserQuotaResponse | null>;
 	/**
-	 * Runs before every session is created, loaded, resumed, or forked; a
-	 * rejection stops it. Used to confirm the vault's executable customizations.
+	 * Runs before every session is created, loaded, resumed, or forked, and
+	 * before every prompt (agy reads hooks when a prompt runs, not only when a
+	 * session starts); a rejection stops it. Confirms the vault's executable
+	 * customizations.
 	 */
-	beforeSession?: () => Promise<void>;
+	guardWorkspace?: () => Promise<void>;
 }
 
 /** A stored conversation as reported by ACP `session/list`. */
@@ -545,7 +547,7 @@ export class AntigravityAcpClient {
 	private quotaFetchPromise: Promise<UserQuotaResponse | null> | null = null;
 	private onCacheUpdate?: (cache: CachedProviderMetadata) => void;
 	private quotaFetcher?: () => Promise<UserQuotaResponse | null>;
-	private beforeSession?: () => Promise<void>;
+	private guardWorkspace?: () => Promise<void>;
 	private contextUsage: ContextWindowUsage | null = null;
 	private availableCommands: AvailableCommand[] = [];
 	private activeCallbacks: AcpStreamCallbacks | null = null;
@@ -587,7 +589,7 @@ export class AntigravityAcpClient {
 		this.appDataDir = options.appDataDir ?? resolveAppDataDir();
 		this.onCacheUpdate = options.onCacheUpdate;
 		this.quotaFetcher = options.quotaFetcher;
-		this.beforeSession = options.beforeSession;
+		this.guardWorkspace = options.guardWorkspace;
 		if (options.initialCache) {
 			this.hydrateCache(options.initialCache);
 		}
@@ -1247,6 +1249,7 @@ export class AntigravityAcpClient {
 				}
 			}
 
+			await this.guardWorkspace?.();
 			this.conversationId = this.sessionId;
 			const result = (await this.sendRequest(
 				'session/prompt',
@@ -1388,7 +1391,7 @@ export class AntigravityAcpClient {
 
 	/** Shared `session/new` / `session/load` params: vault cwd, MCP server, system prompt. */
 	private async buildSessionParams(): Promise<Record<string, unknown>> {
-		await this.beforeSession?.();
+		await this.guardWorkspace?.();
 		const mcpServers: Record<string, unknown>[] = [];
 		const seenNames = new Set<string>();
 		if (this.mcpToolServer) {

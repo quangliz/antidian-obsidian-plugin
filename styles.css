@@ -4640,3 +4640,111 @@ button.antidian-inline-edit-btn.is-reject {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* Prompt buttons (```antidian blocks) */
+.antidian-prompt-button {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--size-4-1);
+	margin: var(--size-4-2) 0;
+}
+
+.antidian-prompt-button-run {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-4-2);
+}
+
+.antidian-prompt-button-icon {
+	display: inline-flex;
+}
+
+.antidian-prompt-button-icon svg {
+	width: var(--icon-s);
+	height: var(--icon-s);
+}
+
+.antidian-prompt-button-prompt {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	overflow-wrap: anywhere;
+}
+
+.antidian-prompt-button-error {
+	color: var(--text-error);
+	font-size: var(--font-ui-small);
+}
+
+/* Side questions (/btw) */
+.antidian-side-chat-card .antidian-question-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.antidian-side-chat-note {
+	margin-left: var(--size-4-2);
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.antidian-side-chat-actions {
+	display: flex;
+	gap: var(--size-2-1);
+}
+
+.antidian-side-chat-thread {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-2);
+	max-height: 40vh;
+	overflow-y: auto;
+}
+
+.antidian-side-chat-thread:empty {
+	display: none;
+}
+
+.antidian-side-chat-question {
+	align-self: flex-end;
+	max-width: 90%;
+	padding: var(--size-4-1) var(--size-4-2);
+	border-radius: var(--radius-m);
+	background: var(--background-modifier-hover);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.antidian-side-chat-answer {
+	font-size: var(--font-ui-small);
+	overflow-wrap: anywhere;
+}
+
+.antidian-side-chat-answer > :first-child {
+	margin-top: 0;
+}
+
+.antidian-side-chat-answer > :last-child {
+	margin-bottom: 0;
+}
+
+.antidian-side-chat-stream {
+	white-space: pre-wrap;
+}
+
+.antidian-side-chat-status {
+	color: var(--text-muted);
+	font-style: italic;
+}
+
+.antidian-side-chat-answer.is-error {
+	color: var(--text-error);
+}
+
+.antidian-side-chat-input {
+	width: 100%;
+	min-height: 2.2em;
+	resize: vertical;
+	font-size: var(--font-ui-small);
+}

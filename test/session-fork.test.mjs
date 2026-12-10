@@ -8,7 +8,7 @@ import { AntigravityAcpClient } from '../src/core/models/antigravity-acp.ts';
 import { nativeForkDividerIndex } from '../src/core/sessions/trace.ts';
 
 /** A fake `agy` that advertises `session/fork` unless `noFork` is set, logging session requests. */
-async function withClient(run, { noFork = false, failFork = false, beforeSession } = {}) {
+async function withClient(run, { noFork = false, failFork = false, guardWorkspace } = {}) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'antidian-fork-'));
 	const bin = path.join(dir, 'fake-agy.mjs');
 	const log = path.join(dir, 'log.jsonl');
@@ -37,7 +37,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 `,
 		{ mode: 0o755 },
 	);
-	const client = new AntigravityAcpClient({ cliPath: bin, cwd: dir, quotaFetcher: async () => null, beforeSession });
+	const client = new AntigravityAcpClient({ cliPath: bin, cwd: dir, quotaFetcher: async () => null, guardWorkspace });
 	const requests = () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean);
 	try {
 		await run(client, requests);
@@ -86,7 +86,7 @@ test('a refused trust check stops the fork instead of falling back', async () =>
 		await assert.rejects(client.forkCurrentSession(), /not trusted/);
 		assert.ok(!requests().some((r) => r.startsWith('fork')));
 	}, {
-		beforeSession: async () => {
+		guardWorkspace: async () => {
 			if (!allow) throw new Error('not trusted');
 		},
 	});
@@ -105,4 +105,25 @@ test('places the divider of a native fork after the parent turns', () => {
 	assert.equal(nativeForkDividerIndex(msgs, 3), undefined);
 	assert.equal(nativeForkDividerIndex(msgs, 0), undefined);
 	assert.equal(nativeForkDividerIndex(msgs, undefined), undefined);
+});
+
+test('the workspace guard also runs before each prompt of an existing session', async () => {
+	let allow = true;
+	let calls = 0;
+	await withClient(async (client, requests) => {
+		await client.prompt('first');
+		const before = calls;
+		allow = false;
+		await assert.rejects(client.prompt('second'), /not trusted/);
+		assert.ok(calls > before);
+		assert.equal(requests().filter((r) => r.startsWith('prompt')).length, 1);
+		allow = true;
+		await client.prompt('third');
+		assert.equal(requests().filter((r) => r.startsWith('prompt')).length, 2);
+	}, {
+		guardWorkspace: async () => {
+			calls++;
+			if (!allow) throw new Error('not trusted');
+		},
+	});
 });

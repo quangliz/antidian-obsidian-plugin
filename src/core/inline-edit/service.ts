@@ -21,7 +21,7 @@ export interface InlineEditServiceOptions {
 	thoughtLevel?: string;
 	readOnlyTools?: ToolRegistry;
 	/** Same guard as the sidebar's client: confirms the vault's hooks and agent plugins. */
-	beforeSession?: () => Promise<void>;
+	guardWorkspace?: () => Promise<void>;
 }
 
 export interface InlineEditRunCallbacks {
@@ -97,7 +97,7 @@ export class InlineEditService {
 			await this.disposeClient();
 		}
 		if (!this.client) {
-			const { cliPath, caCertificates, cwd, model, thoughtLevel, readOnlyTools, beforeSession } = this.options;
+			const { cliPath, caCertificates, cwd, model, thoughtLevel, readOnlyTools, guardWorkspace } = this.options;
 			this.mcpToolServer = readOnlyTools ? new McpToolServer(readOnlyTools) : undefined;
 			this.mcpToolServer?.setTurnContext({ permissionMode: 'plan' });
 			this.client = this.createClient({
@@ -105,7 +105,7 @@ export class InlineEditService {
 				systemPrompt: buildInlineEditSystemPrompt(cwd),
 				mcpToolServer: this.mcpToolServer,
 				appDataDir: `${resolveAppDataDir()}-aux`,
-				beforeSession,
+				guardWorkspace,
 			});
 			this.settingsChanged = false;
 		}

@@ -67,6 +67,7 @@ import { ResponseQuotePopover } from './response-quote-popover';
 import { SignInView } from './sign-in-view';
 import { ElicitationCardView } from './elicitation-card-view';
 import { PermissionCardView } from './permission-card-view';
+import { SideChatCardView } from './side-chat-card-view';
 import { PendingChangesBarView } from './pending-changes-bar-view';
 import {
 	blockedContinuePrompt,
@@ -90,6 +91,16 @@ interface RenderedTurn {
 	agentText?: string;
 	historyStartIndex: number;
 	thinkingState?: ThinkingStateView;
+}
+
+/** A fork waiting to be recorded in `sessionForks` once its session has an ID. */
+interface PendingFork {
+	parentId: string;
+	title?: string;
+	parentTurnCount: number;
+	native?: boolean;
+	/** Set while `session/fork` runs: the child's ID arrives before we know it was native. */
+	forking?: boolean;
 }
 
 export class AntidianView extends ItemView implements HoverParent {
@@ -116,6 +127,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	private elicitationCard: ElicitationCardView | null = null;
 	/** Docked card asking whether a tool call may run. */
 	private permissionCard: PermissionCardView | null = null;
+	private sideChatCard: SideChatCardView | null = null;
 	/** Docked bar showing pending Ask-mode writes across turns. */
 	private pendingChangesBar: PendingChangesBarView | null = null;
 	/** Last pending change jumped to, for cycling next/prev. */
@@ -126,12 +138,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	/** A message submitted while a turn runs; sent when that turn ends. */
 	private readonly turnQueue = new TurnQueueManager();
 	/** Pending fork parent info, saved once the new forked ACP session gets an ID. */
-	private pendingForkParent: {
-		parentId: string;
-		title?: string;
-		parentTurnCount: number;
-		native?: boolean;
-	} | null = null;
+	private pendingForkParent: PendingFork | null = null;
 
 	private rootEl: HTMLElement | null = null;
 	private heroTitleEl: HTMLElement | null = null;
@@ -204,6 +211,35 @@ export class AntidianView extends ItemView implements HoverParent {
 		}
 		const { text, chips } = slashCommandPrompt(name, selection);
 		await this.handleSend(text, [], chips);
+	}
+
+	/** Whether an answer is still coming. */
+	public isAnswering(): boolean {
+		return this.isRunning;
+	}
+
+	/** Stops the answer that is coming, as the Stop button does. */
+	public stopAnswer(): void {
+		this.handleCancel();
+	}
+
+	/**
+	 * Sends a prompt from outside the prompt bar (the API, prompt buttons) and
+	 * resolves with the answer once the turn ends. Refuses while an answer is
+	 * still coming, rather than queue behind it.
+	 */
+	public async sendExternalPrompt(
+		text: string,
+		options: { newConversation?: boolean } = {},
+	): Promise<{ answer: string }> {
+		if (this.isRunning) {
+			throw new Error('Antidian is still answering. Try again when it finishes.');
+		}
+		if (options.newConversation) this.startNewSession();
+		const before = this.renderedTurns.length;
+		await this.handleSend(text, []);
+		const turn = this.renderedTurns.length > before ? this.renderedTurns[before] : undefined;
+		return { answer: turn?.agentText ?? '' };
 	}
 
 	public addSelectionToPrompt(snippet: SelectionSnippet): void {
@@ -324,6 +360,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.turnToken++;
 		this.elicitationCard?.cancel();
 		this.permissionCard?.cancel();
+		if (this.sideChatCard?.isOpen()) this.sideChatCard.close();
 		this.handleCancel();
 		this.rejectAllPendingApprovals();
 		this.pendingChangesBar?.clear();
@@ -555,6 +592,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.rejectAllPendingApprovals();
 		this.activeThinking = null;
 		this.loadingSession = session;
+		if (this.sideChatCard?.isOpen()) this.sideChatCard.close();
 		this.resumedTitle = null;
 		this.pendingForkParent = null;
 		this.updateSessionTitle();
@@ -905,6 +943,21 @@ export class AntidianView extends ItemView implements HoverParent {
 			cls: 'antidian-elicitation-slot',
 		});
 		this.permissionCard = new PermissionCardView(permissionSlotEl);
+		const sideChatSlotEl = this.centerContainerEl.createDiv({
+			cls: 'antidian-elicitation-slot',
+		});
+		this.sideChatCard = new SideChatCardView(sideChatSlotEl, {
+			app: this.app,
+			component: this,
+			ask: (question, callbacks) =>
+				this.plugin.sideChatService.ask(
+					question,
+					this.renderedTurns.map((t) => ({ userText: t.userText, agentText: t.agentText ?? '' })),
+					callbacks,
+				),
+			cancel: () => this.plugin.sideChatService.cancel(),
+			endThread: () => void this.plugin.sideChatService.close(),
+		});
 		const pendingBarSlotEl = this.centerContainerEl.createDiv({
 			cls: 'antidian-elicitation-slot',
 		});
@@ -935,6 +988,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.plugin,
 			{
 				onSend: (text, media, chips) => this.handleSend(text, media, chips),
+				onSideQuestion: (question) => this.sideChatCard?.ask(question),
 				onQueue: (item) => this.queuePrompt(item),
 				onWithdrawQueued: () => this.restoreQueuedToComposer(),
 				onClearQueued: () => this.clearQueuedPrompt(),
@@ -1107,6 +1161,8 @@ export class AntidianView extends ItemView implements HoverParent {
 	public startNewSession(): void {
 		this.sessionMenu?.close();
 		this.modelMenuController.closeMenu();
+		// A side thread is about the conversation being left.
+		if (this.sideChatCard?.isOpen()) this.sideChatCard.close();
 		this.turnToken++;
 		this.clearQueuedPrompt();
 		if (this.isRunning) {
@@ -1549,7 +1605,7 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	private recordPendingForkIfReady(): void {
 		const pending = this.pendingForkParent;
-		if (!pending) return;
+		if (!pending || pending.forking) return;
 		const childId = this.plugin.antigravityProvider.getSessionId();
 		if (!childId || childId === pending.parentId) return;
 		this.pendingForkParent = null;
@@ -1925,19 +1981,26 @@ export class AntidianView extends ItemView implements HoverParent {
 				? parentTitle
 				: `${parentTitle} (fork)`
 			: undefined;
-		this.pendingForkParent = parentSessionId
+		const pending: PendingFork | null = parentSessionId
 			? {
 					parentId: parentSessionId,
 					title: forkTitle,
 					parentTurnCount: keptTurns.length,
+					forking: true,
 				}
 			: null;
+		this.pendingForkParent = pending;
 		this.resetSessionStats();
 		this.resumedTitle = forkTitle ?? null;
 
-		const native = await this.agent.forkSession(forkedHistory, options);
-		if (native && this.pendingForkParent) {
-			this.pendingForkParent.native = true;
+		let native = false;
+		try {
+			native = await this.agent.forkSession(forkedHistory, options);
+		} finally {
+			if (pending) pending.forking = false;
+		}
+		if (native && pending && this.pendingForkParent === pending) {
+			pending.native = true;
 			// The CLI named the fork already: record it now, not after the next prompt.
 			this.recordPendingForkIfReady();
 		}
