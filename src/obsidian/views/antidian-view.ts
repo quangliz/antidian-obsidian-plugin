@@ -70,6 +70,8 @@ import { SignInView } from './sign-in-view';
 import { ElicitationCardView } from './elicitation-card-view';
 import { PermissionCardView } from './permission-card-view';
 import { SideChatCardView } from './side-chat-card-view';
+import { forgetSideThreads, parseSideThreadIndex, recordSideThread, removeSideThread } from '../../core/side-chat/threads';
+import { resolveAuxAppDataDir } from '../../core/models/app-data-dir';
 import { PendingChangesBarView } from './pending-changes-bar-view';
 import {
 	blockedContinuePrompt,
@@ -128,6 +130,8 @@ export class AntidianView extends ItemView implements HoverParent {
 	private resumedTitle: string | null = null;
 	private promptBar!: PromptBarView;
 	private responseQuotePopover: ResponseQuotePopover | null = null;
+	/** The same selection actions over side question answers. */
+	private sideQuotePopover: ResponseQuotePopover | null = null;
 	/** Docked interactive question/poll card shown above the prompt bar. */
 	private elicitationCard: ElicitationCardView | null = null;
 	/** Docked card asking whether a tool call may run. */
@@ -409,6 +413,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.jumpToLatestBtnEl = null;
 		this.responseQuotePopover?.destroy();
 		this.responseQuotePopover = null;
+		this.sideQuotePopover?.destroy();
+		this.sideQuotePopover = null;
 		this.promptBar?.destroy();
 		this.modelMenuController.closeMenu();
 		this.contentEl.empty();
@@ -434,6 +440,9 @@ export class AntidianView extends ItemView implements HoverParent {
 				this.provider.getSessionId(),
 			getSessionForks: () => this.plugin.settings.sessionForks ?? {},
 			getSessionTitles: () => this.plugin.settings.sessionTitles ?? {},
+			getSideThreads: () => parseSideThreadIndex(this.plugin.settings.sideThreads),
+			onSelectSideThread: (session, threadId) => void this.openSideThread(session, threadId),
+			onDeleteSideThread: (sessionId, threadId) => this.deleteSideThread(sessionId, threadId),
 			loadDrawerWidth: () => {
 				const width = this.plugin.settings.sessionDrawerWidth;
 				return typeof width === 'number' && Number.isFinite(width) ? width : null;
@@ -484,6 +493,15 @@ export class AntidianView extends ItemView implements HoverParent {
 		});
 		this.updateSessionTitle();
 
+		// Right after the last tab (or the title, with one tab), as in a tab bar.
+		const newTabBtn = this.topNavEl.createEl('button', { cls: 'antidian-nav-btn antidian-new-tab-btn' });
+		setIcon(newTabBtn, 'square-plus');
+		setTooltip(newTabBtn, 'New conversation tab');
+		newTabBtn.onclick = () => {
+			this.sessionMenu?.close();
+			void this.plugin.openConversationTab(this);
+		};
+
 		const rightGroup = this.topNavEl.createDiv({
 			cls: 'antidian-nav-right',
 		});
@@ -514,13 +532,6 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.startNewSession();
 		};
 
-		const newTabBtn = rightGroup.createEl('button', { cls: 'antidian-nav-btn' });
-		setIcon(newTabBtn, 'square-plus');
-		setTooltip(newTabBtn, 'New conversation tab');
-		newTabBtn.onclick = () => {
-			this.sessionMenu?.close();
-			void this.plugin.openConversationTab(this);
-		};
 	}
 
 	/** The conversation as a note's content, or null before anything was said. */
@@ -665,6 +676,48 @@ export class AntidianView extends ItemView implements HoverParent {
 		}
 	}
 
+	/** Opens conversation `session` (or the tab that has it), then its side thread. */
+	private async openSideThread(session: AcpSessionSummary, threadId: string): Promise<void> {
+		if (this.provider.getSessionId() !== session.sessionId) {
+			const openIn = this.plugin.findViewWithSession(session.sessionId, this);
+			if (openIn) {
+				await this.plugin.revealView(openIn);
+				await openIn.reopenSideThread(threadId);
+				return;
+			}
+			await this.switchSession(session);
+			// Refused (a response is running) or failed to load.
+			if (this.provider.getSessionId() !== session.sessionId) return;
+		}
+		await this.reopenSideThread(threadId);
+	}
+
+	public async reopenSideThread(threadId: string): Promise<void> {
+		await this.sideChatCard?.reopen(threadId);
+	}
+
+	/** Forgets a side thread and deletes its `agy` data; closes it if shown. */
+	private async deleteSideThread(mainId: string, threadId: string): Promise<void> {
+		this.plugin.settings.sideThreads = removeSideThread(
+			parseSideThreadIndex(this.plugin.settings.sideThreads), mainId, threadId,
+		);
+		await this.plugin.saveData(this.plugin.settings);
+		for (const view of this.plugin.listViews()) {
+			if (view.sideChatCard?.shownThreadId() === threadId) view.sideChatCard.close();
+		}
+		void deleteAgySessionData(threadId, resolveAuxAppDataDir());
+	}
+
+	/** Remembers a side thread of conversation `mainId` so it can be reopened. */
+	private recordSideThread(mainId: string, threadId: string, question: string): void {
+		const { index, dropped } = recordSideThread(
+			parseSideThreadIndex(this.plugin.settings.sideThreads), mainId, threadId, question,
+		);
+		this.plugin.settings.sideThreads = index;
+		void this.plugin.saveData(this.plugin.settings);
+		for (const id of dropped) void deleteAgySessionData(id, resolveAuxAppDataDir());
+	}
+
 	private async deleteSession(sessionId: string): Promise<void> {
 		const deleted = new Set(this.plugin.settings.deletedSessions ?? []);
 		deleted.add(sessionId);
@@ -685,8 +738,13 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.plugin.settings.sessionForks = forks;
 		}
 
+		// Its side threads go with it.
+		const sides = forgetSideThreads(parseSideThreadIndex(this.plugin.settings.sideThreads), sessionId);
+		this.plugin.settings.sideThreads = sides.index;
+
 		await this.plugin.saveData(this.plugin.settings);
 		void deleteAgySessionData(sessionId);
+		for (const id of sides.dropped) void deleteAgySessionData(id, resolveAuxAppDataDir());
 
 		if (this.provider.getSessionId() === sessionId) {
 			this.startNewSession();
@@ -1014,6 +1072,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			(text) => {
 				insertTextIntoActiveNote(this.app, text);
 			},
+			(text) => this.sideChatCard?.askAbout(text),
 		);
 	}
 
@@ -1074,15 +1133,40 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.sideChatCard = new SideChatCardView(sideChatSlotEl, {
 			app: this.app,
 			component: this,
-			ask: (question, callbacks) =>
-				this.runtime.sideChat.ask(
+			ask: async (question, callbacks, selection) => {
+				const mainId = this.provider.getSessionId();
+				const result = await this.runtime.sideChat.ask(
 					question,
 					this.renderedTurns.map((t) => ({ userText: t.userText, agentText: t.agentText ?? '' })),
 					callbacks,
-				),
+					selection,
+				);
+				if (mainId && 'answer' in result && result.threadId) {
+					this.recordSideThread(mainId, result.threadId, question);
+				}
+				return result;
+			},
 			cancel: () => this.runtime.sideChat.cancel(),
 			endThread: () => void this.runtime.sideChat.close(),
+			listThreads: () => {
+				const mainId = this.provider.getSessionId();
+				return mainId ? parseSideThreadIndex(this.plugin.settings.sideThreads)?.[mainId] ?? [] : [];
+			},
+			resume: (threadId) => this.runtime.sideChat.resume(threadId),
+			relativeTime: (iso) => this.formatRelativeTimestamp(iso),
+			insertIntoNote: (text) => insertTextIntoActiveNote(this.app, text),
 		});
+		// Side answers work like main ones: links open notes, and a selection
+		// can be quoted into the chat, asked about, or inserted into the note.
+		registerInternalLinkHandlers(this, this.app, sideChatSlotEl, () => '', this);
+		this.sideQuotePopover = new ResponseQuotePopover(
+			this.rootEl.doc.body,
+			sideChatSlotEl,
+			(text) => this.promptBar?.addQuote(text),
+			(text) => insertTextIntoActiveNote(this.app, text),
+			(text) => this.sideChatCard?.askAbout(text),
+			'.antidian-side-chat-answer-body',
+		);
 		const pendingBarSlotEl = this.centerContainerEl.createDiv({
 			cls: 'antidian-elicitation-slot',
 		});

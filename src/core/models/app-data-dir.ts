@@ -17,3 +17,11 @@ export function resolveAppDataDir(homeDir: string = os.homedir()): string {
 		? LEGACY_APP_DATA_DIR
 		: APP_DATA_DIR;
 }
+
+/**
+ * Data dir of the auxiliary runners (side questions, inline edit), so their
+ * sessions stay out of the conversation list.
+ */
+export function resolveAuxAppDataDir(homeDir: string = os.homedir()): string {
+	return `${resolveAppDataDir(homeDir)}-aux`;
+}

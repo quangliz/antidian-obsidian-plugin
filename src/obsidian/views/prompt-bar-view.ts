@@ -158,7 +158,7 @@ const CLEAR_COMMAND: AutocompleteItem = {
 const BTW_COMMAND: AutocompleteItem = {
 	key: SIDE_QUESTION_COMMAND,
 	name: `/${SIDE_QUESTION_COMMAND}`,
-	desc: 'Ask a side question without adding it to this conversation',
+	desc: 'Ask a side question, or reopen one, without adding it to this conversation',
 	icon: 'message-circle-question',
 	type: 'command',
 };

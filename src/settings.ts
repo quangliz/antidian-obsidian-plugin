@@ -9,6 +9,7 @@ import {
 	type SettingDefinitionItem,
 } from 'obsidian';
 import type AntidianPlugin from './main';
+import type { SideThreadIndex } from './core/side-chat/threads';
 import {
 	type AgyBackendSource,
 	type DetectedAgyBackend,
@@ -69,6 +70,8 @@ export interface AntidianSettings {
 	>;
 	/** Custom user-assigned conversation titles keyed by session ID. */
 	sessionTitles?: Record<string, string>;
+	/** Side threads of each conversation (by session ID), so they can be reopened. */
+	sideThreads?: SideThreadIndex;
 	/** Width in px of the conversation drawer, when the user resized it. */
 	sessionDrawerWidth?: number;
 	/** Pinned session IDs, in the order shown at the top of the conversation drawer. */

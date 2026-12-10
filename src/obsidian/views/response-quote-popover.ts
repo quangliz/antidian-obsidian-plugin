@@ -13,14 +13,17 @@ function toElement(node: Node | null): Element | null {
 }
 
 /**
- * Floating "Quote | Insert" popover shown when the user selects text inside an
- * Antidian response (`.antidian-answer-body`).
+ * Floating "Quote | Side question | Insert" popover shown when the user
+ * selects text inside an Antidian response (`bodySelector`: a main answer's
+ * `.antidian-answer-body`, or a side answer's body).
  */
 export class ResponseQuotePopover {
 	private rootEl: HTMLElement;
 	private messagesEl: HTMLElement;
 	private onQuote: (text: string) => void;
 	private onInsert?: (text: string) => void;
+	private onSideQuestion?: (text: string) => void;
+	private bodySelector: string;
 	private popoverEl: HTMLElement;
 	private selectedText = '';
 	private isVisible = false;
@@ -71,11 +74,15 @@ export class ResponseQuotePopover {
 		messagesEl: HTMLElement,
 		onQuote: (text: string) => void,
 		onInsert?: (text: string) => void,
+		onSideQuestion?: (text: string) => void,
+		bodySelector = '.antidian-answer-body',
 	) {
+		this.bodySelector = bodySelector;
 		this.rootEl = rootEl;
 		this.messagesEl = messagesEl;
 		this.onQuote = onQuote;
 		this.onInsert = onInsert;
+		this.onSideQuestion = onSideQuestion;
 
 		this.popoverEl = this.rootEl.createDiv({
 			cls: 'antidian-quote-popover antidian-hidden',
@@ -111,14 +118,21 @@ export class ResponseQuotePopover {
 			});
 		};
 
-		addActionButton('Quote', 'Quote selection in chat', this.onQuote);
-		if (this.onInsert) {
-			const onInsert = this.onInsert;
+		const addSeparator = () => {
 			this.popoverEl.createSpan({
 				cls: 'antidian-quote-popover-sep',
 				attr: { 'aria-hidden': 'true' },
 			});
-			addActionButton('Insert', 'Insert selection into active note', onInsert);
+		};
+
+		addActionButton('Quote', 'Quote selection in chat', this.onQuote);
+		if (this.onSideQuestion) {
+			addSeparator();
+			addActionButton('Side question', 'Ask a side question about the selection', this.onSideQuestion);
+		}
+		if (this.onInsert) {
+			addSeparator();
+			addActionButton('Insert', 'Insert selection into active note', this.onInsert);
 		}
 
 		const doc = this.rootEl.doc;
@@ -181,8 +195,8 @@ export class ResponseQuotePopover {
 		if (!text) return null;
 
 		const range = sel.getRangeAt(0);
-		const startBody = toElement(range.startContainer)?.closest('.antidian-answer-body');
-		const endBody = toElement(range.endContainer)?.closest('.antidian-answer-body');
+		const startBody = toElement(range.startContainer)?.closest(this.bodySelector);
+		const endBody = toElement(range.endContainer)?.closest(this.bodySelector);
 		if (
 			!startBody ||
 			!endBody ||
