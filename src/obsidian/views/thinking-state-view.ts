@@ -667,6 +667,8 @@ export class ThinkingStateView {
 		if (webSearches) clauses.push([{ text: webSearches === 1 ? 'searched the web' : `searched the web ${webSearches} times` }]);
 		if (count(['get_vault_overview'])) clauses.push([{ text: 'checked vault overview' }]);
 		if (count(['list_notes'])) clauses.push([{ text: 'listed notes' }]);
+		if (count(['get_daily_note'])) clauses.push([{ text: 'looked up the daily note' }]);
+		if (count(['get_template'])) clauses.push([{ text: 'used a template' }]);
 		const linkCalls = count(['inspect_links']);
 		if (linkCalls) clauses.push([{ text: linkCalls === 1 ? 'inspected links' : `inspected links ${linkCalls} times` }]);
 		fileClause('read', pathsOf(['read_note', 'get_note_outline']));
@@ -708,6 +710,7 @@ export class ThinkingStateView {
 
 		const known = new Set([
 			'search_notes', 'web_search', 'search_web', 'get_vault_overview', 'list_notes', 'read_note', 'get_note_outline', 'inspect_links',
+			'get_daily_note', 'get_template',
 			'create_note', 'edit_note', 'patch_note', 'replace_block', 'append_note', 'update_frontmatter',
 			'move_note', 'delete_note', 'load_skill', 'list_skills', 'ask_question', 'update_steps', 'update_focus',
 		]);
@@ -808,6 +811,13 @@ export class ThinkingStateView {
 			}
 			case 'read_note':
 				return file('Read');
+			case 'get_daily_note':
+				return { primary: 'Daily note', secondary: typeof args.date === 'string' ? args.date : 'today' };
+			case 'get_template':
+				return {
+					primary: typeof args.name === 'string' && args.name ? 'Template' : 'List templates',
+					secondary: typeof args.name === 'string' && args.name ? args.name : undefined,
+				};
 			case 'get_note_outline':
 				return file('Outline');
 			case 'inspect_links': {

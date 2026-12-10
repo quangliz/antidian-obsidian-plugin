@@ -1,4 +1,4 @@
-import { Notice, TAbstractFile, TFile } from 'obsidian';
+import { MarkdownView, Notice, TAbstractFile, TFile } from 'obsidian';
 import type AntidianPlugin from '../../main';
 import { mediaMimeForName } from '../../core/files';
 import { ANTIDIAN_ICON } from '../icon';
@@ -89,8 +89,38 @@ export function registerCommands(plugin: AntidianPlugin): void {
 		},
 	});
 
+	plugin.addCommand({
+		id: 'inline-edit',
+		name: 'Inline edit',
+		editorCheckCallback: (checking, editor, ctx) => {
+			const view =
+				ctx instanceof MarkdownView
+					? ctx
+					: plugin.app.workspace.getActiveViewOfType(MarkdownView);
+			if (!view || view.getMode() === 'preview') return false;
+			if (!checking) {
+				plugin.inlineEditController.open(editor, view);
+			}
+			return true;
+		},
+	});
+
 	plugin.registerEvent(
 		plugin.app.workspace.on('editor-menu', (menu, editor, info) => {
+			const view =
+				info instanceof MarkdownView
+					? info
+					: plugin.app.workspace.getActiveViewOfType(MarkdownView);
+			if (view && view.getMode() !== 'preview') {
+				menu.addItem((item) => {
+					item
+						.setTitle(`Inline edit with ${plugin.manifest.name}`)
+						.setIcon(ANTIDIAN_ICON)
+						.onClick(() => {
+							plugin.inlineEditController.open(editor, view);
+						});
+				});
+			}
 			const selected = editor.getSelection();
 			if (!selected || !selected.trim()) return;
 			const from = editor.getCursor('from');

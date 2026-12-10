@@ -4380,3 +4380,263 @@ button.antidian-jump-to-latest:focus-visible {
 		transform: translate(-50%, 0);
 	}
 }
+
+/* ── Inline Edit CodeMirror Widget ───────────────────────────────────────── */
+
+.antidian-inline-edit-anchor-line {
+	background: color-mix(in srgb, var(--interactive-accent) 6%, transparent);
+}
+
+.antidian-inline-edit-selected-range {
+	background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+	border-radius: 3px;
+}
+
+.antidian-inline-edit-card {
+	position: relative;
+	margin: 6px 0;
+	padding: 10px 12px;
+	border-radius: 10px;
+	border: 1px solid var(--background-modifier-border-hover, var(--background-modifier-border));
+	background: var(--background-secondary);
+	box-shadow: var(--shadow-s);
+	font-family: var(--font-interface);
+	font-size: var(--font-ui-small);
+	color: var(--text-normal);
+	z-index: 10;
+}
+
+.antidian-inline-edit-card:focus {
+	outline: none;
+	border-color: var(--interactive-accent);
+}
+
+.antidian-inline-edit-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.antidian-inline-edit-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: var(--font-semibold);
+	color: var(--text-normal);
+}
+
+.antidian-inline-edit-icon {
+	display: inline-flex;
+	color: var(--text-accent);
+	--icon-size: 14px;
+}
+
+.antidian-inline-edit-model {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	margin-left: auto;
+}
+
+button.antidian-inline-edit-close {
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	--icon-size: 14px;
+}
+
+button.antidian-inline-edit-close:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.antidian-inline-edit-clarification {
+	margin-bottom: 8px;
+	padding: 7px 10px;
+	border-radius: 7px;
+	background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary));
+	color: var(--text-normal);
+	white-space: pre-wrap;
+}
+
+.antidian-inline-edit-error {
+	margin-bottom: 8px;
+	padding: 7px 10px;
+	border-radius: 7px;
+	background: color-mix(in srgb, var(--text-error) 12%, var(--background-primary));
+	color: var(--text-error);
+}
+
+.antidian-inline-edit-input-wrap {
+	display: flex;
+}
+
+textarea.antidian-inline-edit-textarea {
+	width: 100%;
+	min-height: 32px;
+	max-height: 140px;
+	padding: 7px 9px;
+	border-radius: 7px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-normal);
+	font-family: var(--font-interface);
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
+	resize: none;
+	box-sizing: border-box;
+}
+
+textarea.antidian-inline-edit-textarea:focus {
+	outline: none;
+	border-color: var(--interactive-accent);
+}
+
+.antidian-inline-edit-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+.antidian-inline-edit-status {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.antidian-inline-edit-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: auto;
+}
+
+button.antidian-inline-edit-btn,
+button.antidian-inline-edit-submit {
+	height: 26px;
+	padding: 0 10px;
+	border-radius: 6px;
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+	cursor: pointer;
+}
+
+button.antidian-inline-edit-btn.is-accept {
+	background: color-mix(in srgb, var(--color-green) 22%, var(--background-primary));
+	color: var(--color-green);
+	border: 1px solid color-mix(in srgb, var(--color-green) 40%, transparent);
+}
+
+button.antidian-inline-edit-btn.is-accept:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+button.antidian-inline-edit-btn.is-reject {
+	color: var(--text-muted);
+}
+
+.antidian-inline-edit-diff {
+	max-height: 320px;
+	overflow-y: auto;
+	border-radius: 7px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	font-family: var(--font-monospace);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.antidian-inline-diff-row {
+	display: flex;
+	align-items: flex-start;
+	padding: 1px 8px;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.antidian-inline-diff-row.is-delete {
+	background: color-mix(in srgb, var(--color-red) 12%, transparent);
+}
+
+.antidian-inline-diff-row.is-insert {
+	background: color-mix(in srgb, var(--color-green) 12%, transparent);
+}
+
+.antidian-inline-diff-gutter {
+	flex-shrink: 0;
+	width: 16px;
+	user-select: none;
+	color: var(--text-faint);
+}
+
+.antidian-inline-diff-row.is-delete .antidian-inline-diff-gutter {
+	color: var(--color-red);
+}
+
+.antidian-inline-diff-row.is-insert .antidian-inline-diff-gutter {
+	color: var(--color-green);
+}
+
+.antidian-inline-diff-text {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.antidian-inline-word-del {
+	background: color-mix(in srgb, var(--color-red) 28%, transparent);
+	text-decoration: line-through;
+	border-radius: 2px;
+}
+
+.antidian-inline-word-ins {
+	background: color-mix(in srgb, var(--color-green) 28%, transparent);
+	border-radius: 2px;
+}
+
+.antidian-inline-edit-menu {
+	margin-top: 6px;
+	max-height: 180px;
+	overflow-y: auto;
+	border-radius: 7px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	box-shadow: var(--shadow-s);
+}
+
+.antidian-inline-edit-menu-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 5px 9px;
+	cursor: pointer;
+	font-size: var(--font-ui-smaller);
+}
+
+.antidian-inline-edit-menu-row:hover,
+.antidian-inline-edit-menu-row.is-active {
+	background: var(--background-modifier-hover);
+}
+
+.antidian-inline-edit-menu-label {
+	font-weight: var(--font-medium);
+	color: var(--text-normal);
+}
+
+.antidian-inline-edit-menu-desc {
+	color: var(--text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
