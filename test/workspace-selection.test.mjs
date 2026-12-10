@@ -2,7 +2,7 @@ import './ts-resolve.mjs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MarkdownView, WorkspaceWindow } from './workspace-obsidian-stub.mjs';
+import { FileView, MarkdownView, WorkspaceWindow } from './workspace-obsidian-stub.mjs';
 
 // The adapter's runtime dependencies are Obsidian only; stub the small public
 // Workspace/View surface so these integration tests run outside the desktop app.
@@ -62,12 +62,12 @@ test('workspace switches Canvas to Markdown without carrying old cards and clean
 	let textSelection = 'note text';
 	const canvasLeaf = {
 		getRoot: () => popRoot,
-		view: {
+		view: Object.assign(new FileView(), {
 			getViewType: () => 'canvas',
 			containerEl: { ownerDocument: popout.doc, isConnected: true },
 			file: { path: 'Board.canvas' },
 			canvas: { selection: new Set([{ getData: () => ({ id: 'a', text: cardText }) }]) },
-		},
+		}),
 	};
 	const markdown = new MarkdownView();
 	Object.assign(markdown, {
@@ -95,7 +95,9 @@ test('workspace switches Canvas to Markdown without carrying old cards and clean
 	try {
 		assert.ok(popout.doc.count() > 0);
 		assert.match(observed.at(-1).canvasSelection.nodeSummaries[0], /Old card/);
-		assert.equal(observed.at(-1).activeFile, undefined);
+		// An open canvas is the active file, as any open file is; only its cards are a selection.
+		assert.equal(observed.at(-1).activeFile, 'Board.canvas');
+		assert.equal(observed.at(-1).selection, undefined);
 		assert.equal(main.win.timers.size, 1);
 		cardText = 'Fresh card';
 		for (const tick of main.win.timers.values()) tick();

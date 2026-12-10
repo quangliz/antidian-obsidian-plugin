@@ -4979,12 +4979,16 @@ body .antidian-side-chat-thread:not(:empty) + textarea.antidian-side-chat-input:
 	border-top: 1px solid var(--background-modifier-border);
 }
 
-/* ── Persistent Selection Highlight (CM6 + Reading View) ─────────────────── */
+/* ── Kept selection (CM6 + Reading view) ──────────────────────────────────── */
 
+/* While the chat has focus, the text it will send stays marked in the note,
+   in the theme's own selection colour. */
 .cm-line .antidian-selection-highlight,
 .antidian-selection-highlight.antidian-selection-highlight {
-	background-color: var(--text-selection, rgba(66, 133, 244, 0.35));
+	background-color: var(--text-selection);
 	border-radius: 2px;
+	/* Grows the mark from the glyphs to about the line's height, like the
+	   editor's own selection, without moving the text. */
 	padding: 3px 0;
 	margin: -3px 0;
 }
@@ -4992,40 +4996,5 @@ body .antidian-side-chat-thread:not(:empty) + textarea.antidian-side-chat-input:
 /* CSS Custom Highlight pseudo-elements are document-level in Chromium (no descendant combinator). */
 :root::highlight(antidian-selection),
 ::highlight(antidian-selection) {
-	background-color: var(--text-selection, rgba(66, 133, 244, 0.35));
-}
-
-.antidian-promptbar-ext-pill {
-	max-width: 170px;
-}
-
-.antidian-promptbar-ext-pill.is-active {
-	color: var(--text-accent);
-	background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
-}
-
-.antidian-promptbar-ext-pill.is-active .antidian-promptbar-note-icon,
-.antidian-promptbar-ext-pill.is-active .antidian-promptbar-note-label {
-	color: var(--text-accent);
-}
-
-.antidian-promptbar-ext-pill.is-inactive {
-	opacity: 0.6;
-}
-
-.antidian-promptbar-ext-close {
-	display: none;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
-	opacity: 0.7;
-}
-
-.antidian-promptbar-ext-pill.is-active .antidian-promptbar-ext-close {
-	display: inline-flex;
-}
-
-.antidian-promptbar-ext-close svg {
-	width: 11px;
-	height: 11px;
+	background-color: var(--text-selection);
 }

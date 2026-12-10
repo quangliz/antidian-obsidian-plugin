@@ -1,5 +1,5 @@
 import type { EditorView } from '@codemirror/view';
-import { MarkdownView, WorkspaceWindow, type App, type ItemView, type WorkspaceLeaf } from 'obsidian';
+import { FileView, MarkdownView, WorkspaceWindow, type App, type ItemView, type WorkspaceLeaf } from 'obsidian';
 import type { ActiveContext, CanvasSelectionContext, ContextService } from '../../core/types/context';
 import {
 	buildCanvasSelection,
@@ -36,8 +36,14 @@ type CanvasView = ItemView & {
 
 const CANVAS_REFRESH_MS = 450;
 const HANDOFF_GRACE_MS = 1500;
-const ANTIDIAN_FOCUS_SELECTOR =
-	'.antidian-sidebar-container, .antidian-zen, .antidian-session-drawer, .antidian-usage-popup';
+/** Antidian's own UI, including menus and popovers mounted outside the sidebar. */
+const ANTIDIAN_FOCUS_SELECTOR = [
+	'.antidian-sidebar-container',
+	'.antidian-session-drawer',
+	'.antidian-model-menu',
+	'.antidian-usage-popup',
+	'.antidian-quote-popover',
+].join(', ');
 
 export interface WorkspaceAdapterOptions {
 	/** Whether to list the other notes open in tabs (a user setting). */
@@ -108,7 +114,9 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 		const leaf = this.resolveContentLeaf();
 		const view = leaf?.view;
 		const markdown = view instanceof MarkdownView ? view : null;
-		const path = markdown?.file?.path;
+		// Any open file counts as the active one (a canvas, PDF, or base too), as
+		// before; only a Markdown editor has a text selection and a cursor.
+		const path = view instanceof FileView ? view.file?.path : undefined;
 		const editorChanged = this.updateEditorSelection(markdown);
 		const canvas = view?.getViewType() === 'canvas' ? view as CanvasView : undefined;
 		const nextCanvas = this.readCanvasSelection(canvas);

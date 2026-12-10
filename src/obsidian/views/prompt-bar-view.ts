@@ -503,16 +503,13 @@ export class PromptBarView {
 			if (selected) {
 				this.selectionContextPillEl.removeClass('antidian-hidden');
 				this.selectionContextLabelEl.setText(formatSelectionPillLabel(selected));
-				this.selectionContextPillEl.setAttribute('aria-pressed', String(this.includeSelectionContext));
 				if (this.includeSelectionContext) this.visibleSelections.editor = { path: ctx.activeFile, text: selected };
-				this.selectionContextPillEl.toggleClass('is-active', this.includeSelectionContext);
-				this.selectionContextPillEl.toggleClass('is-inactive', !this.includeSelectionContext);
 				const preview = selected.length > 160 ? `${selected.slice(0, 160)}…` : selected;
-				setTooltip(
+				this.setContextPillState(
 					this.selectionContextPillEl,
-					this.includeSelectionContext
-						? `Editor selection included (click to exclude):\n${preview}`
-						: 'Editor selection excluded (click to include)',
+					this.includeSelectionContext,
+					'Selected text',
+					preview,
 				);
 			} else {
 				this.selectionContextPillEl.addClass('antidian-hidden');
@@ -523,16 +520,14 @@ export class PromptBarView {
 			const canvas = ctx.canvasSelection;
 			if (canvas && canvas.nodeIds.length > 0) {
 				this.canvasContextPillEl.removeClass('antidian-hidden');
-				this.canvasContextLabelEl.setText(`Canvas (${canvas.nodeIds.length})`);
-				this.canvasContextPillEl.setAttribute('aria-pressed', String(this.includeCanvasContext));
+				const count = canvas.nodeIds.length;
+				this.canvasContextLabelEl.setText(count === 1 ? '1 card selected' : `${count} cards selected`);
 				if (this.includeCanvasContext) this.visibleSelections.canvasKey = canvasSelectionKey(canvas);
-				this.canvasContextPillEl.toggleClass('is-active', this.includeCanvasContext);
-				this.canvasContextPillEl.toggleClass('is-inactive', !this.includeCanvasContext);
-				setTooltip(
+				this.setContextPillState(
 					this.canvasContextPillEl,
-					this.includeCanvasContext
-						? `${canvas.canvasPath}: ${canvas.nodeIds.length} selected node(s) included (click to exclude)\n${(canvas.nodeSummaries ?? []).join('\n')}`
-						: 'Canvas selection excluded (click to include)',
+					this.includeCanvasContext,
+					'Selected canvas cards',
+					[canvas.canvasPath, ...(canvas.nodeSummaries ?? [])].join('\n'),
 				);
 			} else {
 				this.canvasContextPillEl.addClass('antidian-hidden');
@@ -542,6 +537,24 @@ export class PromptBarView {
 
 	public isContextIncluded(): boolean {
 		return this.includeActiveNote;
+	}
+
+	/** The note pill's two states, shared by the selection and canvas pills. */
+	private setContextPillState(
+		pillEl: HTMLElement,
+		included: boolean,
+		what: string,
+		preview: string,
+	): void {
+		pillEl.toggleClass('is-active', included);
+		pillEl.toggleClass('is-inactive', !included);
+		pillEl.setAttribute('aria-pressed', String(included));
+		setTooltip(
+			pillEl,
+			included
+				? `${what} included in context (click to exclude)\n${preview}`
+				: `${what} excluded from context (click to include)`,
+		);
 	}
 
 	public getVisibleSelections(): VisibleSelectionContext {
@@ -713,18 +726,15 @@ export class PromptBarView {
 		const createExternalPill = (
 			iconName: string,
 			ariaLabel: string,
-			extraClass: string,
 			onToggle: () => void,
 		): { pillEl: HTMLElement; labelEl: HTMLElement } => {
 			const pillEl = contextBarEl.createDiv({
-				cls: `antidian-promptbar-note-pill antidian-promptbar-ext-pill ${extraClass} antidian-hidden`,
+				cls: 'antidian-promptbar-note-pill antidian-hidden',
 				attr: { role: 'button', tabindex: '0', 'aria-label': ariaLabel },
 			});
 			const iconEl = pillEl.createSpan({ cls: 'antidian-promptbar-note-icon' });
 			setIcon(iconEl, iconName);
 			const labelEl = pillEl.createSpan({ cls: 'antidian-promptbar-note-label' });
-			const closeEl = pillEl.createSpan({ cls: 'antidian-promptbar-ext-close' });
-			setIcon(closeEl, 'x');
 			pillEl.onclick = (e) => {
 				e.stopPropagation();
 				onToggle();
@@ -744,7 +754,6 @@ export class PromptBarView {
 		const selPill = createExternalPill(
 			'text-select',
 			'Toggle editor selection context',
-			'antidian-promptbar-selection-pill',
 			() => {
 				this.includeSelectionContext = !this.includeSelectionContext;
 			},
@@ -755,7 +764,6 @@ export class PromptBarView {
 		const canvasPill = createExternalPill(
 			'layout-dashboard',
 			'Toggle canvas selection context',
-			'',
 			() => {
 				this.includeCanvasContext = !this.includeCanvasContext;
 			},
