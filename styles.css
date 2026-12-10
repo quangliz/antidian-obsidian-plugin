@@ -4978,3 +4978,20 @@ body .antidian-side-chat-thread:not(:empty) + textarea.antidian-side-chat-input:
 	padding-top: var(--antidian-card-gap);
 	border-top: 1px solid var(--background-modifier-border);
 }
+
+
+/* ── Skill modal (Settings → Skills) ─────────────────────────────────────── */
+
+/* The instructions field runs the modal's full width under its label, so a
+   long SKILL.md body stays readable; the other fields are ordinary rows. */
+.antidian-skill-modal .antidian-skill-instructions-setting {
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+}
+
+.antidian-skill-modal textarea.antidian-skill-instructions {
+	flex-basis: 100%;
+	width: 100%;
+	min-height: 200px;
+	resize: vertical;
+}
