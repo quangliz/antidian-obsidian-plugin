@@ -479,6 +479,25 @@ dd code {
 	font-size: var(--t-body);
 }
 
+.badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0;
+	line-height: 0;
+}
+
+.badges a {
+	display: inline-flex;
+	border-radius: 3px;
+}
+
+.badges img {
+	display: block;
+	height: 20px;
+	width: auto;
+}
+
 .props {
 	display: grid;
 	font-size: var(--t-small);
@@ -902,6 +921,10 @@ dd code {
 }
 
 @media (max-width: 520px) {
+	.header-link-wide {
+		display: none;
+	}
+
 	.hero-del,
 	.hero-kept,
 	.hero-add {

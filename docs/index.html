@@ -3,20 +3,73 @@
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<title>Antidian: Antigravity for Obsidian</title>
+		<title>Antidian: Antigravity AI agent plugin for Obsidian</title>
 		<meta
 			name="description"
-			content="Antidian brings Google’s Antigravity agent into your Obsidian vault, powered by the official Antigravity CLI."
+			content="Antidian is a free, open-source Obsidian plugin for Google Antigravity. Chat with your notes using the Antigravity agent and CLI, and review every edit."
 		/>
+		<meta
+			name="keywords"
+			content="Antigravity, Google Antigravity, Antigravity CLI, Antigravity Obsidian, Antigravity agent, Obsidian plugin, Obsidian AI, AI agent for notes"
+		/>
+		<link rel="canonical" href="https://quangliz.github.io/antidian-obsidian-plugin/" />
+		<meta name="robots" content="index, follow, max-image-preview:large" />
+		<meta name="author" content="Quang" />
+
 		<meta property="og:type" content="website" />
-		<meta property="og:title" content="Antidian" />
+		<meta property="og:site_name" content="Antidian" />
+		<meta property="og:locale" content="en_US" />
+		<meta property="og:title" content="Antidian: Google Antigravity for Obsidian" />
 		<meta property="og:url" content="https://quangliz.github.io/antidian-obsidian-plugin/" />
 		<meta
 			property="og:description"
-			content="Antigravity for Obsidian."
+			content="Chat with your Obsidian notes using the Google Antigravity agent. Every edit shows up inline for you to accept, reject or undo."
 		/>
+		<meta property="og:image" content="https://quangliz.github.io/antidian-obsidian-plugin/assets/social-card.jpg" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta property="og:image:alt" content="Antidian in Obsidian: a chat sidebar next to a note, with a proposed edit waiting for Accept or Reject." />
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="twitter:title" content="Antidian: Google Antigravity for Obsidian" />
+		<meta
+			name="twitter:description"
+			content="Chat with your Obsidian notes using the Google Antigravity agent. Every edit shows up inline for you to accept, reject or undo."
+		/>
+		<meta name="twitter:image" content="https://quangliz.github.io/antidian-obsidian-plugin/assets/social-card.jpg" />
+		<meta name="twitter:image:alt" content="Antidian in Obsidian: a chat sidebar next to a note, with a proposed edit waiting for Accept or Reject." />
+
 		<meta name="color-scheme" content="light dark" />
+		<meta name="theme-color" content="#fbfafd" media="(prefers-color-scheme: light)" />
+		<meta name="theme-color" content="#17141d" media="(prefers-color-scheme: dark)" />
 		<link rel="icon" type="image/png" href="./assets/logo-hero.png" />
+		<link rel="apple-touch-icon" href="./assets/logo-hero.png" />
+		<link rel="sitemap" type="application/xml" href="./sitemap.xml" />
+		<script type="application/ld+json">
+			{
+				"@context": "https://schema.org",
+				"@type": "SoftwareApplication",
+				"name": "Antidian",
+				"alternateName": ["Antidian for Obsidian", "Antigravity for Obsidian"],
+				"keywords": "Antigravity, Google Antigravity, Antigravity CLI, Antigravity agent, Obsidian plugin, Obsidian AI",
+				"description": "Obsidian plugin that brings Google’s Antigravity AI agent into your vault, powered by the official Antigravity CLI. Chat with your notes and review every edit before it lands.",
+				"url": "https://quangliz.github.io/antidian-obsidian-plugin/",
+				"applicationCategory": "ProductivityApplication",
+				"applicationSubCategory": "Obsidian plugin",
+				"operatingSystem": "Windows, macOS, Linux",
+				"softwareRequirements": "Obsidian Desktop 1.7.2 or newer",
+				"image": "https://quangliz.github.io/antidian-obsidian-plugin/assets/social-card.jpg",
+				"screenshot": "https://quangliz.github.io/antidian-obsidian-plugin/assets/screenshot-light.png",
+				"downloadUrl": "https://community.obsidian.md/plugins/antidian",
+				"license": "https://opensource.org/license/0bsd",
+				"isAccessibleForFree": true,
+				"offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+				"author": { "@type": "Person", "name": "Quang", "url": "https://github.com/quangliz" },
+				"sameAs": [
+					"https://github.com/quangliz/antidian-obsidian-plugin",
+					"https://community.obsidian.md/plugins/antidian"
+				]
+			}
+		</script>
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 		<link
@@ -41,6 +94,7 @@
 					Antidian
 				</a>
 				<div class="header-actions">
+					<a class="header-link header-link-wide" href="https://community.obsidian.md/plugins/antidian">Plugin page</a>
 					<a class="header-link" href="https://github.com/quangliz/antidian-obsidian-plugin">GitHub</a>
 					<a class="btn btn-small" href="obsidian://show-plugin?id=antidian">Install</a>
 				</div>
@@ -91,6 +145,11 @@
 								<a class="btn" href="obsidian://show-plugin?id=antidian">Install in Obsidian</a>
 								<a class="btn btn-quiet" href="#edits">Try an edit</a>
 							</div>
+							<p class="badges">
+								<a href="https://community.obsidian.md/plugins/antidian"><img height="20" alt="Obsidian downloads" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json&amp;query=%24%5B%22antidian%22%5D.downloads&amp;label=downloads&amp;logo=obsidian&amp;color=7C3AED" /></a>
+								<a href="https://github.com/quangliz/antidian-obsidian-plugin/stargazers"><img height="20" alt="GitHub stars" src="https://img.shields.io/github/stars/quangliz/antidian-obsidian-plugin?style=flat&amp;label=stars&amp;logo=github&amp;color=7C3AED" /></a>
+								<a href="https://github.com/quangliz/antidian-obsidian-plugin/releases/latest"><img height="20" alt="Latest release" src="https://img.shields.io/github/v/release/quangliz/antidian-obsidian-plugin?sort=semver&amp;color=7C3AED" /></a>
+							</p>
 						</div>
 						<dl class="props" aria-label="Properties">
 							<div><dt>app</dt><dd>Obsidian Desktop 1.7.2+</dd></div>
