@@ -35,6 +35,7 @@ import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
 import { McpServerModal } from './obsidian/views/mcp-server-modal';
 import { findInstructionFiles, openVaultInstructions } from './obsidian/vault-instructions';
 import { describeInstructionFiles } from './core/vault-instructions';
+import { VaultSkillSettings } from './obsidian/views/skills-settings-view';
 import { inspectWorkspaceCustomizations, saveTrusted } from './obsidian/workspace-trust';
 
 export type PermissionMode = 'ask' | 'plan' | 'auto';
@@ -108,10 +109,12 @@ export class AntidianSettingTab extends PluginSettingTab {
 	private modelSetting: Setting | null = null;
 	private modelDropdown: DropdownComponent | null = null;
 	private signedIn = false;
+	private readonly skills: VaultSkillSettings;
 
 	constructor(app: App, plugin: AntidianPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
+		this.skills = new VaultSkillSettings(app, () => this.refresh());
 	}
 
 	/** Obsidian 1.13+ renders the tab from these and lists them in settings search. */
@@ -204,12 +207,11 @@ export class AntidianSettingTab extends PluginSettingTab {
 						desc: 'No hooks or agent plugins in .agents/. The Antigravity CLI would run their commands when a conversation starts, so Antidian asks first.',
 						render: (setting) => this.renderWorkspaceCustomizations(setting),
 					},
-					{
-						name: 'Vault skills',
-						desc: 'Add a folder with a SKILL.md file to .agents/skills/ to teach your own workflows. Type / in the prompt to run one.',
-						render: (setting) => this.renderVaultSkills(setting),
-					},
 				],
+			},
+			{
+				heading: 'Skills',
+				rows: this.skills.rows(),
 			},
 			{
 				heading: 'MCP servers',
@@ -390,15 +392,6 @@ export class AntidianSettingTab extends PluginSettingTab {
 					new Notice('Antidian will ask again before the next conversation starts. Restart Obsidian to stop hooks of the open conversation.');
 					this.refresh();
 				}),
-			);
-		});
-	}
-
-	private renderVaultSkills(setting: Setting): void {
-		void this.app.vault.adapter.exists('.anti-dian/skills').then((legacy) => {
-			if (!legacy) return;
-			setting.setDesc(
-				'Skills in .anti-dian/skills/ are no longer loaded. Move each one to .agents/skills/<name>/SKILL.md.',
 			);
 		});
 	}

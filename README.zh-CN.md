@@ -137,6 +137,8 @@ Read the daily notes from the last 7 days, then write a review with three sectio
 
 开始一个新对话后，这个技能会出现在 `/` 菜单中，并以 `Antidian: Run /weekly-review` 的形式出现在命令面板里。放在 `~/.agents/skills/` 中的技能在所有仓库中都可用。
 
+你也可以在 **Settings → Antidian → Skills** 中管理仓库里的技能：新建技能，修改名称、描述和说明，或删除技能。重命名会移动整个文件夹，frontmatter 中的其他字段会保留，删除的技能会移到回收站。`SKILL.md` 有问题的技能会显示错误原因，能修复时还会提供 **Repair** 按钮。
+
 [`examples/skills/`](examples/skills/) 文件夹中有现成的 Canvas、Bases 和 Dataview 技能，用来教智能体这些格式；还有 `inbox-triage` 技能，在你批准方案后把收件箱文件夹中的笔记整理到仓库各处。把需要的文件夹复制到 `.agents/skills/` 中即可。
 
 ### MCP 服务器和配套插件
