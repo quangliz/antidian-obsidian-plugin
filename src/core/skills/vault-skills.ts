@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'crypto';
+import { hashContent } from '../transactions/history';
 import { isMap, isScalar, parseDocument, Scalar } from 'yaml';
 
 export const AGENT_SKILLS_ROOT = '.agents/skills';
@@ -113,8 +113,9 @@ export function normalizeSkillInstructions(content: string): string {
 		: '';
 }
 
+/** A skill's revision: changes whenever its SKILL.md does (the same hash as undo history). */
 function digest(content: string): string {
-	return createHash('sha256').update(content, 'utf8').digest('hex');
+	return hashContent(content);
 }
 
 // Existing folders can be non-slugs (e.g. mixed case), but must be a single
@@ -380,7 +381,7 @@ export class VaultSkillStore {
 			return;
 		}
 		// Move through a distinct sibling so case-insensitive filesystems update the actual name.
-		const temporary = this.skillDirectory(`.antidian-rename-${randomUUID()}`);
+		const temporary = this.skillDirectory(`.antidian-rename-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
 		if (await this.storage.exists(temporary)) throw new VaultSkillCollisionError(temporary);
 		await this.storage.renameFolder(previous, temporary);
 		try {

@@ -135,6 +135,8 @@ Read the daily notes from the last 7 days, then write a review with three sectio
 
 Start a new conversation and the skill appears after `/` and in the command palette as `Antidian: Run /weekly-review`. Skills in `~/.agents/skills/` work in every vault.
 
+You can also manage the vault's skills in **Settings → Antidian → Skills**: add one, edit its name, description, and instructions, or delete it. Renaming moves the whole folder, other fields in the frontmatter are kept, and a deleted skill goes to the trash. A skill whose `SKILL.md` is broken shows the problem and, where it can, a **Repair** button.
+
 The [`examples/skills/`](examples/skills/) folder has ready-made skills for Canvas, Bases, and Dataview, which teach the agent those formats, and `inbox-triage`, which sorts an inbox folder into the vault after you approve the plan. Copy the ones you want into `.agents/skills/`.
 
 ### MCP servers and companion plugins
