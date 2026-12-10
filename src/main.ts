@@ -27,6 +27,7 @@ import { type Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
 import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
+import { getSelectionHighlightExtension } from './obsidian/editor/selection-highlight';
 import { InlineEditController } from './obsidian/editor/inline-edit';
 import { InlineEditService } from './core/inline-edit/service';
 import type { SideChatService } from './core/side-chat/service';
@@ -111,6 +112,7 @@ export default class AntidianPlugin extends Plugin {
 		this.registerEditorExtension(
 			this.inlineDiffController.getEditorExtension(),
 		);
+		this.registerEditorExtension(getSelectionHighlightExtension());
 
 		this.inlineEditService = new InlineEditService({
 			cliPath: this.settings.cliPath,

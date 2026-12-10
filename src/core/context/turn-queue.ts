@@ -1,4 +1,5 @@
 import type { MediaInput } from '../types/model';
+import type { VisibleSelectionContext } from './selection';
 
 export interface QueuedSelectionSnippet {
 	text: string;
@@ -19,6 +20,8 @@ export interface QueuedTurnPayload {
 	media: MediaInput[];
 	chips: QueuedPromptChip[];
 	selections: QueuedSelectionSnippet[];
+	/** Selected context shown at the most recent click to add to the queue. */
+	visibleSelections?: VisibleSelectionContext;
 }
 
 export function mergeQueuedTurns(
@@ -32,6 +35,7 @@ export function mergeQueuedTurns(
 			media: [...incoming.media],
 			chips: [...incoming.chips],
 			selections: [...incoming.selections],
+			...(incoming.visibleSelections ? { visibleSelections: incoming.visibleSelections } : {}),
 		};
 	}
 
@@ -50,6 +54,7 @@ export function mergeQueuedTurns(
 		media: [...existing.media, ...incoming.media],
 		chips: [...existing.chips, ...shiftedChips],
 		selections: [...existing.selections, ...incoming.selections],
+		...(incoming.visibleSelections ? { visibleSelections: incoming.visibleSelections } : {}),
 	};
 }
 

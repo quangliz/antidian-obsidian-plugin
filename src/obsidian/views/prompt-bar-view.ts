@@ -15,6 +15,7 @@ import {
 import type AntidianPlugin from '../../main';
 import { ActiveContext } from '../../core/types/context';
 import { PromptHistoryNavigator } from '../../core/context/prompt-history';
+import { canvasSelectionKey, formatSelectionPillLabel, type VisibleSelectionContext } from '../../core/context/selection';
 import type { QueuedTurnPayload } from '../../core/context/turn-queue';
 import { MediaInput } from '../../core/types/model';
 import type { PermissionMode } from '../../settings';
@@ -189,6 +190,13 @@ export class PromptBarView {
 	private modelPillLabelEl!: HTMLElement;
 	private activeNotePillEl!: HTMLElement;
 	private activeNoteLabelEl!: HTMLElement;
+	private selectionContextPillEl!: HTMLElement;
+	private selectionContextLabelEl!: HTMLElement;
+	private canvasContextPillEl!: HTMLElement;
+	private canvasContextLabelEl!: HTMLElement;
+	private includeSelectionContext = true;
+	private includeCanvasContext = true;
+	private visibleSelections: VisibleSelectionContext = {};
 	private permissionPillEl!: HTMLElement;
 	private permissionIconEl!: HTMLElement;
 	private permissionLabelEl!: HTMLElement;
@@ -453,6 +461,7 @@ export class PromptBarView {
 	public updateActiveNotePill(context?: ActiveContext): void {
 		if (!this.activeNotePillEl || !this.activeNoteLabelEl) return;
 		const ctx = context ?? this.callbacks.getActiveContext();
+		this.updateExternalContextPills(ctx);
 		const hasNote = Boolean(ctx.activeFile);
 		const noteName = hasNote
 			? ctx.activeFile?.replace(/\.md$/, '').split('/').pop() || 'Untitled'
@@ -487,12 +496,74 @@ export class PromptBarView {
 		}
 	}
 
+	private updateExternalContextPills(ctx: ActiveContext): void {
+		this.visibleSelections = {};
+		if (this.selectionContextPillEl && this.selectionContextLabelEl) {
+			const selected = ctx.selection?.trim() ? ctx.selection : undefined;
+			if (selected) {
+				this.selectionContextPillEl.removeClass('antidian-hidden');
+				this.selectionContextLabelEl.setText(formatSelectionPillLabel(selected));
+				if (this.includeSelectionContext) this.visibleSelections.editor = { path: ctx.activeFile, text: selected };
+				const preview = selected.length > 160 ? `${selected.slice(0, 160)}…` : selected;
+				this.setContextPillState(
+					this.selectionContextPillEl,
+					this.includeSelectionContext,
+					'Selected text',
+					preview,
+				);
+			} else {
+				this.selectionContextPillEl.addClass('antidian-hidden');
+			}
+		}
+
+		if (this.canvasContextPillEl && this.canvasContextLabelEl) {
+			const canvas = ctx.canvasSelection;
+			if (canvas && canvas.nodeIds.length > 0) {
+				this.canvasContextPillEl.removeClass('antidian-hidden');
+				const count = canvas.nodeIds.length;
+				this.canvasContextLabelEl.setText(count === 1 ? '1 card selected' : `${count} cards selected`);
+				if (this.includeCanvasContext) this.visibleSelections.canvasKey = canvasSelectionKey(canvas);
+				this.setContextPillState(
+					this.canvasContextPillEl,
+					this.includeCanvasContext,
+					'Selected canvas cards',
+					[canvas.canvasPath, ...(canvas.nodeSummaries ?? [])].join('\n'),
+				);
+			} else {
+				this.canvasContextPillEl.addClass('antidian-hidden');
+			}
+		}
+	}
+
 	public isContextIncluded(): boolean {
 		return this.includeActiveNote;
 	}
 
+	/** The note pill's two states, shared by the selection and canvas pills. */
+	private setContextPillState(
+		pillEl: HTMLElement,
+		included: boolean,
+		what: string,
+		preview: string,
+	): void {
+		pillEl.toggleClass('is-active', included);
+		pillEl.toggleClass('is-inactive', !included);
+		pillEl.setAttribute('aria-pressed', String(included));
+		setTooltip(
+			pillEl,
+			included
+				? `${what} included in context (click to exclude)\n${preview}`
+				: `${what} excluded from context (click to include)`,
+		);
+	}
+
+	public getVisibleSelections(): VisibleSelectionContext {
+		return this.visibleSelections;
+	}
+
 	private getObsidianThemeStops(): string[] {
-		const rootStyles = window.getComputedStyle(document.body);
+		const doc = this.rootEl.ownerDocument;
+		const rootStyles = (doc.defaultView ?? window).getComputedStyle(doc.body);
 		const accentRgb = rootStyles.getPropertyValue('--interactive-accent-rgb').trim();
 		if (accentRgb) {
 			const parts = accentRgb.split(',').map((v) => parseInt(v.trim(), 10));
@@ -651,6 +722,54 @@ export class PromptBarView {
 				this.toggleActiveNote();
 			}
 		};
+
+		const createExternalPill = (
+			iconName: string,
+			ariaLabel: string,
+			onToggle: () => void,
+		): { pillEl: HTMLElement; labelEl: HTMLElement } => {
+			const pillEl = contextBarEl.createDiv({
+				cls: 'antidian-promptbar-note-pill antidian-hidden',
+				attr: { role: 'button', tabindex: '0', 'aria-label': ariaLabel },
+			});
+			const iconEl = pillEl.createSpan({ cls: 'antidian-promptbar-note-icon' });
+			setIcon(iconEl, iconName);
+			const labelEl = pillEl.createSpan({ cls: 'antidian-promptbar-note-label' });
+			pillEl.onclick = (e) => {
+				e.stopPropagation();
+				onToggle();
+				this.updateActiveNotePill();
+			};
+			pillEl.onkeydown = (e) => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					e.stopPropagation();
+					onToggle();
+					this.updateActiveNotePill();
+				}
+			};
+			return { pillEl, labelEl };
+		};
+
+		const selPill = createExternalPill(
+			'text-select',
+			'Toggle editor selection context',
+			() => {
+				this.includeSelectionContext = !this.includeSelectionContext;
+			},
+		);
+		this.selectionContextPillEl = selPill.pillEl;
+		this.selectionContextLabelEl = selPill.labelEl;
+
+		const canvasPill = createExternalPill(
+			'layout-dashboard',
+			'Toggle canvas selection context',
+			() => {
+				this.includeCanvasContext = !this.includeCanvasContext;
+			},
+		);
+		this.canvasContextPillEl = canvasPill.pillEl;
+		this.canvasContextLabelEl = canvasPill.labelEl;
 
 		this.updateActiveNotePill();
 

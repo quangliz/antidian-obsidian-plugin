@@ -3595,7 +3595,7 @@ button.antidian-msg-action-btn:disabled {
 /* ── Floating Selection Actions Popover on Response Selection ─────────────── */
 
 .antidian-quote-popover {
-	position: absolute;
+	position: fixed;
 	z-index: 40;
 	display: flex;
 	align-items: center;
@@ -4979,6 +4979,25 @@ body .antidian-side-chat-thread:not(:empty) + textarea.antidian-side-chat-input:
 	border-top: 1px solid var(--background-modifier-border);
 }
 
+/* ── Kept selection (CM6 + Reading view) ──────────────────────────────────── */
+
+/* While the chat has focus, the text it will send stays marked in the note,
+   in the theme's own selection colour. */
+.cm-line .antidian-selection-highlight,
+.antidian-selection-highlight.antidian-selection-highlight {
+	background-color: var(--text-selection);
+	border-radius: 2px;
+	/* Grows the mark from the glyphs to about the line's height, like the
+	   editor's own selection, without moving the text. */
+	padding: 3px 0;
+	margin: -3px 0;
+}
+
+/* CSS Custom Highlight pseudo-elements are document-level in Chromium (no descendant combinator). */
+:root::highlight(antidian-selection),
+::highlight(antidian-selection) {
+	background-color: var(--text-selection);
+}
 
 /* ── Skill modal (Settings → Skills) ─────────────────────────────────────── */
 

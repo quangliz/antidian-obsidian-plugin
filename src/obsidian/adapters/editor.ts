@@ -1,4 +1,4 @@
-import { Editor } from 'obsidian';
+import type { Editor } from 'obsidian';
 
 export class ObsidianEditorAdapter {
 	static getSelection(editor?: Editor): string | undefined {

@@ -24,7 +24,7 @@ Antidian enforces a strict one-way dependency boundary (`src/main.ts` → `src/o
 
 - `src/core/` — Pure harness runtime with **no Obsidian SDK imports**:
   - `agent/` — Agent orchestration loop and default system prompt.
-  - `context/` — `ContextCompiler` (deduplicated active note outline/selection, Plan Mode notice, forked context handling); `PromptHistoryNavigator` for ↑/↓ recall in the composer; `TurnQueueManager`, the single-slot queue for messages sent while a turn runs).
+  - `context/` — `ContextCompiler` (deduplicated active note outline/selection and selected Canvas cards, Plan Mode notice, forked context handling); `PromptHistoryNavigator` for ↑/↓ recall in the composer; `TurnQueueManager`, the single-slot queue for messages sent while a turn runs).
   - `link-graph.ts` — Pure vault link graph traversal, backlink context extraction, 2-hop neighborhood BFS, vault topology views (`unresolved`, `orphans`, `hubs`), and opt-in unlinked mention matching.
   - `vault-overview.ts` — Pure zero-disk-I/O vault taxonomy rollup (depth-capped folder direct/recursive counts, normalized nested tag frequencies, and frontmatter property types with privacy-safe repeated-only sample values).
   - `inline-edit/` — Inline edit prompt/response formatting, position mapping and preview diffs, plus a lazy auxiliary ACP runtime. Its read-only Plan context remains in force between turns, and prompts, resets and cleanup cannot overlap.
@@ -121,6 +121,8 @@ Both kinds are allowed without asking, except in Plan mode (see [Tool Permission
 - The URI is a `file:` one that names no real file. `agy` inlines resources with other schemes into the user's text, but keeps a `file:` resource apart: replay shows it as a `resource_link`, which Antidian ignores.
 - `agy` transcripts mark it as `@[...]` mentions in the request text (removed by `transcript.ts`) and store its body in the metadata that follows, where forked history is read from.
 - `stripCompiledContext` is only for sessions from before this, when the blocks were prepended to the prompt.
+
+The workspace adapter reads local Markdown and Canvas selections from the current content view; the active file is that view's file of any type (a canvas or PDF too), and only a Markdown editor supplies a text selection and cursor. The selection and canvas pills share the active note pill's look and its included/excluded states. The composer only attaches selections it displayed and that are still current; toggles exclude them from that turn. Queued sends also require the selection to match what was displayed when the message was queued. Canvas summaries are deduplicated by path, card IDs and summary text, so editing a selected card can send its updated summary. No web content is collected. Editor marks use a registered CM6 extension and Reading View highlights use each note's own window registry. The adapter cleans up document listeners, timers and pending highlight retries with the windows and plugin.
 
 ## Model & Thinking Level
 
