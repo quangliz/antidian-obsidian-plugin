@@ -44,6 +44,33 @@ export function isCompactCommand(prompt: string): boolean {
 	return prompt.trim() === '/compact';
 }
 
+/**
+ * The turns as `User:` / `Assistant:` text, keeping the most recent ones that
+ * fit in `maxChars`.
+ */
+export function formatConversationTurns(
+	turns: readonly ForkedTurn[],
+	maxChars: number = MAX_FORK_CONTEXT_CHARS,
+): string {
+	const segments: string[] = [];
+	let total = 0;
+	for (let i = turns.length - 1; i >= 0; i--) {
+		const t = turns[i]!;
+		const parts: string[] = [];
+		if (t.userText.trim()) parts.push(`User: ${t.userText.trim()}`);
+		if (t.agentText.trim()) parts.push(`Assistant: ${t.agentText.trim()}`);
+		if (parts.length === 0) continue;
+		const block = parts.join('\n');
+		if (total + block.length > maxChars && segments.length > 0) {
+			break;
+		}
+		segments.push(block);
+		total += block.length + 2;
+	}
+	segments.reverse();
+	return segments.join('\n\n').slice(-maxChars);
+}
+
 export class ContextCompiler {
 	private vaultService?: ContextVaultService;
 	private lastActiveFile: string | undefined;
@@ -100,7 +127,7 @@ export class ContextCompiler {
 		if (this.pendingForkTurns && this.pendingForkTurns.length > 0) {
 			const turns = this.pendingForkTurns;
 			this.pendingForkTurns = null;
-			const formatted = this.formatForkedTurns(turns);
+			const formatted = formatConversationTurns(turns);
 			if (formatted) {
 				blocks.push(`${FORK_BLOCK_START}${formatted}${FORK_BLOCK_END}`);
 			}
@@ -210,26 +237,6 @@ export class ContextCompiler {
 			out.push({ path, content });
 		}
 		return out;
-	}
-
-	private formatForkedTurns(turns: ForkedTurn[]): string {
-		const segments: string[] = [];
-		let total = 0;
-		for (let i = turns.length - 1; i >= 0; i--) {
-			const t = turns[i]!;
-			const parts: string[] = [];
-			if (t.userText.trim()) parts.push(`User: ${t.userText.trim()}`);
-			if (t.agentText.trim()) parts.push(`Assistant: ${t.agentText.trim()}`);
-			if (parts.length === 0) continue;
-			const block = parts.join('\n');
-			if (total + block.length > MAX_FORK_CONTEXT_CHARS && segments.length > 0) {
-				break;
-			}
-			segments.push(block);
-			total += block.length + 2;
-		}
-		segments.reverse();
-		return segments.join('\n\n').slice(-MAX_FORK_CONTEXT_CHARS);
 	}
 
 	private async formatOpenNotes(paths: string[]): Promise<string> {

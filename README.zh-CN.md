@@ -46,6 +46,8 @@ Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨�
 - **斜杠命令和技能（skills）。** 智能体提供的每个命令和技能都会出现在 `/` 菜单中，每个命令也会以 `Antidian: Run /<name>` 的形式出现在命令面板里，因此可以为它绑定快捷键。如果有选中的文本，命令会作用于选中内容。
 - **每个仓库、每个文件夹都有自己的规则。** 在 `AGENTS.md` 中描述你的仓库是如何组织的，智能体在每次对话中都会遵循。放在某个文件夹里的 `AGENTS.md` 会为其中的笔记补充规则。
 - **需要时可以接入更多工具。** Excalidraw MCP 等配套插件会自动连接，你也可以在设置中添加其他工具服务器（MCP）。
+- **旁支提问和分叉对话。** 输入 `/btw` 加上问题，即可在侧边卡片中就当前对话提问，而不会把它加入对话；后续追问留在这个旁支线程中，直到你关闭卡片。在任意回复上点击 **Fork conversation from here**，会从该处开始一个新对话，原对话保持不变。
+- **笔记中的按钮和供其他插件使用的 API。** 像 ```` ```antidian ```` 这样带有 `label:` 和 `prompt:` 行的代码块（加上 `new: true` 则在新对话中发送）会变成一个按钮，把其中的提示词发送到侧边栏；提示词会显示在按钮下方，在你点击之前什么都不会运行。其他插件（QuickAdd、Templater 或你自己的脚本）可以通过 `app.plugins.plugins.antidian.api` 发送提示词和运行命令。
 - **保留对话成果。** 可以把任意回复（或其中高亮的片段）插入当前笔记，把回复变成一篇新笔记，把整个对话保存为笔记，按时间分组浏览或搜索对话，还可以撤销某一轮对话后重试。
 
 <p align="center">
@@ -133,7 +135,7 @@ Read the daily notes from the last 7 days, then write a review with three sectio
 
 开始一个新对话后，这个技能会出现在 `/` 菜单中，并以 `Antidian: Run /weekly-review` 的形式出现在命令面板里。放在 `~/.agents/skills/` 中的技能在所有仓库中都可用。
 
-[`examples/skills/`](examples/skills/) 文件夹中有现成的 Canvas、Bases 和 Dataview 技能，用来教智能体这些格式。把需要的文件夹复制到 `.agents/skills/` 中即可。
+[`examples/skills/`](examples/skills/) 文件夹中有现成的 Canvas、Bases 和 Dataview 技能，用来教智能体这些格式；还有 `inbox-triage` 技能，在你批准方案后把收件箱文件夹中的笔记整理到仓库各处。把需要的文件夹复制到 `.agents/skills/` 中即可。
 
 ### MCP 服务器和配套插件
 

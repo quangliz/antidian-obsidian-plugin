@@ -57,9 +57,9 @@ export async function inspectWorkspaceCustomizations(
 }
 
 /**
- * Builds the `beforeSession` guard: when the vault holds hooks or agent
+ * Builds the `guardWorkspace` check: when the vault holds hooks or agent
  * plugins the user has not trusted in their current form, asks before a
- * session starts and refuses to start one if the user declines.
+ * session starts or a prompt is sent, and refuses if the user declines.
  */
 export function createWorkspaceTrustGuard(app: App): () => Promise<void> {
 	let asking: Promise<boolean> | null = null;
@@ -80,7 +80,7 @@ export function createWorkspaceTrustGuard(app: App): () => Promise<void> {
 			return;
 		}
 		throw new Error(
-			'Conversation not started: the vault has agent hooks or plugins you have not trusted. Review them in Settings → Antidian, or remove them from the vault.',
+			'Not sent: the vault has agent hooks or plugins you have not trusted. Review them in Settings → Antidian, or remove them from the vault.',
 		);
 	};
 }

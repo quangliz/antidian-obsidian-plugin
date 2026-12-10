@@ -49,10 +49,13 @@ import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
 import { InlineEditController } from './obsidian/editor/inline-edit';
 import { InlineEditService } from './core/inline-edit/service';
+import { SideChatService } from './core/side-chat/service';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
 import { ANTIDIAN_ICON, registerAntidianIcon } from './obsidian/icon';
 import { createWorkspaceTrustGuard } from './obsidian/workspace-trust';
+import { createAntidianApi, type AntidianApi } from './obsidian/api';
+import { renderPromptButton } from './obsidian/prompt-button';
 import { ObsidianNoteTemplateService } from './obsidian/adapters/note-templates';
 import { createGetDailyNoteTool, createGetTemplateTool } from './core/tools/templates';
 
@@ -71,6 +74,9 @@ export default class AntidianPlugin extends Plugin {
 	inlineDiffController!: InlineDiffController;
 	inlineEditService!: InlineEditService;
 	inlineEditController!: InlineEditController;
+	sideChatService!: SideChatService;
+	/** For other plugins: `app.plugins.plugins.antidian.api` (see `src/obsidian/api.ts`). */
+	api!: AntidianApi;
 	toolRegistry!: ToolRegistry;
 	agent!: Agent;
 
@@ -144,7 +150,7 @@ export default class AntidianPlugin extends Plugin {
 			thoughtLevel: this.settings.thoughtLevel,
 			systemPrompt: DEFAULT_AGENT_SYSTEM_PROMPT,
 			mcpToolServer: this.mcpToolServer,
-			beforeSession: trustGuard,
+			guardWorkspace: trustGuard,
 			getCompanionMcpServers: () => {
 				const disabled = new Set(this.settings.disabledCompanionMcps ?? []);
 				return discoverCompanionMcpServers(this.app).filter(
@@ -180,7 +186,16 @@ export default class AntidianPlugin extends Plugin {
 			model: this.settings.model || undefined,
 			thoughtLevel: this.settings.thoughtLevel,
 			readOnlyTools,
-			beforeSession: trustGuard,
+			guardWorkspace: trustGuard,
+		});
+		this.sideChatService = new SideChatService({
+			cliPath: this.settings.cliPath,
+			caCertificates: this.settings.caCertificates,
+			cwd: vaultBasePath,
+			model: this.settings.model || undefined,
+			thoughtLevel: this.settings.thoughtLevel,
+			readOnlyTools,
+			guardWorkspace: trustGuard,
 		});
 		this.inlineEditController = new InlineEditController({
 			app: this.app,
@@ -229,6 +244,10 @@ export default class AntidianPlugin extends Plugin {
 		});
 
 		registerCommands(this);
+		this.api = createAntidianApi(this);
+		this.registerMarkdownCodeBlockProcessor('antidian', (source, el) =>
+			renderPromptButton(source, el, this.api),
+		);
 
 		// One "Run /name" command per slash command or skill, known from the cache before a session starts.
 		const slashCommands = new SlashCommandRegistry(this);
@@ -248,6 +267,7 @@ export default class AntidianPlugin extends Plugin {
 		this.workspaceAdapter?.destroy();
 		void this.antigravityProvider?.destroy();
 		void this.inlineEditService?.destroy();
+		void this.sideChatService?.destroy();
 	}
 
 	/** The open sidebar view, without opening one. */
@@ -330,6 +350,12 @@ export default class AntidianPlugin extends Plugin {
 			this.inlineEditService.setCaCertificates(this.settings.caCertificates);
 			this.inlineEditService.setModel(this.settings.model || undefined);
 			this.inlineEditService.setThoughtLevel(this.settings.thoughtLevel);
+		}
+		if (this.sideChatService) {
+			this.sideChatService.setCliPath(this.settings.cliPath);
+			this.sideChatService.setCaCertificates(this.settings.caCertificates);
+			this.sideChatService.setModel(this.settings.model || undefined);
+			this.sideChatService.setThoughtLevel(this.settings.thoughtLevel);
 		}
 	}
 }

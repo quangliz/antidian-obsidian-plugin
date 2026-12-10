@@ -44,6 +44,8 @@ Antidian brings Google's Antigravity agent into Obsidian and gives it careful, r
 - **Slash commands and skills.** Every command and skill the agent offers shows up after `/`, and each command also appears in the command palette as `Antidian: Run /<name>`, so you can bind it to a hotkey. It runs on the selected text, if any.
 - **Your rules, per vault and per folder.** Describe how your vault is organized in `AGENTS.md` and the agent follows it in every conversation. An `AGENTS.md` inside a folder adds rules for the notes in it.
 - **More tools when you need them.** Companion plugins such as Excalidraw MCP connect on their own, and you can add other tool servers (MCP) in Settings.
+- **Side questions and forks.** Type `/btw` and a question to ask about the conversation in a side card without adding to it; follow-ups stay in that side thread until you close it. **Fork conversation from here** on any response starts a new conversation from that point and leaves the original as it was.
+- **Buttons in notes and an API for other plugins.** A code block such as ```` ```antidian ```` with `label:` and `prompt:` lines (and `new: true` for a fresh conversation) becomes a button that sends its prompt to the sidebar; the prompt is shown under it, and nothing runs until you click. Other plugins (QuickAdd, Templater, your own scripts) can send prompts and run commands through `app.plugins.plugins.antidian.api`.
 - **Keep the conversation.** Insert any response (or highlighted excerpt) into your active note, turn a response into a new note, save a full conversation as a note, browse conversations grouped by recency or search them, and undo a turn to try again.
 
 <p align="center">
@@ -131,7 +133,7 @@ Read the daily notes from the last 7 days, then write a review with three sectio
 
 Start a new conversation and the skill appears after `/` and in the command palette as `Antidian: Run /weekly-review`. Skills in `~/.agents/skills/` work in every vault.
 
-The [`examples/skills/`](examples/skills/) folder has ready-made skills for Canvas, Bases, and Dataview, which teach the agent those formats. Copy the ones you want into `.agents/skills/`.
+The [`examples/skills/`](examples/skills/) folder has ready-made skills for Canvas, Bases, and Dataview, which teach the agent those formats, and `inbox-triage`, which sorts an inbox folder into the vault after you approve the plan. Copy the ones you want into `.agents/skills/`.
 
 ### MCP servers and companion plugins
 
