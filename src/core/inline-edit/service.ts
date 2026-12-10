@@ -1,5 +1,5 @@
 import { AntigravityAcpClient, type AntigravityAcpOptions } from '../models/antigravity-acp';
-import { resolveAppDataDir } from '../models/app-data-dir';
+import { resolveAuxAppDataDir } from '../models/app-data-dir';
 import { McpToolServer } from '../models/mcp-tool-server';
 import type { ToolRegistry } from '../tools';
 import {
@@ -104,7 +104,7 @@ export class InlineEditService {
 				cliPath, caCertificates, cwd, model, thoughtLevel,
 				systemPrompt: buildInlineEditSystemPrompt(cwd),
 				mcpToolServer: this.mcpToolServer,
-				appDataDir: `${resolveAppDataDir()}-aux`,
+				appDataDir: resolveAuxAppDataDir(),
 				guardWorkspace,
 			});
 			this.settingsChanged = false;

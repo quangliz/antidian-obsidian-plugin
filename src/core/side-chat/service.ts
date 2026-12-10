@@ -1,9 +1,10 @@
 import type { ForkedTurn } from '../context/compiler';
 import { AntigravityAcpClient, type AntigravityAcpOptions } from '../models/antigravity-acp';
-import { resolveAppDataDir } from '../models/app-data-dir';
+import { resolveAuxAppDataDir } from '../models/app-data-dir';
 import { McpToolServer } from '../models/mcp-tool-server';
 import type { ToolRegistry } from '../tools';
-import { SIDE_CHAT_SYSTEM_PROMPT, buildSideQuestionPrompt } from './prompt';
+import { SIDE_CHAT_SYSTEM_PROMPT, buildFollowUpSideQuestion, buildSideQuestionPrompt } from './prompt';
+import { sideThreadTurns, type SideThreadTurn } from './threads';
 
 export interface SideChatServiceOptions {
 	cliPath?: string;
@@ -20,9 +21,15 @@ export interface SideChatCallbacks {
 	onThoughtDelta?: (text: string) => void;
 }
 
-export type SideChatResult = { answer: string } | { error: string; cancelled?: boolean };
+/** `threadId` is the side thread's own session id, for reopening it later. */
+export type SideChatResult = { answer: string; threadId?: string } | { error: string; cancelled?: boolean };
 
-type SideChatClient = Pick<AntigravityAcpClient, 'prompt' | 'resetSession' | 'destroy'>;
+export type SideThreadResult = { turns: SideThreadTurn[] } | { error: string };
+
+type SideChatClient = Pick<
+	AntigravityAcpClient,
+	'prompt' | 'resetSession' | 'destroy' | 'loadSession' | 'getSessionId'
+>;
 
 /** Runs side questions in a lazily started, read-only `agy` session of its own. */
 export class SideChatService {
@@ -32,6 +39,8 @@ export class SideChatService {
 	private server?: McpToolServer;
 	private settingsChanged = false;
 	private hasTurn = false;
+	/** Session id of the open thread once it has an answer. */
+	private threadId: string | null = null;
 	private abort: AbortController | null = null;
 	private destroyed = false;
 
@@ -61,9 +70,15 @@ export class SideChatService {
 
 	/**
 	 * Asks a question. The first one of a thread carries `turns` (the main
-	 * conversation); follow-ups continue the same side session.
+	 * conversation); follow-ups continue the same side session. `selection` is
+	 * the passage of an answer the question is about, if any.
 	 */
-	async ask(question: string, turns: readonly ForkedTurn[], callbacks: SideChatCallbacks = {}): Promise<SideChatResult> {
+	async ask(
+		question: string,
+		turns: readonly ForkedTurn[],
+		callbacks: SideChatCallbacks = {},
+		selection?: string,
+	): Promise<SideChatResult> {
 		if (this.destroyed) return { error: 'Side questions are closed.' };
 		if (this.abort) return { error: 'A side question is already being answered.' };
 		const abort = new AbortController();
@@ -71,7 +86,9 @@ export class SideChatService {
 		try {
 			const client = await this.getClient();
 			this.server?.setTurnContext({ permissionMode: 'plan', signal: abort.signal });
-			const prompt = this.hasTurn ? `Follow-up side question: ${question}` : buildSideQuestionPrompt(turns, question);
+			const prompt = this.hasTurn
+				? buildFollowUpSideQuestion(question, selection)
+				: buildSideQuestionPrompt(turns, question, selection);
 			const res = await client.prompt(
 				prompt,
 				undefined,
@@ -83,10 +100,11 @@ export class SideChatService {
 			);
 			if (abort.signal.aborted || res.stopReason === 'cancelled') return { error: 'Stopped.', cancelled: true };
 			this.hasTurn = true;
+			this.threadId = client.getSessionId() ?? this.threadId;
 			if (res.blockedTools?.length && !res.answer.trim()) {
 				return { error: 'Side questions are read-only; a tool the answer needed was blocked.' };
 			}
-			return { answer: res.answer };
+			return { answer: res.answer, ...(this.threadId ? { threadId: this.threadId } : {}) };
 		} catch (err) {
 			if (abort.signal.aborted) return { error: 'Stopped.', cancelled: true };
 			return { error: err instanceof Error ? err.message : String(err) };
@@ -104,10 +122,34 @@ export class SideChatService {
 	async close(): Promise<void> {
 		this.cancel();
 		this.hasTurn = false;
+		this.threadId = null;
 		await this.client?.resetSession().catch(() => undefined);
 	}
 
+	/**
+	 * Reopens a saved side thread: `agy` replays it, and later questions
+	 * continue it. Returns its questions and answers to show.
+	 */
+	async resume(threadId: string): Promise<SideThreadResult> {
+		if (this.destroyed) return { error: 'Side questions are closed.' };
+		if (this.abort) return { error: 'A side question is being answered.' };
+		if (this.threadId === threadId && this.hasTurn) return { turns: [] };
+		try {
+			const client = await this.getClient();
+			this.hasTurn = false;
+			this.threadId = null;
+			const replayed = await client.loadSession(threadId);
+			this.hasTurn = true;
+			this.threadId = threadId;
+			return { turns: sideThreadTurns(replayed) };
+		} catch (err) {
+			return { error: err instanceof Error ? err.message : String(err) };
+		}
+	}
+
 	private async getClient(): Promise<SideChatClient> {
+		// New settings need a new process; the open thread is loaded into it.
+		const carry = this.settingsChanged && this.client && this.hasTurn ? this.threadId : null;
 		if (this.settingsChanged && this.client) await this.disposeClient();
 		if (!this.client) {
 			const { cliPath, caCertificates, cwd, model, thoughtLevel, readOnlyTools, guardWorkspace } = this.options;
@@ -121,11 +163,18 @@ export class SideChatService {
 				thoughtLevel,
 				systemPrompt: SIDE_CHAT_SYSTEM_PROMPT,
 				mcpToolServer: this.server,
-				appDataDir: `${resolveAppDataDir()}-aux`,
+				appDataDir: resolveAuxAppDataDir(),
 				guardWorkspace,
 			});
 			this.settingsChanged = false;
 			this.hasTurn = false;
+			this.threadId = null;
+			if (carry) {
+				await this.client.loadSession(carry).then(
+					() => { this.hasTurn = true; this.threadId = carry; },
+					() => undefined,
+				);
+			}
 		}
 		return this.client;
 	}

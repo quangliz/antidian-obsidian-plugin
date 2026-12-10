@@ -35,12 +35,22 @@ body {
 /* Top Navigation Bar                                            */
 /* ------------------------------------------------------------- */
 
+/* One grid for the whole row (4px steps):
+   - Row 32px. Every control is a 24px square with a 6px corner, the size
+     and corner of a tab's hover fill, centred on the row's 16px midline,
+     which is also the centre of a tab's 28px body.
+   - Controls sit 4px apart, everywhere (inside the groups and between
+     them), so icons fall on a 28px pitch: 24 + 4.
+   - The row pads 4px at each end; with a 16px icon centred in its 24px
+     square, the first and last icons are 4 + 4 = 8px from its edges. */
 .antidian-top-nav {
 	position: relative;
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	padding: 2px 2px;
+	height: 32px;
+	padding: 0 4px;
+	box-sizing: border-box;
 	flex-shrink: 0;
 }
 
@@ -48,7 +58,7 @@ body {
 .antidian-nav-right {
 	display: flex;
 	align-items: center;
-	gap: 2px;
+	gap: 4px;
 	flex-shrink: 0;
 }
 
@@ -56,9 +66,19 @@ body {
 	margin-left: auto;
 }
 
+/* Sits against the strip's 8px ear room (cancelling the row's 4px gap), so
+   its icon is 8 + 4 = 12px from the last tab's edge: the inset of a tab's
+   own title. */
+.antidian-top-nav button.antidian-new-tab-btn {
+	flex-shrink: 0;
+	margin-left: -4px;
+}
+
 .antidian-nav-title {
 	min-width: 0;
-	padding-left: 4px;
+	/* Where a lone tab's title would be (8px ear room + 12px tab padding),
+	   so the title does not move when a second tab opens the tab strip. */
+	padding: 0 calc(var(--antidian-tab-ear) + var(--size-4-3));
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -96,11 +116,12 @@ body {
 	display: flex;
 	align-items: flex-end;
 	align-self: stretch;
-	flex: 1 1 auto;
+	/* As wide as its tabs, so the new-tab button follows the last one; with
+	   too many tabs it shrinks and scrolls, and the button stays in view. */
+	flex: 0 1 auto;
 	min-width: 0;
-	/* Fills the row top to bottom (cancels its 2px padding), and leaves room
-	   for the first and last tabs' ears. */
-	margin: -2px 0;
+	/* Fills the row top to bottom, and leaves room for the first and last
+	   tabs' ears. */
 	padding: 0 var(--antidian-tab-ear);
 	overflow-x: auto;
 	scrollbar-width: none;
@@ -237,8 +258,8 @@ body {
 
 .antidian-nav-btn,
 button.antidian-nav-btn {
-	width: 28px;
-	height: 28px;
+	width: 24px;
+	height: 24px;
 	padding: 0;
 	border: none;
 	border-radius: 6px;
@@ -292,8 +313,14 @@ button.antidian-nav-btn {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
-	/* Top/left offsets put the close icon exactly over the nav's sidebar icon. */
-	padding: 10px 8px 8px;
+	/* The panel pads like the view it covers: Obsidian's view padding
+	   (--size-4-3, 12px, which wins over the sidebar's own), so its rows line
+	   up with the sidebar's content and their icons start 12 + 8 = 20px in.
+	   The close button sits exactly over the nav's sidebar icon, whose box is
+	   12 + 4 = 16px from the top and left (view padding, then the row's 4px):
+	   16px top padding, and a 4px indent past the 12px side padding. Its
+	   16px icon then starts 20px in, on the rows' icon column. */
+	padding: calc(var(--size-4-3) + 4px) var(--size-4-3) var(--size-4-3);
 	box-sizing: border-box;
 	background: var(--background-secondary);
 	border-right: 1px solid var(--background-modifier-border);
@@ -370,9 +397,9 @@ button.antidian-nav-btn {
 
 button.antidian-session-drawer-close {
 	align-self: flex-start;
-	width: 28px;
-	height: 28px;
-	margin: 0 0 8px 2px;
+	width: 24px;
+	height: 24px;
+	margin: 0 0 8px 4px;
 	padding: 0;
 	border: none;
 	border-radius: 6px;
@@ -473,7 +500,14 @@ button.antidian-session-drawer-close:hover {
 	display: flex;
 	flex-direction: column;
 	gap: 1px;
-	overflow-y: auto;
+	/* The scrollbar always has its place, so expanding a group or **See all**
+	   never narrows the rows. It is 8px wide and the list reaches 8px into the
+	   panel's right padding: the bar fills that padding exactly and rows keep
+	   the width of **New Conversation**. (`scrollbar-gutter: stable` reserves
+	   the default 12px bar while nothing scrolls, so the width would still change.) */
+	--scrollbar-width: 8px;
+	overflow-y: scroll;
+	margin-right: -8px;
 	transition: opacity 120ms ease;
 }
 
@@ -3381,6 +3415,52 @@ button.antidian-msg-action-btn:disabled {
 	padding-left: calc(30px + var(--antidian-session-depth, 1) * 16px);
 }
 
+/* A conversation's Forks and Side threads folders. The tree steps 16px a
+   level: a row at depth d has its title at 30 + 16d. A folder's 12px icon
+   and 4px gap (16px) sit in its parent's title column, 30 + 16(d − 1), so
+   its name falls at 30 + 16d, and the rows inside it, one level deeper, at
+   30 + 16(d + 1). 28px tall, a step below a conversation row's 32px. */
+.antidian-session-subfolder {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 28px;
+	box-sizing: border-box;
+	padding: 0 8px 0 calc(14px + var(--antidian-session-depth, 1) * 16px);
+	border-radius: 6px;
+	cursor: pointer;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	user-select: none;
+}
+
+.antidian-session-subfolder-icon,
+.antidian-session-subfolder-chevron {
+	display: flex;
+	flex-shrink: 0;
+	color: var(--text-faint);
+}
+
+.antidian-session-subfolder-icon svg {
+	width: 12px;
+	height: 12px;
+}
+
+.antidian-session-subfolder-count {
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+.antidian-session-subfolder-chevron svg {
+	width: 14px;
+	height: 14px;
+}
+
+.antidian-session-subfolder:hover,
+.antidian-session-subfolder:hover .antidian-session-subfolder-chevron {
+	color: var(--text-normal);
+}
+
 .antidian-session-item-main {
 	display: inline-flex;
 	align-items: center;
@@ -4925,6 +5005,10 @@ button.antidian-inline-edit-btn.is-accept:disabled {
 	gap: var(--size-4-2);
 	max-height: 40vh;
 	overflow-y: auto;
+	/* Obsidian makes app chrome unselectable; questions and answers can be
+	   selected and copied, as in the conversation. */
+	user-select: text;
+	-webkit-user-select: text;
 }
 
 .antidian-side-chat-thread:empty {
@@ -4950,12 +5034,31 @@ button.antidian-inline-edit-btn.is-accept:disabled {
 	overflow-wrap: anywhere;
 }
 
-.antidian-side-chat-answer > :first-child {
+.antidian-side-chat-answer > :first-child,
+.antidian-side-chat-answer-body > :first-child {
 	margin-top: 0;
 }
 
-.antidian-side-chat-answer > :last-child {
+.antidian-side-chat-answer > :last-child,
+.antidian-side-chat-answer-body > :last-child {
 	margin-bottom: 0;
+}
+
+/* Copy and Insert under an answer: the conversation's 22px action buttons,
+   4px below the text, shown while the answer is hovered or focused. The row
+   keeps its height when hidden, so nothing moves when it appears. */
+.antidian-side-chat-answer-actions {
+	display: flex;
+	gap: 2px;
+	margin-top: var(--size-4-1);
+	opacity: 0;
+	transition: opacity 0.15s ease;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.antidian-side-chat-answer:is(:hover, :focus-within) .antidian-side-chat-answer-actions {
+	opacity: 1;
 }
 
 .antidian-side-chat-stream {
@@ -4971,12 +5074,117 @@ button.antidian-inline-edit-btn.is-accept:disabled {
 	color: var(--text-error);
 }
 
-/* Under answers, a hairline midway between them and the follow-up:
-   8px card gap above it, 8px padding below. */
-body .antidian-side-chat-thread:not(:empty) + textarea.antidian-side-chat-input,
-body .antidian-side-chat-thread:not(:empty) + textarea.antidian-side-chat-input:is(:hover, :focus, :focus-visible, :active) {
+/* The quote (if any) and the input. Under answers, a hairline midway
+   between them and the follow-up: 8px card gap above it, 8px padding below. */
+.antidian-side-chat-compose {
+	display: flex;
+	flex-direction: column;
+	gap: var(--antidian-card-gap);
+}
+
+.antidian-side-chat-thread:not(:empty) + .antidian-side-chat-compose {
 	padding-top: var(--antidian-card-gap);
 	border-top: 1px solid var(--background-modifier-border);
+}
+
+/* The selected passage, as the prompt bar's quote chip, on one composer line
+   (19px); the 16px remove button sits centred in it. */
+.antidian-side-chat-quote {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	min-width: 0;
+	height: var(--antidian-composer-line);
+	padding: 0 2px;
+	font-size: var(--font-ui-small);
+}
+
+.antidian-side-chat-quote .antidian-prompt-chip {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-accent);
+}
+
+.antidian-side-chat-quote button.antidian-side-chat-quote-remove {
+	flex-shrink: 0;
+	width: 16px;
+	height: 16px;
+	padding: 2px;
+	border-radius: 2px;
+}
+
+.antidian-side-chat-quote-remove svg {
+	width: 12px;
+	height: 12px;
+}
+
+/* In a question bubble, the quote reads as it does in the conversation. */
+.antidian-side-chat-question .antidian-prompt-chip.is-quote {
+	color: var(--text-accent);
+}
+
+/* Earlier side threads, listed when the card opens with no question: a
+   faint title, then rows the height of a header control (24px) whose hover
+   fill has the control's inner corner. */
+.antidian-side-chat-list {
+	display: flex;
+	flex-direction: column;
+}
+
+.antidian-side-chat-list-title {
+	height: var(--antidian-composer-line);
+	padding: 0 var(--size-4-1);
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	line-height: var(--antidian-composer-line);
+}
+
+body .antidian-side-chat-list button.antidian-side-chat-list-item {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	width: 100%;
+	height: var(--antidian-control-height);
+	padding: 0 var(--size-4-1);
+	border: none;
+	border-radius: var(--antidian-control-radius);
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	text-align: left;
+	cursor: var(--cursor);
+}
+
+body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
+	background: var(--background-modifier-hover);
+}
+
+.antidian-side-chat-list-icon {
+	display: flex;
+	flex-shrink: 0;
+	color: var(--text-muted);
+}
+
+.antidian-side-chat-list-icon svg {
+	width: var(--icon-xs);
+	height: var(--icon-xs);
+}
+
+.antidian-side-chat-list-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.antidian-side-chat-time {
+	flex-shrink: 0;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
 }
 
 /* ── Kept selection (CM6 + Reading view) ──────────────────────────────────── */

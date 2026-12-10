@@ -1,5 +1,6 @@
 import { Menu, setIcon, setTooltip } from 'obsidian';
 import type { AcpSessionSummary } from '../../core/models/antigravity-acp';
+import type { SideThreadIndex, SideThreadRecord } from '../../core/side-chat/threads';
 import {
 	MatchRange,
 	type SessionForkRelation,
@@ -20,7 +21,12 @@ export interface SessionMenuOptions {
 	getCurrentSessionId: () => string | null;
 	getSessionForks?: () => Record<string, SessionForkRelation>;
 	getSessionTitles?: () => Record<string, string>;
+	/** Side threads by conversation, listed under it beside its forks. */
+	getSideThreads?: () => SideThreadIndex | undefined;
 	onSelectSession: (session: AcpSessionSummary) => void;
+	/** Opens `session` and reopens its side thread `threadId`. */
+	onSelectSideThread?: (session: AcpSessionSummary, threadId: string) => void;
+	onDeleteSideThread?: (sessionId: string, threadId: string) => void | Promise<void>;
 	onNewSession: () => void;
 	onRenameSession?: (sessionId: string, newTitle: string) => void | Promise<void>;
 	onDeleteSession?: (sessionId: string) => void | Promise<void>;
@@ -43,7 +49,19 @@ export interface SessionDrawerOpenOptions {
 
 type DrawerItem =
 	| { kind: 'new'; el: HTMLElement }
-	| { kind: 'session'; el: HTMLElement; session: AcpSessionSummary };
+	| { kind: 'session'; el: HTMLElement; session: AcpSessionSummary }
+	| { kind: 'folder'; el: HTMLElement; key: string }
+	| { kind: 'side'; el: HTMLElement; session: AcpSessionSummary; threadId: string };
+
+/** The two folders a conversation can have under it. */
+type SubFolder = 'forks' | 'sides';
+
+const SUB_FOLDERS: Record<SubFolder, { label: string; icon: string; openByDefault: boolean }> = {
+	// Forks are conversations of their own, shown as before; side threads are
+	// asides (up to 20 a conversation), so they wait for a click.
+	forks: { label: 'Forks', icon: 'git-fork', openByDefault: true },
+	sides: { label: 'Side threads', icon: 'message-circle-question', openByDefault: false },
+};
 
 /** Sessions shown under the vault folder before "See all". */
 const COLLAPSED_SESSION_COUNT = 6;
@@ -66,6 +84,8 @@ export class SessionMenuController {
 	private loadToken = 0;
 	private showAll = false;
 	private collapsedParents = new Set<string>();
+	/** Sub-folders toggled away from their default, as `${sessionId}:${folder}`. */
+	private toggledFolders = new Set<string>();
 	private editingSessionId: string | null = null;
 	private confirmDeleteSessionId: string | null = null;
 	private triggerEl: HTMLElement | null = null;
@@ -289,6 +309,7 @@ export class SessionMenuController {
 		const forks = this.options.getSessionForks?.() ?? {};
 		const customTitles = this.options.getSessionTitles?.() ?? {};
 		const currentId = this.options.getCurrentSessionId();
+		const sideThreads = this.options.getSideThreads?.();
 
 		const searchable = all.map((s) => ({
 			...s,
@@ -314,7 +335,8 @@ export class SessionMenuController {
 			depth: number,
 		): void => {
 			const children = node.children.filter((c) => !pinnedSet.has(c.session.sessionId));
-			const hasChildren = children.length > 0;
+			const sides = sideThreads?.[node.session.sessionId] ?? [];
+			const hasChildren = children.length > 0 || sides.length > 0;
 			const isExpanded =
 				hasChildren && !this.collapsedParents.has(node.session.sessionId);
 			this.renderSessionRow(list, {
@@ -327,8 +349,12 @@ export class SessionMenuController {
 				isExpanded,
 				isPinned: depth === 0 && pinnedSet.has(node.session.sessionId),
 			});
-			if (isExpanded) {
-				for (const child of children) renderNode(child, depth + 1);
+			if (!isExpanded) return;
+			if (children.length > 0 && this.renderSubFolder(list, node.session, 'forks', children.length, depth + 1)) {
+				for (const child of children) renderNode(child, depth + 2);
+			}
+			if (sides.length > 0 && this.renderSubFolder(list, node.session, 'sides', sides.length, depth + 1)) {
+				for (const thread of sides) this.renderSideThreadRow(list, node.session, thread, depth + 2);
 			}
 		};
 
@@ -509,7 +535,7 @@ export class SessionMenuController {
 					cls: 'antidian-session-chevron',
 					attr: {
 						type: 'button',
-						'aria-label': opts.isExpanded ? 'Collapse forks' : 'Expand forks',
+						'aria-label': opts.isExpanded ? 'Collapse' : 'Expand',
 						'aria-expanded': String(opts.isExpanded),
 					},
 				});
@@ -679,6 +705,110 @@ export class SessionMenuController {
 		this.options.setPinnedSessions?.(ids);
 	}
 
+	/**
+	 * A conversation's Forks or Side threads folder: icon, name, count, and a
+	 * chevron. Returns whether it is open.
+	 */
+	private renderSubFolder(
+		list: HTMLElement,
+		session: AcpSessionSummary,
+		folder: SubFolder,
+		count: number,
+		depth: number,
+	): boolean {
+		const spec = SUB_FOLDERS[folder];
+		const key = `${session.sessionId}:${folder}`;
+		const open = spec.openByDefault !== this.toggledFolders.has(key);
+		const row = list.createDiv({
+			cls: `antidian-session-subfolder is-${folder}`,
+			attr: { role: 'treeitem', 'aria-expanded': String(open) },
+		});
+		row.setCssProps({ '--antidian-session-depth': String(Math.min(depth, 4)) });
+		setIcon(row.createSpan({ cls: 'antidian-session-subfolder-icon' }), spec.icon);
+		row.createSpan({ cls: 'antidian-session-subfolder-name', text: spec.label });
+		row.createSpan({ cls: 'antidian-session-subfolder-count', text: String(count) });
+		setIcon(row.createSpan({ cls: 'antidian-session-subfolder-chevron' }), open ? 'chevron-down' : 'chevron-right');
+		this.bindItem({ kind: 'folder', el: row, key });
+		return open;
+	}
+
+	/** A side thread under its conversation: opens the conversation, then the thread. */
+	private renderSideThreadRow(
+		list: HTMLElement,
+		session: AcpSessionSummary,
+		thread: SideThreadRecord,
+		depth: number,
+	): void {
+		const row = list.createDiv({
+			cls: 'antidian-session-item is-child is-side-thread',
+			attr: { role: 'option', 'aria-selected': 'false' },
+		});
+		row.setCssProps({ '--antidian-session-depth': String(Math.min(depth, 4)) });
+		const main = row.createSpan({ cls: 'antidian-session-item-main' });
+		main.createSpan({
+			cls: 'antidian-session-item-title',
+			text: thread.title,
+			attr: { title: thread.title },
+		});
+		const confirming = this.confirmDeleteSessionId === thread.id;
+		const canDelete = Boolean(this.options.onDeleteSideThread);
+		const askDelete = () => {
+			this.editingSessionId = null;
+			this.confirmDeleteSessionId = thread.id;
+			this.renderList();
+		};
+		if (confirming && canDelete) {
+			row.addClass('is-confirming-delete');
+			const actions = row.createSpan({ cls: 'antidian-session-actions is-visible' });
+			const confirmBtn = actions.createEl('button', {
+				cls: 'antidian-session-action-btn is-danger',
+				attr: { type: 'button', 'aria-label': 'Confirm delete' },
+			});
+			setIcon(confirmBtn, 'check');
+			setTooltip(confirmBtn, 'Confirm delete');
+			confirmBtn.addEventListener('click', (e) => {
+				e.stopPropagation();
+				this.confirmDeleteSessionId = null;
+				void Promise.resolve(this.options.onDeleteSideThread?.(session.sessionId, thread.id))
+					.then(() => this.renderList());
+			});
+			const cancelBtn = actions.createEl('button', {
+				cls: 'antidian-session-action-btn',
+				attr: { type: 'button', 'aria-label': 'Cancel delete' },
+			});
+			setIcon(cancelBtn, 'x');
+			setTooltip(cancelBtn, 'Cancel');
+			cancelBtn.addEventListener('click', (e) => {
+				e.stopPropagation();
+				this.confirmDeleteSessionId = null;
+				this.renderList();
+			});
+		} else {
+			row.createSpan({ cls: 'antidian-session-item-time', text: formatRelativeTime(thread.updatedAt) });
+			if (canDelete) {
+				const actions = row.createSpan({ cls: 'antidian-session-actions' });
+				const deleteBtn = actions.createEl('button', {
+					cls: 'antidian-session-action-btn is-danger-hover',
+					attr: { type: 'button', 'aria-label': 'Delete side thread' },
+				});
+				setIcon(deleteBtn, 'trash-2');
+				setTooltip(deleteBtn, 'Delete');
+				deleteBtn.addEventListener('click', (e) => {
+					e.stopPropagation();
+					askDelete();
+				});
+				row.addEventListener('contextmenu', (e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					const menu = new Menu();
+					menu.addItem((item) => item.setTitle('Delete').setIcon('trash-2').onClick(askDelete));
+					menu.showAtMouseEvent(e);
+				});
+			}
+		}
+		this.bindItem({ kind: 'side', el: row, session, threadId: thread.id });
+	}
+
 	private renderHighlighted(el: HTMLElement, text: string, ranges: MatchRange[]): void {
 		let pos = 0;
 		for (const [start, end] of ranges) {
@@ -713,9 +843,9 @@ export class SessionMenuController {
 		this.items.forEach((item, i) => {
 			item.el.toggleClass('is-highlighted', i === this.activeIndex);
 		});
-		// Session rows get the sliding highlight; "New Conversation" keeps its own style.
+		// List rows get the sliding highlight; "New Conversation" keeps its own style.
 		const active = this.items[this.activeIndex];
-		this.glider?.moveTo(active?.kind === 'session' ? active.el : null);
+		this.glider?.moveTo(active && active.kind !== 'new' ? active.el : null);
 	}
 
 	private choose(item: DrawerItem): void {
@@ -726,8 +856,20 @@ export class SessionMenuController {
 		) {
 			return;
 		}
+		if (item.kind === 'side' && this.confirmDeleteSessionId === item.threadId) return;
+		if (item.kind === 'folder') {
+			// Toggling keeps the drawer open and the folder under the cursor.
+			if (this.toggledFolders.has(item.key)) this.toggledFolders.delete(item.key);
+			else this.toggledFolders.add(item.key);
+			const index = this.activeIndex;
+			this.renderList();
+			this.activeIndex = index;
+			this.highlight();
+			return;
+		}
 		this.close();
 		if (item.kind === 'new') this.options.onNewSession();
+		else if (item.kind === 'side') this.options.onSelectSideThread?.(item.session, item.threadId);
 		else this.options.onSelectSession(item.session);
 	}
 
