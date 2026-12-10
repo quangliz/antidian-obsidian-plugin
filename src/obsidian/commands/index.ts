@@ -29,6 +29,14 @@ export function registerCommands(plugin: AntidianPlugin): void {
 	});
 
 	plugin.addCommand({
+		id: 'new-conversation-tab',
+		name: 'New conversation tab',
+		callback: () => {
+			void plugin.openConversationTab();
+		},
+	});
+
+	plugin.addCommand({
 		id: 'search-conversations',
 		name: 'Search conversations',
 		callback: () => {

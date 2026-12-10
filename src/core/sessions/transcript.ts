@@ -7,7 +7,8 @@ import {
 	stripCompiledContext,
 	type ForkedTurn,
 } from '../context/compiler';
-import { LEGACY_PLUGIN_ID, stripMcpPrefix } from '../legacy-names';
+import { stripMcpPrefix } from '../legacy-names';
+import { CONTEXT_MENTION_PATTERN } from './title';
 import { resolveAppDataDir } from '../models/app-data-dir';
 import { computeLineDiff, groupDiffHunks } from '../transactions/diff';
 import type { ChangeOperationType, DiffHunk, FileDiff } from '../types/changes';
@@ -58,12 +59,6 @@ function parseTimestampMs(raw: unknown): number | undefined {
 	const ms = Date.parse(raw.trim());
 	return Number.isFinite(ms) ? ms : undefined;
 }
-
-/** How the CLI marks the context resource inside the text of a user request. */
-const CONTEXT_MENTION_PATTERN = new RegExp(
-	`@\\[[^\\]\\n]*(?:antidian|${LEGACY_PLUGIN_ID})[\\\\/]obsidian-context\\.md(?: \\(editor contents\\))?\\]`,
-	'g',
-);
 
 function extractRawUserPrompt(rawContent: string): string {
 	const tagMatch = rawContent.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
