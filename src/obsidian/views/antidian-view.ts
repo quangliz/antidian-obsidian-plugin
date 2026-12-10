@@ -52,6 +52,7 @@ import logoUrl from '../../../assets/logo-hero.png';
 import { formatForkedTitle, UNTITLED_SESSION } from './session-format';
 import {
 	mergeStoredTraces,
+	nativeForkDividerIndex,
 	storedTurnsToReplayedMessages,
 } from '../../core/sessions/trace';
 import {
@@ -129,6 +130,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		parentId: string;
 		title?: string;
 		parentTurnCount: number;
+		native?: boolean;
 	} | null = null;
 
 	private rootEl: HTMLElement | null = null;
@@ -588,7 +590,12 @@ export class AntidianView extends ItemView implements HoverParent {
 				customTitle?.trim() ||
 				(fork ? formatForkedTitle(session, fork) : (session.title ?? null));
 			await this.renderReplayedHistory([...prefixMessages, ...childMessages], {
-				forkDividerAt: prefixMessages.length > 0 ? prefixMessages.length : undefined,
+				forkDividerAt:
+					prefixMessages.length > 0
+						? prefixMessages.length
+						: fork?.native
+							? nativeForkDividerIndex(childMessages, fork.parentTurnCount)
+							: undefined,
 			});
 		} catch (err) {
 			if (myToken !== this.turnToken) return;
@@ -615,6 +622,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		visited.add(sessionId);
 
 		const fork = this.plugin.settings.sessionForks?.[sessionId];
+		// The CLI's own history of a native fork already starts with the parent's turns.
+		if (fork?.native) return [];
 		const fallbackForkTurns = childStored[0]?.forkedContext;
 
 		if (fork?.parentId) {
@@ -1549,6 +1558,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			parentId: pending.parentId,
 			title: pending.title,
 			parentTurnCount: pending.parentTurnCount,
+			...(pending.native ? { native: true } : {}),
 		};
 		this.plugin.settings.sessionForks = forks;
 		void this.plugin.saveData(this.plugin.settings);
@@ -1890,7 +1900,11 @@ export class AntidianView extends ItemView implements HoverParent {
 	 * Starts a new session seeded with `keptTurns`, recorded as a fork of the
 	 * current one, so the agent still knows the turns left on screen.
 	 */
-	private async continueInForkedSession(keptTurns: RenderedTurn[]): Promise<void> {
+	/** With `whole`, `keptTurns` are the entire conversation and the CLI may fork it as is. */
+	private async continueInForkedSession(
+		keptTurns: RenderedTurn[],
+		options: { whole?: boolean } = {},
+	): Promise<void> {
 		const forkedHistory = keptTurns.map((t) => ({
 			userText: t.userText,
 			agentText: t.agentText ?? '',
@@ -1921,7 +1935,12 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.resetSessionStats();
 		this.resumedTitle = forkTitle ?? null;
 
-		await this.agent.forkSession(forkedHistory);
+		const native = await this.agent.forkSession(forkedHistory, options);
+		if (native && this.pendingForkParent) {
+			this.pendingForkParent.native = true;
+			// The CLI named the fork already: record it now, not after the next prompt.
+			this.recordPendingForkIfReady();
+		}
 	}
 
 	/**
@@ -1933,6 +1952,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		if (idx === -1) return;
 
 		this.turnToken++;
+		// A stopped turn may be half-recorded by the CLI: fork it by text instead.
+		const wasRunning = this.isRunning;
 		if (this.isRunning) {
 			this.handleCancel();
 			this.isRunning = false;
@@ -1940,6 +1961,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		}
 		this.rejectAllPendingApprovals();
 
+		const whole = !wasRunning && idx === this.renderedTurns.length - 1;
 		const keptTurns = this.renderedTurns.slice(0, idx + 1);
 		const droppedTurns = this.renderedTurns.slice(idx + 1);
 		for (const turn of droppedTurns) {
@@ -1953,7 +1975,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			?.querySelectorAll('.antidian-fork-divider')
 			.forEach((el) => el.remove());
 
-		await this.continueInForkedSession(keptTurns);
+		await this.continueInForkedSession(keptTurns, { whole });
 		this.updateSessionTitle();
 
 		if (this.messagesEl) {

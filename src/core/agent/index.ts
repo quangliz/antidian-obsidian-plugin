@@ -92,6 +92,7 @@ Recommended vault workflow:
    - \`list_notes\` or \`search_notes\` for metadata/date-filtered or text lookup
    - \`get_note_outline\` before full \`read_note\` on long unread notes (\`read_note\` also reads images, PDFs, audio, video, and Office docs: docx, xlsx, pptx)
    - \`inspect_links\` for links, embeds, backlinks, 2-hop neighborhoods, unlinked mentions, or link health
+   - \`get_daily_note\` for "today's note" or another day's daily note (follows the user's Daily notes settings), and \`get_template\` to start a note from one of the user's templates; both only read, so write with the tools below
 2. Prefer structural edits over whole-file rewrites:
    - \`replace_block\` for localized exact-text edits (batch multiple non-overlapping edits atomically in one call via \`edits\` rather than splitting calls or rewriting with \`edit_note\`)
    - \`patch_note\` for replacing a heading section, \`append_note\` for adding to the end or under a heading, \`update_frontmatter\` for YAML properties
@@ -161,12 +162,21 @@ export class Agent {
 		this.mutationGate?.forgetDecisions();
 	}
 
-	/** Starts a new session seeded with turns from a parent conversation. */
-	async forkSession(turns: ForkedTurn[]): Promise<void> {
+	/**
+	 * Continues in a new session that keeps `turns` from the parent conversation.
+	 * With `whole` (the turns are the entire open conversation), the CLI forks
+	 * the session itself, keeping its full history; otherwise, or when it cannot,
+	 * a fresh session is seeded with the turns' text. Returns whether the CLI
+	 * forked it.
+	 */
+	async forkSession(turns: ForkedTurn[], options: { whole?: boolean } = {}): Promise<boolean> {
 		this.cancel();
-		await this.provider.resetSession();
 		this.mutationGate?.forgetDecisions();
+		// The fork has the same history, so what the compiler already sent still holds.
+		if (options.whole && (await this.provider.forkCurrentSession())) return true;
+		await this.provider.resetSession();
 		this.contextCompiler.seedForkedHistory(turns);
+		return false;
 	}
 
 	async listSessions(): Promise<AcpSessionSummary[]> {

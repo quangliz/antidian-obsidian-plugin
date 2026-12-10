@@ -41,3 +41,29 @@ export function describeInstructionFiles(files: readonly { path: string; bytes: 
 	);
 	return `${parts.join('. ')}.`;
 }
+
+/**
+ * Instruction files of the folders holding a note, outermost first, so inner
+ * folders can refine outer ones. `agy` reads them only from its working
+ * directory (the vault root) and its parents, never from folders inside it.
+ * The vault root is left out: `agy` loads that one itself.
+ */
+export function folderInstructionCandidates(notePath: string): string[] {
+	const parts = notePath.split('/').filter(Boolean);
+	parts.pop();
+	const out: string[] = [];
+	for (let i = 1; i <= parts.length; i++) {
+		const folder = parts.slice(0, i).join('/');
+		if (folder.startsWith('.')) continue;
+		for (const name of VAULT_INSTRUCTION_FILES) out.push(`${folder}/${name}`);
+	}
+	return out;
+}
+
+/** Cuts a rule file to the size `agy` reads, on a line boundary, as `agy` does. */
+export function truncateRuleFile(content: string): string {
+	if (content.length <= RULE_FILE_LIMIT_BYTES) return content;
+	const cut = content.slice(0, RULE_FILE_LIMIT_BYTES);
+	const lastBreak = cut.lastIndexOf('\n');
+	return `${lastBreak > 0 ? cut.slice(0, lastBreak) : cut}\n…(cut off at 24 KB)`;
+}

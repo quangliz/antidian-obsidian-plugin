@@ -180,6 +180,11 @@ export interface AntigravityAcpOptions {
 	onCacheUpdate?: (cache: CachedProviderMetadata) => void;
 	/** Injectable quota fetcher for unit tests. */
 	quotaFetcher?: () => Promise<UserQuotaResponse | null>;
+	/**
+	 * Runs before every session is created, loaded, resumed, or forked; a
+	 * rejection stops it. Used to confirm the vault's executable customizations.
+	 */
+	beforeSession?: () => Promise<void>;
 }
 
 /** A stored conversation as reported by ACP `session/list`. */
@@ -523,6 +528,8 @@ export class AntigravityAcpClient {
 	private nextId = 1;
 	private pending = new Map<number, PendingRpc>();
 	private initialized = false;
+	/** Whether the CLI advertised ACP `session/fork` in `initialize`. */
+	private canFork = false;
 	private sessionId: string | null = null;
 	/** The session that holds the open conversation; outlives the CLI process. */
 	private conversationId: string | null = null;
@@ -538,6 +545,7 @@ export class AntigravityAcpClient {
 	private quotaFetchPromise: Promise<UserQuotaResponse | null> | null = null;
 	private onCacheUpdate?: (cache: CachedProviderMetadata) => void;
 	private quotaFetcher?: () => Promise<UserQuotaResponse | null>;
+	private beforeSession?: () => Promise<void>;
 	private contextUsage: ContextWindowUsage | null = null;
 	private availableCommands: AvailableCommand[] = [];
 	private activeCallbacks: AcpStreamCallbacks | null = null;
@@ -579,6 +587,7 @@ export class AntigravityAcpClient {
 		this.appDataDir = options.appDataDir ?? resolveAppDataDir();
 		this.onCacheUpdate = options.onCacheUpdate;
 		this.quotaFetcher = options.quotaFetcher;
+		this.beforeSession = options.beforeSession;
 		if (options.initialCache) {
 			this.hydrateCache(options.initialCache);
 		}
@@ -1103,6 +1112,41 @@ export class AntigravityAcpClient {
 		}
 	}
 
+	/**
+	 * Branches the open conversation into a new session with ACP `session/fork`,
+	 * which keeps the whole history without replaying it, and continues there.
+	 * Returns false when there is no idle session to fork or the CLI cannot
+	 * fork; the caller then starts a seeded session instead.
+	 */
+	async forkCurrentSession(): Promise<boolean> {
+		const parentId = this.sessionId;
+		if (!parentId || !this.canFork || this.promptInFlight || !this.proc || this.proc.killed) {
+			return false;
+		}
+		// Outside the try: a refused trust check must stop the fork, not fall back.
+		const params = await this.buildSessionParams();
+		let res: Partial<AcpSessionNewResult> | null;
+		try {
+			res = (await this.sendRequest('session/fork', {
+				...params,
+				sessionId: parentId,
+			})) as Partial<AcpSessionNewResult> | null;
+		} catch {
+			return false;
+		}
+		const childId = res?.sessionId;
+		if (typeof childId !== 'string' || !childId || this.sessionId !== parentId) return false;
+		this.sessionAllowedTools.clear();
+		this.sessionTitle = null;
+		this.contextUsage = null;
+		this.conversationId = childId;
+		await this.applySessionResult(childId, res ?? {});
+		this.sendRequest('session/close', { sessionId: parentId }).catch(() => {
+			// The parent stays stored either way.
+		});
+		return true;
+	}
+
 	cancel(): void {
 		if (!this.promptInFlight && !this.startPromise) {
 			return;
@@ -1325,7 +1369,7 @@ export class AntigravityAcpClient {
 		}
 
 		if (!this.initialized) {
-			await this.sendRequest('initialize', {
+			const init = (await this.sendRequest('initialize', {
 				protocolVersion: 1,
 				clientCapabilities: {
 					elicitation: {
@@ -1336,13 +1380,15 @@ export class AntigravityAcpClient {
 					name: 'antidian',
 					version: '1.0.0',
 				},
-			});
+			})) as { agentCapabilities?: { sessionCapabilities?: { fork?: unknown } } } | null;
+			this.canFork = init?.agentCapabilities?.sessionCapabilities?.fork != null;
 			this.initialized = true;
 		}
 	}
 
 	/** Shared `session/new` / `session/load` params: vault cwd, MCP server, system prompt. */
 	private async buildSessionParams(): Promise<Record<string, unknown>> {
+		await this.beforeSession?.();
 		const mcpServers: Record<string, unknown>[] = [];
 		const seenNames = new Set<string>();
 		if (this.mcpToolServer) {
