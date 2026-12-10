@@ -43,6 +43,7 @@ import {
 	wasSuspendedSince,
 } from './agy-diagnostics';
 import { resolveAppDataDir } from './app-data-dir';
+import { cleanSessionTitle } from '../sessions/title';
 import type { McpToolServer } from './mcp-tool-server';
 import {
 	classifyToolPermission,
@@ -180,6 +181,13 @@ export interface AntigravityAcpOptions {
 	onCacheUpdate?: (cache: CachedProviderMetadata) => void;
 	/** Injectable quota fetcher for unit tests. */
 	quotaFetcher?: () => Promise<UserQuotaResponse | null>;
+	/**
+	 * Runs before every session is created, loaded, resumed, or forked, and
+	 * before every prompt (agy reads hooks when a prompt runs, not only when a
+	 * session starts); a rejection stops it. Confirms the vault's executable
+	 * customizations.
+	 */
+	guardWorkspace?: () => Promise<void>;
 }
 
 /** A stored conversation as reported by ACP `session/list`. */
@@ -523,6 +531,8 @@ export class AntigravityAcpClient {
 	private nextId = 1;
 	private pending = new Map<number, PendingRpc>();
 	private initialized = false;
+	/** Whether the CLI advertised ACP `session/fork` in `initialize`. */
+	private canFork = false;
 	private sessionId: string | null = null;
 	/** The session that holds the open conversation; outlives the CLI process. */
 	private conversationId: string | null = null;
@@ -538,6 +548,7 @@ export class AntigravityAcpClient {
 	private quotaFetchPromise: Promise<UserQuotaResponse | null> | null = null;
 	private onCacheUpdate?: (cache: CachedProviderMetadata) => void;
 	private quotaFetcher?: () => Promise<UserQuotaResponse | null>;
+	private guardWorkspace?: () => Promise<void>;
 	private contextUsage: ContextWindowUsage | null = null;
 	private availableCommands: AvailableCommand[] = [];
 	private activeCallbacks: AcpStreamCallbacks | null = null;
@@ -579,6 +590,7 @@ export class AntigravityAcpClient {
 		this.appDataDir = options.appDataDir ?? resolveAppDataDir();
 		this.onCacheUpdate = options.onCacheUpdate;
 		this.quotaFetcher = options.quotaFetcher;
+		this.guardWorkspace = options.guardWorkspace;
 		if (options.initialCache) {
 			this.hydrateCache(options.initialCache);
 		}
@@ -1103,6 +1115,41 @@ export class AntigravityAcpClient {
 		}
 	}
 
+	/**
+	 * Branches the open conversation into a new session with ACP `session/fork`,
+	 * which keeps the whole history without replaying it, and continues there.
+	 * Returns false when there is no idle session to fork or the CLI cannot
+	 * fork; the caller then starts a seeded session instead.
+	 */
+	async forkCurrentSession(): Promise<boolean> {
+		const parentId = this.sessionId;
+		if (!parentId || !this.canFork || this.promptInFlight || !this.proc || this.proc.killed) {
+			return false;
+		}
+		// Outside the try: a refused trust check must stop the fork, not fall back.
+		const params = await this.buildSessionParams();
+		let res: Partial<AcpSessionNewResult> | null;
+		try {
+			res = (await this.sendRequest('session/fork', {
+				...params,
+				sessionId: parentId,
+			})) as Partial<AcpSessionNewResult> | null;
+		} catch {
+			return false;
+		}
+		const childId = res?.sessionId;
+		if (typeof childId !== 'string' || !childId || this.sessionId !== parentId) return false;
+		this.sessionAllowedTools.clear();
+		this.sessionTitle = null;
+		this.contextUsage = null;
+		this.conversationId = childId;
+		await this.applySessionResult(childId, res ?? {});
+		this.sendRequest('session/close', { sessionId: parentId }).catch(() => {
+			// The parent stays stored either way.
+		});
+		return true;
+	}
+
 	cancel(): void {
 		if (!this.promptInFlight && !this.startPromise) {
 			return;
@@ -1203,6 +1250,7 @@ export class AntigravityAcpClient {
 				}
 			}
 
+			await this.guardWorkspace?.();
 			this.conversationId = this.sessionId;
 			const result = (await this.sendRequest(
 				'session/prompt',
@@ -1325,7 +1373,7 @@ export class AntigravityAcpClient {
 		}
 
 		if (!this.initialized) {
-			await this.sendRequest('initialize', {
+			const init = (await this.sendRequest('initialize', {
 				protocolVersion: 1,
 				clientCapabilities: {
 					elicitation: {
@@ -1336,13 +1384,15 @@ export class AntigravityAcpClient {
 					name: 'antidian',
 					version: '1.0.0',
 				},
-			});
+			})) as { agentCapabilities?: { sessionCapabilities?: { fork?: unknown } } } | null;
+			this.canFork = init?.agentCapabilities?.sessionCapabilities?.fork != null;
 			this.initialized = true;
 		}
 	}
 
 	/** Shared `session/new` / `session/load` params: vault cwd, MCP server, system prompt. */
 	private async buildSessionParams(): Promise<Record<string, unknown>> {
+		await this.guardWorkspace?.();
 		const mcpServers: Record<string, unknown>[] = [];
 		const seenNames = new Set<string>();
 		if (this.mcpToolServer) {
@@ -2040,8 +2090,9 @@ export class AntigravityAcpClient {
 		if (!update?.sessionUpdate) return;
 
 		if (update.sessionUpdate === 'session_info_update') {
-			if (typeof update.title === 'string' && update.title.trim()) {
-				this.sessionTitle = update.title.trim();
+			const title = cleanSessionTitle(update.title);
+			if (title) {
+				this.sessionTitle = title;
 				this.emitSessionInfo();
 			}
 			return;
@@ -2232,6 +2283,18 @@ export function parseAvailableCommands(raw: unknown): AvailableCommand[] {
 	return out;
 }
 
+function normalizeCwdForComparison(raw: string): string {
+	const slashed = raw.replace(/\\/g, '/').replace(/^\/([A-Za-z]:(?:\/|$))/, '$1');
+	const isWindowsDrive = /^[A-Za-z]:(?:\/|$)/.test(slashed);
+	const stripped = slashed.replace(/\/+$/, '');
+	const normalized = stripped || (slashed.startsWith('/') ? '/' : '');
+	return isWindowsDrive ? normalized.toLowerCase() : normalized;
+}
+
+function sameCwd(a: string, b: string): boolean {
+	return normalizeCwdForComparison(a) === normalizeCwdForComparison(b);
+}
+
 /** Validates untrusted `session/list` entries and keeps only this vault's sessions. */
 export function parseSessionList(
 	raw: unknown,
@@ -2243,13 +2306,10 @@ export function parseSessionList(
 		if (!entry || typeof entry !== 'object') continue;
 		const e = entry as Record<string, unknown>;
 		if (typeof e.sessionId !== 'string' || !e.sessionId) continue;
-		if (typeof e.cwd === 'string' && e.cwd !== cwd) continue;
+		if (typeof e.cwd === 'string' && !sameCwd(e.cwd, cwd)) continue;
 		out.push({
 			sessionId: e.sessionId,
-			title:
-				typeof e.title === 'string' && e.title.trim()
-					? e.title.trim()
-					: undefined,
+			title: cleanSessionTitle(e.title),
 			updatedAt: typeof e.updatedAt === 'string' ? e.updatedAt : undefined,
 		});
 	}

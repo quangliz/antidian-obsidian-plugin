@@ -1,3 +1,4 @@
+import { SIDE_QUESTION_COMMAND, parseSideQuestion } from '../../core/side-chat/prompt';
 import {
 	App,
 	Menu,
@@ -32,10 +33,12 @@ import {
 import { promises as fsp } from 'fs';
 import * as nodePath from 'path';
 import {
+	AutocompleteToken,
 	PromptChip,
 	PromptChipKind,
 	chipAtCaret,
 	formatQuoteChipLabel,
+	parseAutocompleteToken,
 	rebaseChips,
 	segmentPrompt,
 } from './prompt-chips';
@@ -65,6 +68,8 @@ export interface PromptBarCallbacks {
 	/** This conversation's earlier user messages, oldest first, for ↑/↓ recall. */
 	getPromptHistory?: () => readonly string[];
 	onStartNewSession?: () => void;
+	/** A `/btw` message: a side question kept out of the conversation, even while a turn runs. */
+	onSideQuestion?: (question: string) => void;
 }
 
 interface AutocompleteItem {
@@ -147,6 +152,14 @@ const CLEAR_COMMAND: AutocompleteItem = {
 	name: '/clear',
 	desc: 'Start a fresh conversation session',
 	icon: 'trash-2',
+	type: 'command',
+};
+
+const BTW_COMMAND: AutocompleteItem = {
+	key: SIDE_QUESTION_COMMAND,
+	name: `/${SIDE_QUESTION_COMMAND}`,
+	desc: 'Ask a side question without adding it to this conversation',
+	icon: 'message-circle-question',
 	type: 'command',
 };
 
@@ -1210,13 +1223,23 @@ export class PromptBarView {
 		if (this.isSending) return;
 		const payload = this.takeComposerPayload();
 		if (!payload) return;
+		if (this.routeSideQuestion(payload)) return;
 		await this.callbacks.onSend(payload.text, payload.media, payload.chips);
+	}
+
+	/** Hands a `/btw` message (without attachments) to the side question card. */
+	private routeSideQuestion(payload: QueuedTurnPayload): boolean {
+		if (!this.callbacks.onSideQuestion || payload.media.length > 0) return false;
+		const question = parseSideQuestion(payload.text);
+		if (question === null) return false;
+		this.callbacks.onSideQuestion(question);
+		return true;
 	}
 
 	private triggerQueue(): void {
 		if (!this.isSending) return;
 		const payload = this.takeComposerPayload();
-		if (payload) this.callbacks.onQueue?.(payload);
+		if (payload && !this.routeSideQuestion(payload)) this.callbacks.onQueue?.(payload);
 	}
 
 	/** Reads the composer into a message and clears it; null when there is nothing to send. */
@@ -1732,14 +1755,8 @@ export class PromptBarView {
 	/* Autocomplete & @ / / Menus                                    */
 	/* ------------------------------------------------------------- */
 
-	private parseToken(text: string): { kind: 'at' | 'slash'; query: string; start: number } | null {
-		const match = /(^|\s)([@/])([\w-]*)$/.exec(text);
-		if (!match || match[1] === undefined || !match[2]) return null;
-		return {
-			kind: match[2] === '@' ? 'at' : 'slash',
-			query: match[3]?.toLowerCase() ?? '',
-			start: match.index + match[1].length,
-		};
+	private parseToken(text: string): AutocompleteToken | null {
+		return parseAutocompleteToken(text);
 	}
 
 	private togglePlusMenu(): void {
@@ -1901,7 +1918,11 @@ export class PromptBarView {
 		const fuzzy = query ? prepareFuzzySearch(query) : null;
 
 		if (kind === 'slash') {
-			const commands = [CLEAR_COMMAND, ...this.getAgentCommands()];
+			const commands = [
+				CLEAR_COMMAND,
+				...(this.callbacks.onSideQuestion ? [BTW_COMMAND] : []),
+				...this.getAgentCommands(),
+			];
 			if (!fuzzy) return commands;
 			return commands.flatMap((c) => {
 				const match = fuzzy(c.name.slice(1));

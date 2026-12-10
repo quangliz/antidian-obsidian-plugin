@@ -27,7 +27,7 @@
   <a href="README.md">English</a> · <strong>简体中文</strong>
 </p>
 
-> 本文是 [README.md](README.md) 的中文译本，已同步至 1.3.1 版。如有出入，以英文版为准。插件界面目前只有英文，因此下文中的按钮、设置和命令名称保留英文原文。
+> 本文是 [README.md](README.md) 的中文译本，已同步至 1.3.2 版。如有出入，以英文版为准。插件界面目前只有英文，因此下文中的按钮、设置和命令名称保留英文原文。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
@@ -40,11 +40,15 @@ Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨�
 
 - **在侧边栏中对话。** 询问当前打开的笔记，用 `@` 提及其他笔记，附加图片、视频、音频或文件，并为每个对话单独选择模型和思考强度。智能体输出时可以随意向上滚动，**Jump to latest** 按钮会带你回到最新内容；在输入框中按 `Shift+Tab` 可切换权限模式。
 - **在笔记内审阅修改。** 提议的修改以差异形式直接显示在笔记中，附带 **Accept** 和 **Reject**。对同一篇笔记的多处修改会一起批准；底部的工具栏可以在待处理的修改之间跳转，或一次性全部决定。你可以通过三种模式决定给智能体多少信任（见[权限模式](#权限模式)）。
+- **原地编辑（Inline edit）。** 选中文本（或把光标放在某处），运行 `Antidian: Inline edit` 或在编辑器右键菜单中选择它，然后说明要怎么改。提议会以逐词差异的形式直接显示在原处；你可以继续细化、接受或放弃，并用 `Ctrl/Cmd+Z` 撤销。它只读取仓库内容，并且与侧边栏中的对话互不干扰。
 - **能识别冲突的撤销与重做。** 每次应用的修改都会连同修改前的笔记快照一起记录，重启后依然有效。撤销前，如果某个文件在智能体修改之后又被编辑过，Antidian 会先提醒你；已撤销的修改可以在 **Agent changes** 窗口中用 **Redo** 重新应用。
-- **了解仓库的工具。** 智能体能发现仓库中的文件夹、标签和属性，而不强加任何模式；它可以搜索和阅读笔记、查看链接与反向链接，并通过 Obsidian 本身来编辑、移动或删除笔记：移动时会更新链接，删除时遵循你的回收站设置。
+- **了解仓库的工具。** 智能体能发现仓库中的文件夹、标签和属性，而不强加任何模式；它可以搜索和阅读笔记、查看链接与反向链接，按照你的日记（Daily notes）和模板（Templates）设置找到日记并填好模板，并通过 Obsidian 本身来编辑、移动或删除笔记：移动时会更新链接，删除时遵循你的回收站设置。
 - **斜杠命令和技能（skills）。** 智能体提供的每个命令和技能都会出现在 `/` 菜单中，每个命令也会以 `Antidian: Run /<name>` 的形式出现在命令面板里，因此可以为它绑定快捷键。如果有选中的文本，命令会作用于选中内容。
-- **每个仓库都有自己的规则。** 在 `AGENTS.md` 中描述你的仓库是如何组织的，智能体在每次对话中都会遵循。
+- **每个仓库、每个文件夹都有自己的规则。** 在 `AGENTS.md` 中描述你的仓库是如何组织的，智能体在每次对话中都会遵循。放在某个文件夹里的 `AGENTS.md` 会为其中的笔记补充规则。
 - **需要时可以接入更多工具。** Excalidraw MCP 等配套插件会自动连接，你也可以在设置中添加其他工具服务器（MCP）。
+- **同时进行多个对话。** 点击 **+** 旁边的 **New conversation tab** 按钮（或使用同名命令），即可在当前对话旁边再打开一个对话。每个标签页都有自己的回复、待审阅的修改和旁支提问，因此一个标签页工作时，你可以在另一个里继续对话；顶部栏会用标签页列表代替标题，显示所有标签页以及哪些正在回复；中键点击标签页即可关闭。这些标签页就是普通的 Obsidian 标签页：可以拖到编辑区，或拖出成为独立窗口。每多一个标签页就会多运行一个 Antigravity CLI 进程，所选模型对所有标签页生效。
+- **旁支提问和分叉对话。** 输入 `/btw` 加上问题，即可在侧边卡片中就当前对话提问，而不会把它加入对话；后续追问留在这个旁支线程中，直到你关闭卡片。在任意回复上点击 **Fork conversation from here**，会从该处开始一个新对话，原对话保持不变。
+- **笔记中的按钮和供其他插件使用的 API。** 像 ```` ```antidian ```` 这样带有 `label:` 和 `prompt:` 行的代码块（加上 `new: true` 则在新对话中发送）会变成一个按钮，把其中的提示词发送到侧边栏；提示词会显示在按钮下方，在你点击之前什么都不会运行。其他插件（QuickAdd、Templater 或你自己的脚本）可以通过 `app.plugins.plugins.antidian.api` 发送提示词和运行命令。
 - **保留对话成果。** 可以把任意回复（或其中高亮的片段）插入当前笔记，把回复变成一篇新笔记，把整个对话保存为笔记，按时间分组浏览或搜索对话，还可以撤销某一轮对话后重试。
 
 <p align="center">
@@ -94,10 +98,12 @@ Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨�
 | --- | --- |
 | `Antidian: Open sidebar` | 打开对话侧边栏并聚焦输入框 |
 | `Antidian: New conversation` | 开始新对话并聚焦输入框 |
+| `Antidian: New conversation tab` | 在当前对话旁边再打开一个对话 |
 | `Antidian: Search conversations` | 打开对话抽屉并聚焦搜索框 |
 | `Antidian: Cycle permission mode` | 在 Ask、Plan 和 Auto 之间切换 |
 | `Antidian: Toggle active note context` | 开启或关闭自动附带当前笔记作为上下文 |
 | `Antidian: Add selection to chat` | 发送选中的文本，附带所在笔记和行号范围 |
+| `Antidian: Inline edit` | 原地改写选中内容，或在光标处写入 |
 | `Antidian: Accept pending inline diff change` / `Reject …` | 对当前笔记中显示的修改做出决定 |
 | `Antidian: Jump to next pending change` | 打开下一个有待处理修改的文件，并滚动到差异处 |
 | `Antidian: Approve all pending changes` / `Reject all …` | 一次性决定所有待处理的修改 |
@@ -113,6 +119,10 @@ Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨�
 
 如果想告诉智能体如何在你的仓库中工作（仓库的组织方式、命名和链接约定、笔记使用的语言等），把它们写进仓库根目录的 `AGENTS.md`。运行 `Antidian: Edit vault instructions` 可以创建或打开这个文件。每次对话开始时，智能体都会读取它，或读取 `GEMINI.md` 以及 `.agents/rules/` 中的规则。每个文件超过 24 KB 的部分会被截断。
 
+只适用于仓库某一部分的规则，可以写在该文件夹内的 `AGENTS.md`（或 `GEMINI.md`）中，例如 `Journal/AGENTS.md`。当打开的笔记位于这个文件夹或其子文件夹中时，Antidian 会随消息一起发送该文件：每个对话发送一次，文件改动后再发送一次。
+
+Antigravity CLI 还会从仓库中加载生命周期钩子（`.agents/hooks.json`）和智能体插件（`.agents/plugins/`），并在对话开始时立即运行其中定义的命令。由于你下载或同步来的仓库可能带有这些文件，Antidian 会在第一次对话前列出它们并征求你的同意，文件改动后会再次询问。你可以在 **Settings → Antidian → Agent hooks and plugins** 中取消信任。
+
 ### 自定义技能
 
 技能用来教智能体一套你经常重复的流程，比如每周回顾或读书笔记模板。在仓库的 `.agents/skills/` 中新建一个文件夹，并在其中放一个 `SKILL.md` 文件：
@@ -126,6 +136,8 @@ Read the daily notes from the last 7 days, then write a review with three sectio
 ```
 
 开始一个新对话后，这个技能会出现在 `/` 菜单中，并以 `Antidian: Run /weekly-review` 的形式出现在命令面板里。放在 `~/.agents/skills/` 中的技能在所有仓库中都可用。
+
+[`examples/skills/`](examples/skills/) 文件夹中有现成的 Canvas、Bases 和 Dataview 技能，用来教智能体这些格式；还有 `inbox-triage` 技能，在你批准方案后把收件箱文件夹中的笔记整理到仓库各处。把需要的文件夹复制到 `.agents/skills/` 中即可。
 
 ### MCP 服务器和配套插件
 
@@ -158,6 +170,7 @@ Antidian 在后台运行 Google 官方的 Antigravity CLI（`agy`）。智能体
 - **发送给 Google 的内容**：Antidian 使用你的 Google 账号登录，并通过 `agy` 把你的提示词、附加的媒体，以及对话中读取过的笔记和文件发送到 Google 的 Antigravity 后端。它从不上传整个仓库。开启 **Include open tabs**（默认关闭）后，其他已打开笔记的名称、标题和标签也会被发送，但不包括正文。
 - **后端程序**：如果尚未安装 `agy`，Antidian 会从 Google 的发布地址下载官方 Antigravity CLI，并在运行前进行校验。你也可以在 **Settings → Antidian → Advanced** 中指定自己的程序。
 - **撤销历史**：为了在重启后仍能撤销修改，每次修改前的笔记副本会保存在插件文件夹中（`change-history.json`，最多约 5 MB）。除非你同步了 `.obsidian` 文件夹，否则它们只保存在你的电脑上。可以在 **Agent changes** 窗口中清除。
+- **仓库中的钩子和智能体插件**：它们会绕过 Antidian 的检查，在你的电脑上运行命令。因此只要仓库中有你尚未按当前内容信任过的钩子或插件，Antidian 就会在对话开始前询问你（见[仓库说明](#仓库说明)）。你的选择保存在本机上，而不是仓库里。
 - **无遥测**：Antidian 本身不做任何数据统计。它运行的唯一服务器是 MCP 服务器，只监听 `127.0.0.1`，并且需要 bearer token。
 
 <details>

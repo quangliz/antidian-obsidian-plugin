@@ -1,0 +1,175 @@
+import { AntigravityAcpClient, type AntigravityAcpOptions } from '../models/antigravity-acp';
+import { resolveAppDataDir } from '../models/app-data-dir';
+import { McpToolServer } from '../models/mcp-tool-server';
+import type { ToolRegistry } from '../tools';
+import {
+	buildInlineEditFollowUp,
+	buildInlineEditPrompt,
+	buildInlineEditSystemPrompt,
+	parseInlineEditResponse,
+	type InlineEditContextFile,
+	type InlineEditMode,
+	type InlineEditRequest,
+	type InlineEditResult,
+} from './prompt';
+
+export interface InlineEditServiceOptions {
+	cliPath?: string;
+	caCertificates?: string;
+	cwd?: string;
+	model?: string;
+	thoughtLevel?: string;
+	readOnlyTools?: ToolRegistry;
+	/** Same guard as the sidebar's client: confirms the vault's hooks and agent plugins. */
+	guardWorkspace?: () => Promise<void>;
+}
+
+export interface InlineEditRunCallbacks {
+	onStatus?: (message: string) => void;
+	onThoughtDelta?: (text: string) => void;
+	onAnswerDelta?: (text: string) => void;
+}
+
+type InlineEditClient = Pick<AntigravityAcpClient, 'prompt' | 'resetSession' | 'destroy'>;
+
+/** Isolated, read-only ACP runner. Every operation on the auxiliary client is serialized. */
+export class InlineEditService {
+	private readonly options: InlineEditServiceOptions;
+	private readonly createClient: (options: AntigravityAcpOptions) => InlineEditClient;
+	private mcpToolServer?: McpToolServer;
+	private client?: InlineEditClient;
+	private settingsChanged = false;
+	private activeAbort: AbortController | null = null;
+	private operation: Promise<unknown> = Promise.resolve();
+	private destroyed = false;
+
+	constructor(
+		options: InlineEditServiceOptions,
+		createClient: (options: AntigravityAcpOptions) => InlineEditClient =
+			(options) => new AntigravityAcpClient(options),
+	) {
+		this.options = { ...options };
+		this.createClient = createClient;
+	}
+
+	private setOption(key: 'model' | 'thoughtLevel' | 'cliPath' | 'caCertificates', value?: string): void {
+		if (this.options[key] === value) return;
+		this.options[key] = value;
+		this.settingsChanged = true;
+	}
+
+	setModel(model?: string): void { this.setOption('model', model); }
+	setThoughtLevel(level?: string): void { this.setOption('thoughtLevel', level); }
+	setCliPath(cliPath?: string): void { this.setOption('cliPath', cliPath); }
+	setCaCertificates(value?: string): void { this.setOption('caCertificates', value); }
+
+	private serialize<T>(run: () => Promise<T>): Promise<T> {
+		const result = this.operation.then(run);
+		this.operation = result.catch(() => undefined);
+		return result;
+	}
+
+	resetSession(): Promise<void> {
+		if (this.destroyed) return Promise.resolve();
+		this.cancel();
+		return this.serialize(async () => { await this.client?.resetSession(); });
+	}
+
+	cancel(): void {
+		this.activeAbort?.abort();
+	}
+
+	runEdit(request: InlineEditRequest, callbacks?: InlineEditRunCallbacks): Promise<InlineEditResult> {
+		return this.executePrompt(buildInlineEditPrompt(request), request.mode, callbacks);
+	}
+
+	sendFollowUp(
+		instruction: string,
+		mode: InlineEditMode,
+		contextFiles?: InlineEditContextFile[],
+		callbacks?: InlineEditRunCallbacks,
+	): Promise<InlineEditResult> {
+		return this.executePrompt(buildInlineEditFollowUp(instruction, mode, contextFiles), mode, callbacks);
+	}
+
+	private async getClient(): Promise<InlineEditClient> {
+		if (this.settingsChanged && this.client) {
+			await this.disposeClient();
+		}
+		if (!this.client) {
+			const { cliPath, caCertificates, cwd, model, thoughtLevel, readOnlyTools, guardWorkspace } = this.options;
+			this.mcpToolServer = readOnlyTools ? new McpToolServer(readOnlyTools) : undefined;
+			this.mcpToolServer?.setTurnContext({ permissionMode: 'plan' });
+			this.client = this.createClient({
+				cliPath, caCertificates, cwd, model, thoughtLevel,
+				systemPrompt: buildInlineEditSystemPrompt(cwd),
+				mcpToolServer: this.mcpToolServer,
+				appDataDir: `${resolveAppDataDir()}-aux`,
+				guardWorkspace,
+			});
+			this.settingsChanged = false;
+		}
+		return this.client;
+	}
+
+	private executePrompt(
+		prompt: string,
+		mode: InlineEditMode,
+		callbacks?: InlineEditRunCallbacks,
+	): Promise<InlineEditResult> {
+		if (this.destroyed) return Promise.resolve({ success: false, error: 'Inline edit is closed.' });
+		if (this.activeAbort && !this.activeAbort.signal.aborted) {
+			return Promise.resolve({ success: false, error: 'An inline edit is already running.' });
+		}
+		const abort = new AbortController();
+		this.activeAbort = abort;
+		const cancelled = { success: false, error: 'Cancelled' };
+		return this.serialize(async () => {
+			let server: McpToolServer | undefined;
+			try {
+				if (abort.signal.aborted) return cancelled;
+				const client = await this.getClient();
+				if (abort.signal.aborted) return cancelled;
+				server = this.mcpToolServer;
+				server?.setTurnContext({ permissionMode: 'plan', signal: abort.signal });
+				const res = await client.prompt(prompt, undefined, {
+					onThoughtDelta: (text) => { if (!abort.signal.aborted) callbacks?.onThoughtDelta?.(text); },
+					onAnswerDelta: (text) => { if (!abort.signal.aborted) callbacks?.onAnswerDelta?.(text); },
+					onFocusUpdate: (text) => { if (!abort.signal.aborted) callbacks?.onStatus?.(text); },
+				}, abort.signal);
+				if (abort.signal.aborted || res.stopReason === 'cancelled') return cancelled;
+				if (res.stopReason === 'blocked' || res.blockedTools?.length) {
+					return { success: false, error: 'Inline Edit is read-only. A requested tool was blocked.' };
+				}
+				return parseInlineEditResponse(res.answer, mode);
+			} catch (err) {
+				return abort.signal.aborted ? cancelled : {
+					success: false,
+					error: err instanceof Error ? err.message : String(err),
+				};
+			} finally {
+				// No later prompt can have started. Drop the turn signal, not the read-only policy.
+				server?.setTurnContext({ permissionMode: 'plan' });
+				if (this.activeAbort === abort) this.activeAbort = null;
+			}
+		});
+	}
+
+	private async disposeClient(): Promise<void> {
+		const client = this.client;
+		const server = this.mcpToolServer;
+		this.client = undefined;
+		this.mcpToolServer = undefined;
+		try {
+			await client?.destroy();
+		} finally {
+			await server?.stop();
+		}
+	}
+
+	async destroy(): Promise<void> {
+		this.destroyed = true;
+		this.cancel();
+		await this.serialize(() => this.disposeClient());
+	}
+}

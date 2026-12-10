@@ -277,3 +277,22 @@ function isUsage(u: unknown): u is StoredTurnTrace['usage'] {
 		'thoughtTokens',
 	].every((k) => typeof r[k] === 'number');
 }
+
+/**
+ * Where the fork divider goes in a native fork's replay, which starts with
+ * the parent's turns: before the user message after the first
+ * `parentTurnCount` turns. Undefined when the replay has no turn past them.
+ */
+export function nativeForkDividerIndex(
+	messages: readonly ReplayedMessage[],
+	parentTurnCount: number | undefined,
+): number | undefined {
+	if (!parentTurnCount || parentTurnCount < 1) return undefined;
+	let userTurns = 0;
+	for (let i = 0; i < messages.length; i++) {
+		if (messages[i]!.role !== 'user') continue;
+		if (userTurns === parentTurnCount) return i;
+		userTurns++;
+	}
+	return undefined;
+}

@@ -1,3 +1,24 @@
+/* ── Shared geometry ─────────────────────────────────────────────────────────
+   One system for every component, so things of one kind look alike:
+   - Spaces and sizes step by 4px (2px as the half step for optical insets).
+   - Corners nest: a box inset d from a corner of radius R gets R − d.
+     Cards share the prompt bar's 16px corner and pad 12px, so the controls
+     and fields inside them get 16 − 12 = 4px.
+   - Heights: 16 inline icon button · 24 card control, chip, pill ·
+     28 nav button · 32 field, row.
+   - Text the agent is asked in (prompt bar, side question, inline edit) is set
+     the same way: no box of its own, 13px on a 19px line. */
+body {
+	--antidian-card-radius: 16px;
+	--antidian-card-padding: 12px;
+	--antidian-card-gap: 8px;
+	--antidian-card-border: color-mix(in srgb, var(--interactive-accent) 40%, var(--background-modifier-border));
+	--antidian-control-radius: calc(var(--antidian-card-radius) - var(--antidian-card-padding));
+	--antidian-control-height: 24px;
+	--antidian-field-height: 32px;
+	--antidian-composer-line: 19px;
+}
+
 .antidian-sidebar-container {
 	display: flex;
 	flex-direction: column;
@@ -43,6 +64,167 @@
 	white-space: nowrap;
 	font-size: var(--font-ui-smaller);
 	color: var(--text-faint);
+}
+
+/* Conversation tabs, in the nav row when more than one is open.
+   The active tab stands on a 2px ribbon along the bottom of the row and is
+   filled with the same tint, so tab and ribbon read as one shape; two 8px
+   concave "ears" round off where they meet. The tint is the theme's accent
+   mixed into the sidebar, so it follows any theme.
+   Geometry, on the 4px grid:
+   - Row 32px, ribbon 2px. A tab is 30px tall from 2px below the top to the
+     floor; its body above the ribbon is 28px, the nav buttons' height, and
+     its content is centred in that body.
+   - Tab corners 8px. The hover fill sits 2px inside the body on every side
+     (24px tall, clear of the ribbon), so its corners are 8 − 2 = 6.
+   - Only the active tab has a close button (middle-click closes any tab), so
+     other tabs pad 12px on both sides and their titles sit centred. The close
+     button is 16px, 6px clear of the body's top, bottom, and right edges:
+     (28 − 16) / 2 = 6.
+   - Dividers are 16px tall, centred on the body: 6px clear above and below. */
+.antidian-top-nav {
+	--antidian-tab-tint: color-mix(in srgb, var(--interactive-accent) 18%, var(--background-secondary));
+	--antidian-tab-hover: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-modifier-hover));
+	--antidian-tab-ear: 8px;
+}
+
+.antidian-top-nav.has-tabs {
+	box-shadow: inset 0 -2px 0 var(--antidian-tab-tint);
+}
+
+.antidian-tab-strip {
+	display: flex;
+	align-items: flex-end;
+	align-self: stretch;
+	flex: 1 1 auto;
+	min-width: 0;
+	/* Fills the row top to bottom (cancels its 2px padding), and leaves room
+	   for the first and last tabs' ears. */
+	margin: -2px 0;
+	padding: 0 var(--antidian-tab-ear);
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.antidian-tab-strip::-webkit-scrollbar {
+	display: none;
+}
+
+.antidian-tab {
+	position: relative;
+	/* Keeps the hover fill (z-index −1) inside the tab. */
+	isolation: isolate;
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-1);
+	min-width: 0;
+	max-width: 160px;
+	flex: 0 1 auto;
+	height: 30px;
+	box-sizing: border-box;
+	padding: 0 var(--size-4-3) 2px;
+	border-radius: 8px 8px 0 0;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	cursor: pointer;
+	/* Divider on the left edge. */
+	background: linear-gradient(var(--background-modifier-border), var(--background-modifier-border))
+		left 0 top 6px / 1px 16px no-repeat;
+}
+
+.antidian-tab:first-child,
+.antidian-tab.is-active,
+.antidian-tab.is-active + .antidian-tab,
+.antidian-tab:hover,
+.antidian-tab:hover + .antidian-tab {
+	background-image: none;
+}
+
+/* Hover: a rounded fill inside the tab, clear of the ribbon. */
+.antidian-tab:not(.is-active)::before {
+	content: '';
+	position: absolute;
+	inset: 2px 2px 4px;
+	z-index: -1;
+	border-radius: 6px;
+	background: var(--antidian-tab-hover);
+	opacity: 0;
+	transition: opacity 0.1s ease;
+}
+
+.antidian-tab:not(.is-active):hover::before {
+	opacity: 1;
+}
+
+.antidian-tab:not(.is-active):hover {
+	color: var(--text-normal);
+}
+
+.antidian-tab:focus-visible {
+	box-shadow: inset 0 0 0 2px var(--background-modifier-border-focus);
+	outline: none;
+}
+
+.antidian-tab.is-active {
+	z-index: 1;
+	padding-right: 6px;
+	background-color: var(--antidian-tab-tint);
+	color: var(--text-normal);
+	font-weight: var(--font-medium);
+	cursor: default;
+}
+
+.antidian-tab.is-active::before,
+.antidian-tab.is-active::after {
+	content: '';
+	position: absolute;
+	bottom: 0;
+	width: var(--antidian-tab-ear);
+	height: var(--antidian-tab-ear);
+	pointer-events: none;
+}
+
+.antidian-tab.is-active::before {
+	left: calc(-1 * var(--antidian-tab-ear));
+	background: radial-gradient(circle at 0 0, transparent calc(var(--antidian-tab-ear) - 0.5px), var(--antidian-tab-tint) var(--antidian-tab-ear));
+}
+
+.antidian-tab.is-active::after {
+	right: calc(-1 * var(--antidian-tab-ear));
+	background: radial-gradient(circle at 100% 0, transparent calc(var(--antidian-tab-ear) - 0.5px), var(--antidian-tab-tint) var(--antidian-tab-ear));
+}
+
+.antidian-tab.is-loading .antidian-tab-title {
+	animation: antidian-session-pulse 1.2s ease-in-out infinite;
+}
+
+.antidian-tab-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.antidian-tab-running {
+	width: 6px;
+	height: 6px;
+	flex-shrink: 0;
+	border-radius: 50%;
+	background-color: var(--interactive-accent);
+	animation: antidian-session-pulse 1.2s ease-in-out infinite;
+}
+
+.antidian-tab .antidian-tab-close {
+	width: 16px;
+	height: 16px;
+	flex-shrink: 0;
+	padding: 2px;
+	border-radius: 2px;
+}
+
+.antidian-tab-close svg {
+	width: 12px;
+	height: 12px;
 }
 
 .antidian-nav-title.is-loading {
@@ -293,6 +475,11 @@ button.antidian-session-drawer-close:hover {
 	gap: 1px;
 	overflow-y: auto;
 	transition: opacity 120ms ease;
+}
+
+/* A long list scrolls: its rows keep their height instead of shrinking to fit. */
+.antidian-session-list > * {
+	flex-shrink: 0;
 }
 
 .antidian-session-list.is-refreshing {
@@ -3467,14 +3654,14 @@ button.antidian-quote-popover-btn:hover {
 .antidian-question-card {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
+	gap: var(--antidian-card-gap);
 	width: 100%;
-	margin-bottom: 8px;
-	padding: 12px;
+	margin-bottom: var(--antidian-card-gap);
+	padding: var(--antidian-card-padding);
 	box-sizing: border-box;
 	background: var(--background-secondary);
-	border: 1px solid color-mix(in srgb, var(--interactive-accent) 42%, var(--background-modifier-border));
-	border-radius: 14px;
+	border: 1px solid var(--antidian-card-border);
+	border-radius: var(--antidian-card-radius);
 	box-shadow: var(--shadow-s);
 	outline: none;
 	animation: pop-in 160ms cubic-bezier(0.23, 1, 0.32, 1) both;
@@ -3484,7 +3671,8 @@ button.antidian-quote-popover-btn:hover {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 8px;
+	gap: var(--size-4-2);
+	min-height: var(--antidian-control-height);
 }
 
 .antidian-question-header-left {
@@ -3498,7 +3686,7 @@ button.antidian-quote-popover-btn:hover {
 	display: inline-flex;
 	align-items: center;
 	color: var(--text-accent);
-	--icon-size: 15px;
+	--icon-size: var(--icon-xs);
 	flex-shrink: 0;
 }
 
@@ -3691,8 +3879,8 @@ button.antidian-question-option.is-selected .antidian-question-indicator.is-chec
 
 /* Tool permission card (reuses the question card) */
 .antidian-permission-target {
-	padding: 5px 8px;
-	border-radius: 7px;
+	padding: var(--size-4-1) var(--size-4-2);
+	border-radius: var(--antidian-control-radius);
 	background: var(--background-primary);
 	color: var(--text-muted);
 	font-family: var(--font-monospace);
@@ -3718,10 +3906,10 @@ button.antidian-question-option.is-selected .antidian-question-indicator.is-chec
 .antidian-question-other-input,
 .antidian-question-text-input {
 	width: 100%;
-	height: 32px;
-	padding: 4px 10px;
+	height: var(--antidian-field-height);
+	padding: 0 var(--size-4-2);
 	box-sizing: border-box;
-	border-radius: 8px;
+	border-radius: var(--antidian-control-radius);
 	border: 1px solid var(--background-modifier-border);
 	background: var(--background-primary);
 	color: var(--text-normal);
@@ -3738,8 +3926,8 @@ button.antidian-question-option.is-selected .antidian-question-indicator.is-chec
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 8px;
-	padding-top: 6px;
+	gap: var(--size-4-2);
+	padding-top: var(--antidian-card-gap);
 	border-top: 1px solid var(--background-modifier-border);
 }
 
@@ -3755,21 +3943,10 @@ button.antidian-question-option.is-selected .antidian-question-indicator.is-chec
 	color: var(--text-faint);
 }
 
-button.antidian-question-btn {
-	height: 28px;
-	padding: 0 11px;
-	border-radius: 7px;
-	font-size: var(--font-ui-smaller);
-	font-weight: var(--font-medium);
-	cursor: pointer;
-}
-
 button.antidian-question-btn.is-ghost {
-	border: none;
+	border-color: transparent;
 	background: transparent;
-	box-shadow: none;
 	color: var(--text-muted);
-	padding: 0 8px;
 }
 
 button.antidian-question-btn.is-ghost:hover {
@@ -4073,14 +4250,14 @@ button.antidian-blocked-notice-continue {
 .antidian-pending-bar {
 	display: flex;
 	flex-direction: column;
-	gap: 7px;
+	gap: var(--antidian-card-gap);
 	width: 100%;
-	margin-bottom: 8px;
-	padding: 9px 11px;
+	margin-bottom: var(--antidian-card-gap);
+	padding: var(--antidian-card-padding);
 	box-sizing: border-box;
 	background: var(--background-secondary);
-	border: 1px solid color-mix(in srgb, var(--interactive-accent) 38%, var(--background-modifier-border));
-	border-radius: 13px;
+	border: 1px solid var(--antidian-card-border);
+	border-radius: var(--antidian-card-radius);
 	box-shadow: var(--shadow-s);
 	animation: pop-in 160ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
@@ -4090,7 +4267,8 @@ button.antidian-blocked-notice-continue {
 	align-items: center;
 	justify-content: space-between;
 	flex-wrap: wrap;
-	gap: 6px 8px;
+	gap: var(--size-2-3) var(--size-4-2);
+	min-height: var(--antidian-control-height);
 }
 
 .antidian-pending-bar-title-group {
@@ -4104,7 +4282,7 @@ button.antidian-blocked-notice-continue {
 	display: inline-flex;
 	align-items: center;
 	color: var(--text-accent);
-	--icon-size: 14px;
+	--icon-size: var(--icon-xs);
 	flex-shrink: 0;
 }
 
@@ -4136,18 +4314,22 @@ button.antidian-blocked-notice-continue {
 .antidian-pending-bar-actions {
 	display: flex;
 	align-items: center;
-	gap: 5px;
+	gap: var(--size-2-3);
 	margin-left: auto;
 	flex-wrap: wrap;
 }
 
-button.antidian-pending-bar-btn {
+/* One button style for every card: the pending bar, questions, inline edit. */
+button.antidian-pending-bar-btn,
+button.antidian-question-btn,
+button.antidian-inline-edit-btn,
+button.antidian-inline-edit-submit {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
-	height: 24px;
-	padding: 0 8px;
-	border-radius: 7px;
+	gap: var(--size-4-1);
+	height: var(--antidian-control-height);
+	padding: 0 var(--size-4-2);
+	border-radius: var(--antidian-control-radius);
 	border: 1px solid var(--background-modifier-border);
 	background: var(--background-primary);
 	box-shadow: none;
@@ -4159,12 +4341,17 @@ button.antidian-pending-bar-btn {
 	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
-button.antidian-pending-bar-btn:hover {
+button.antidian-pending-bar-btn:hover,
+button.antidian-question-btn:not(.mod-cta):hover,
+button.antidian-inline-edit-btn:not(.is-accept):hover {
 	background: var(--background-modifier-hover);
 	border-color: var(--background-modifier-border-hover, var(--background-modifier-border));
 }
 
 button.antidian-pending-bar-btn:focus-visible,
+button.antidian-question-btn:focus-visible,
+button.antidian-inline-edit-btn:focus-visible,
+button.antidian-inline-edit-submit:focus-visible,
 button.antidian-pending-pill:focus-visible {
 	outline: none;
 	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
@@ -4179,23 +4366,31 @@ button.antidian-pending-bar-btn.is-review:hover {
 	background: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-primary));
 }
 
-button.antidian-pending-bar-btn.is-reject {
+button.antidian-pending-bar-btn.is-reject,
+button.antidian-inline-edit-btn.is-reject {
 	color: var(--text-muted);
 }
 
-button.antidian-pending-bar-btn.is-reject:hover {
+button.antidian-pending-bar-btn.is-reject:hover,
+button.antidian-inline-edit-btn.is-reject:hover {
 	color: var(--color-red);
 	border-color: rgba(var(--color-red-rgb), 0.35);
 	background: rgba(var(--color-red-rgb), 0.1);
 }
 
-button.antidian-pending-bar-btn.is-approve.mod-cta {
+button.antidian-pending-bar-btn.is-approve.mod-cta,
+button.antidian-question-btn.mod-cta,
+button.antidian-inline-edit-btn.is-accept,
+button.antidian-inline-edit-submit.mod-cta {
 	border-color: transparent;
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
 }
 
-button.antidian-pending-bar-btn.is-approve.mod-cta:hover {
+button.antidian-pending-bar-btn.is-approve.mod-cta:hover,
+button.antidian-question-btn.mod-cta:hover,
+button.antidian-inline-edit-btn.is-accept:hover,
+button.antidian-inline-edit-submit.mod-cta:hover {
 	background: var(--interactive-accent-hover);
 }
 
@@ -4209,15 +4404,16 @@ button.antidian-pending-bar-btn.is-approve.mod-cta:hover {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 5px;
-	max-height: 82px;
+	/* Three rows of 24px pills and their two 4px gaps: 3 × 24 + 2 × 4 = 80. */
+	gap: var(--size-4-1);
+	max-height: 80px;
 	overflow-y: auto;
 }
 
 button.antidian-pending-pill {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
+	gap: var(--size-4-1);
 	max-width: 100%;
 	height: 24px;
 	padding: 0 8px;
@@ -4379,6 +4575,408 @@ button.antidian-jump-to-latest:focus-visible {
 		transition: none;
 		transform: translate(-50%, 0);
 	}
+}
+
+/* ── Inline Edit CodeMirror Widget ───────────────────────────────────────── */
+
+.antidian-inline-edit-anchor-line {
+	background: color-mix(in srgb, var(--interactive-accent) 6%, transparent);
+}
+
+.antidian-inline-edit-selected-range {
+	background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+	border-radius: 2px;
+}
+
+.antidian-inline-edit-card {
+	/* The same card as the side question and the pending bar: 16px corners,
+	   12px padding, so the notes, diff, menu, and buttons inside get 4px. */
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--antidian-card-gap);
+	margin: var(--antidian-card-gap) 0;
+	padding: var(--antidian-card-padding);
+	border-radius: var(--antidian-card-radius);
+	border: 1px solid var(--antidian-card-border);
+	background: var(--background-secondary);
+	box-shadow: var(--shadow-s);
+	font-family: var(--font-interface);
+	font-size: var(--font-ui-small);
+	color: var(--text-normal);
+	z-index: 10;
+}
+
+/* Inside the editor, CodeMirror makes every widget `display: block`. */
+.markdown-source-view.mod-cm6 .cm-content > .antidian-inline-edit-card {
+	display: flex;
+}
+
+.antidian-inline-edit-card:focus {
+	outline: none;
+}
+
+.antidian-inline-edit-header {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	min-height: var(--antidian-control-height);
+}
+
+.antidian-inline-edit-title {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-3);
+	font-weight: var(--font-semibold);
+	color: var(--text-normal);
+}
+
+.antidian-inline-edit-icon {
+	display: inline-flex;
+	color: var(--text-accent);
+	--icon-size: var(--icon-xs);
+}
+
+.antidian-inline-edit-model {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	margin-left: auto;
+}
+
+button.antidian-inline-edit-close {
+	width: var(--antidian-control-height);
+	height: var(--antidian-control-height);
+	padding: 0;
+	border: none;
+	border-radius: var(--antidian-control-radius);
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-muted);
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	--icon-size: var(--icon-xs);
+}
+
+button.antidian-inline-edit-close:hover {
+	background: var(--background-modifier-hover);
+	color: var(--text-normal);
+}
+
+.antidian-inline-edit-clarification {
+	padding: var(--size-4-2);
+	border: 1px solid color-mix(in srgb, var(--interactive-accent) 24%, transparent);
+	border-radius: var(--antidian-control-radius);
+	background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary));
+	color: var(--text-normal);
+	white-space: pre-wrap;
+}
+
+.antidian-inline-edit-error {
+	padding: var(--size-4-2);
+	border: 1px solid color-mix(in srgb, var(--text-error) 24%, transparent);
+	border-radius: var(--antidian-control-radius);
+	background: color-mix(in srgb, var(--text-error) 12%, var(--background-primary));
+	color: var(--text-error);
+}
+
+.antidian-inline-edit-input-wrap {
+	display: flex;
+}
+
+/* Composer text. Wherever the agent is asked something (the prompt bar, a side
+   question, an inline edit), the text has no box of its own: the card around
+   it is the box. 13px on a 19px line, a muted placeholder, and it grows a line
+   at a time up to six: 6 × 19 = 114px. `body` outranks Obsidian's textarea
+   states and theme focus rings, as the prompt bar's rule does. */
+body .antidian-side-chat-card textarea.antidian-side-chat-input,
+body .antidian-side-chat-card textarea.antidian-side-chat-input:is(:hover, :focus, :focus-visible, :active),
+body .antidian-inline-edit-card textarea.antidian-inline-edit-textarea,
+body .antidian-inline-edit-card textarea.antidian-inline-edit-textarea:is(:hover, :focus, :focus-visible, :active) {
+	display: block;
+	width: 100%;
+	height: auto;
+	min-height: var(--antidian-composer-line);
+	max-height: calc(6 * var(--antidian-composer-line));
+	margin: 0;
+	padding: 0;
+	border: none;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	outline: none;
+	color: var(--text-normal);
+	font-family: inherit;
+	font-size: var(--font-ui-small);
+	line-height: var(--antidian-composer-line);
+	field-sizing: content;
+	overflow-y: auto;
+	resize: none;
+	box-sizing: content-box;
+}
+
+.antidian-side-chat-card textarea.antidian-side-chat-input::placeholder,
+.antidian-inline-edit-card textarea.antidian-inline-edit-textarea::placeholder {
+	color: var(--text-muted);
+}
+
+/* Cards with a composer show focus the way the prompt bar does. */
+.antidian-side-chat-card:focus-within,
+.antidian-inline-edit-card:focus-within {
+	border-color: color-mix(in srgb, var(--interactive-accent) 70%, var(--background-modifier-border));
+}
+
+.antidian-inline-edit-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--size-4-2);
+}
+
+.antidian-inline-edit-status {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.antidian-inline-edit-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-3);
+	margin-left: auto;
+}
+
+button.antidian-inline-edit-btn.is-accept:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+.antidian-inline-edit-diff {
+	/* Rows are 20px (18 line + 2 × 1); 16 rows show before it scrolls: 16 × 20 = 320. */
+	max-height: 320px;
+	overflow-y: auto;
+	border-radius: var(--antidian-control-radius);
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	line-height: 18px;
+}
+
+.antidian-inline-diff-row {
+	display: flex;
+	align-items: flex-start;
+	padding: 1px var(--size-4-2);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.antidian-inline-diff-row.is-delete {
+	background: color-mix(in srgb, var(--color-red) 12%, transparent);
+}
+
+.antidian-inline-diff-row.is-insert {
+	background: color-mix(in srgb, var(--color-green) 12%, transparent);
+}
+
+.antidian-inline-diff-gutter {
+	flex-shrink: 0;
+	width: 16px;
+	user-select: none;
+	color: var(--text-faint);
+}
+
+.antidian-inline-diff-row.is-delete .antidian-inline-diff-gutter {
+	color: var(--color-red);
+}
+
+.antidian-inline-diff-row.is-insert .antidian-inline-diff-gutter {
+	color: var(--color-green);
+}
+
+.antidian-inline-diff-text {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.antidian-inline-word-del {
+	background: color-mix(in srgb, var(--color-red) 28%, transparent);
+	text-decoration: line-through;
+	border-radius: 2px;
+}
+
+.antidian-inline-word-ins {
+	background: color-mix(in srgb, var(--color-green) 28%, transparent);
+	border-radius: 2px;
+}
+
+.antidian-inline-edit-menu {
+	/* 24px rows; 7 show before it scrolls: 7 × 24 + 2 = 170. */
+	max-height: 170px;
+	overflow-y: auto;
+	border-radius: var(--antidian-control-radius);
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	box-shadow: var(--shadow-s);
+}
+
+.antidian-inline-edit-menu-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--size-4-2);
+	height: 24px;
+	box-sizing: border-box;
+	padding: 0 var(--size-4-2);
+	cursor: pointer;
+	font-size: var(--font-ui-smaller);
+}
+
+.antidian-inline-edit-menu-row:hover,
+.antidian-inline-edit-menu-row.is-active {
+	background: var(--background-modifier-hover);
+}
+
+.antidian-inline-edit-menu-label {
+	font-weight: var(--font-medium);
+	color: var(--text-normal);
+}
+
+.antidian-inline-edit-menu-desc {
+	color: var(--text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Prompt buttons (```antidian blocks) */
+.antidian-prompt-button {
+	/* Spaced like a paragraph of the note it sits in. */
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--size-4-1);
+	margin: var(--p-spacing, 1em) 0;
+}
+
+.antidian-prompt-button-run {
+	/* Icon to label: 6px, as in every card header here. */
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-2-3);
+}
+
+.antidian-prompt-button-icon {
+	display: inline-flex;
+}
+
+.antidian-prompt-button-icon svg {
+	width: var(--icon-s);
+	height: var(--icon-s);
+}
+
+.antidian-prompt-button-prompt {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	overflow-wrap: anywhere;
+}
+
+.antidian-prompt-button-error {
+	color: var(--text-error);
+	font-size: var(--font-ui-smaller);
+}
+
+/* Side questions (/btw) */
+.antidian-side-chat-card {
+	/* 24px header, 8px, thread, 8px, input: one gap throughout. */
+	gap: var(--antidian-card-gap);
+}
+
+.antidian-side-chat-card .antidian-question-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	height: var(--antidian-control-height);
+}
+
+.antidian-side-chat-note {
+	/* 6px header gap + 2px: the note reads as apart from the title, at 8px. */
+	margin-left: var(--size-2-1);
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.antidian-side-chat-actions {
+	display: flex;
+	gap: var(--size-2-1);
+}
+
+.antidian-side-chat-actions button.clickable-icon {
+	/* Square controls the height of the header row, with the card's inner corner. */
+	width: var(--antidian-control-height);
+	height: var(--antidian-control-height);
+	padding: 0;
+	border-radius: var(--antidian-control-radius);
+}
+
+.antidian-side-chat-thread {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-2);
+	max-height: 40vh;
+	overflow-y: auto;
+}
+
+.antidian-side-chat-thread:empty {
+	display: none;
+}
+
+.antidian-side-chat-question {
+	/* The same bubble as a question in the main conversation. */
+	align-self: flex-end;
+	max-width: 88%;
+	padding: var(--size-4-2) var(--size-4-3);
+	border-radius: var(--radius-m);
+	background: var(--background-modifier-active-hover);
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.antidian-side-chat-answer {
+	font-size: var(--font-ui-small);
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+.antidian-side-chat-answer > :first-child {
+	margin-top: 0;
+}
+
+.antidian-side-chat-answer > :last-child {
+	margin-bottom: 0;
+}
+
+.antidian-side-chat-stream {
+	white-space: pre-wrap;
+}
+
+.antidian-side-chat-status {
+	color: var(--text-muted);
+	font-style: italic;
+}
+
+.antidian-side-chat-answer.is-error {
+	color: var(--text-error);
+}
+
+/* Under answers, a hairline midway between them and the follow-up:
+   8px card gap above it, 8px padding below. */
+body .antidian-side-chat-thread:not(:empty) + textarea.antidian-side-chat-input,
+body .antidian-side-chat-thread:not(:empty) + textarea.antidian-side-chat-input:is(:hover, :focus, :focus-visible, :active) {
+	padding-top: var(--antidian-card-gap);
+	border-top: 1px solid var(--background-modifier-border);
 }
 
 /* ── Persistent Selection Highlight (CM6 + Reading View) ─────────────────── */

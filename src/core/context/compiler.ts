@@ -2,9 +2,14 @@ import { canvasSelectionKey } from './selection';
 import type { ActiveContext, ContextReference } from '../types/context';
 import type { NoteOutline, VaultService } from '../types/vault';
 import type { HarnessPermissionMode } from '../tools';
+import { hashContent } from '../transactions/history';
+import { folderInstructionCandidates, truncateRuleFile } from '../vault-instructions';
+
+type ContextVaultService = Pick<VaultService, 'getNoteOutline'> &
+	Partial<Pick<VaultService, 'readNote'>>;
 
 export interface ContextCompilerOptions {
-	vaultService?: Pick<VaultService, 'getNoteOutline'>;
+	vaultService?: ContextVaultService;
 }
 
 export interface CompiledTurnContext {
@@ -40,9 +45,38 @@ export function isCompactCommand(prompt: string): boolean {
 	return prompt.trim() === '/compact';
 }
 
+/**
+ * The turns as `User:` / `Assistant:` text, keeping the most recent ones that
+ * fit in `maxChars`.
+ */
+export function formatConversationTurns(
+	turns: readonly ForkedTurn[],
+	maxChars: number = MAX_FORK_CONTEXT_CHARS,
+): string {
+	const segments: string[] = [];
+	let total = 0;
+	for (let i = turns.length - 1; i >= 0; i--) {
+		const t = turns[i]!;
+		const parts: string[] = [];
+		if (t.userText.trim()) parts.push(`User: ${t.userText.trim()}`);
+		if (t.agentText.trim()) parts.push(`Assistant: ${t.agentText.trim()}`);
+		if (parts.length === 0) continue;
+		const block = parts.join('\n');
+		if (total + block.length > maxChars && segments.length > 0) {
+			break;
+		}
+		segments.push(block);
+		total += block.length + 2;
+	}
+	segments.reverse();
+	return segments.join('\n\n').slice(-maxChars);
+}
+
 export class ContextCompiler {
-	private vaultService?: Pick<VaultService, 'getNoteOutline'>;
+	private vaultService?: ContextVaultService;
 	private lastActiveFile: string | undefined;
+	/** Folder instruction files sent this session, with a hash of what was sent. */
+	private sentFolderRules = new Map<string, string>();
 	private lastSelection: string | undefined;
 	/** Open tabs last described, as a key; undefined when none were. */
 	private lastOpenFiles: string | undefined;
@@ -59,6 +93,7 @@ export class ContextCompiler {
 		this.lastOpenFiles = undefined;
 		this.lastCanvasSelectionKey = undefined;
 		this.pendingForkTurns = null;
+		this.sentFolderRules.clear();
 	}
 
 	/**
@@ -85,6 +120,7 @@ export class ContextCompiler {
 			this.lastSelection = undefined;
 			this.lastOpenFiles = undefined;
 			this.lastCanvasSelectionKey = undefined;
+			this.sentFolderRules.clear();
 			return { contextRefs: [] };
 		}
 
@@ -95,7 +131,7 @@ export class ContextCompiler {
 		if (this.pendingForkTurns && this.pendingForkTurns.length > 0) {
 			const turns = this.pendingForkTurns;
 			this.pendingForkTurns = null;
-			const formatted = this.formatForkedTurns(turns);
+			const formatted = formatConversationTurns(turns);
 			if (formatted) {
 				blocks.push(`${FORK_BLOCK_START}${formatted}${FORK_BLOCK_END}`);
 			}
@@ -161,6 +197,17 @@ export class ContextCompiler {
 		this.lastActiveFile = activeFile;
 		this.lastSelection = selection;
 
+		// 3b. Instructions of the active note's folders, new or changed since last sent
+		if (activeFile) {
+			for (const rule of await this.readFolderRules(activeFile)) {
+				const folder = rule.path.slice(0, rule.path.lastIndexOf('/'));
+				blocks.push(
+					`[Folder instructions from ${rule.path}, for notes in ${folder}/. Follow them, after the vault's own instructions, when working on those notes:\n${rule.content}\n]`,
+				);
+				contextRefs.push({ path: rule.path, reason: 'Folder instructions' });
+			}
+		}
+
 		// 4. Other open tabs, as outlines only, when they changed since last described
 		const openFiles = [...new Set(context?.openFiles ?? [])]
 			.filter((path) => path && path !== activeFile)
@@ -199,24 +246,27 @@ export class ContextCompiler {
 		};
 	}
 
-	private formatForkedTurns(turns: ForkedTurn[]): string {
-		const segments: string[] = [];
-		let total = 0;
-		for (let i = turns.length - 1; i >= 0; i--) {
-			const t = turns[i]!;
-			const parts: string[] = [];
-			if (t.userText.trim()) parts.push(`User: ${t.userText.trim()}`);
-			if (t.agentText.trim()) parts.push(`Assistant: ${t.agentText.trim()}`);
-			if (parts.length === 0) continue;
-			const block = parts.join('\n');
-			if (total + block.length > MAX_FORK_CONTEXT_CHARS && segments.length > 0) {
-				break;
+	/** Folder instruction files for the note that were not sent yet, or changed since. */
+	private async readFolderRules(notePath: string): Promise<{ path: string; content: string }[]> {
+		const readNote = this.vaultService?.readNote?.bind(this.vaultService);
+		if (!readNote) return [];
+		const out: { path: string; content: string }[] = [];
+		for (const path of folderInstructionCandidates(notePath)) {
+			let note;
+			try {
+				note = await readNote({ path });
+			} catch {
+				continue;
 			}
-			segments.push(block);
-			total += block.length + 2;
+			// readNote may resolve a link to another file of the same name.
+			if (!note || note.path !== path || !note.content.trim()) continue;
+			const content = truncateRuleFile(note.content.trim());
+			const hash = hashContent(content);
+			if (this.sentFolderRules.get(path) === hash) continue;
+			this.sentFolderRules.set(path, hash);
+			out.push({ path, content });
 		}
-		segments.reverse();
-		return segments.join('\n\n').slice(-MAX_FORK_CONTEXT_CHARS);
+		return out;
 	}
 
 	private async formatOpenNotes(paths: string[]): Promise<string> {

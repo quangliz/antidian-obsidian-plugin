@@ -5,6 +5,7 @@ import {
 	QUOTE_CHIP_PREFIX,
 	chipAtCaret,
 	formatQuoteChipLabel,
+	parseAutocompleteToken,
 	rebaseChips,
 	segmentPrompt,
 } from '../src/obsidian/views/prompt-chips.ts';
@@ -66,4 +67,19 @@ test('quote chips behave as atomic chips for rebase, caret deletion, and segment
 		segmentPrompt(text, chips).map((s) => [s.text, s.chip?.kind ?? null]),
 		[[label, 'quote'], [' why?', null]],
 	);
+});
+
+test('parseAutocompleteToken matches Unicode @ mentions and keeps / slash tokens tight', () => {
+	assert.deepEqual(parseAutocompleteToken('@'), { kind: 'at', query: '', start: 0 });
+	assert.deepEqual(parseAutocompleteToken('read @中文笔记'), { kind: 'at', query: '中文笔记', start: 5 });
+	assert.deepEqual(parseAutocompleteToken('xem @Ghi-chú'), { kind: 'at', query: 'ghi-chú', start: 4 });
+	assert.deepEqual(parseAutocompleteToken('see @Notes/v1.2'), { kind: 'at', query: 'notes/v1.2', start: 4 });
+	assert.equal(parseAutocompleteToken('mail@example.com'), null);
+
+	assert.deepEqual(parseAutocompleteToken('/'), { kind: 'slash', query: '', start: 0 });
+	assert.deepEqual(parseAutocompleteToken('run /Grill-Me'), { kind: 'slash', query: 'grill-me', start: 4 });
+	assert.deepEqual(parseAutocompleteToken('run /tìm-kiếm'), { kind: 'slash', query: 'tìm-kiếm', start: 4 });
+	assert.equal(parseAutocompleteToken('check /usr/local/bin'), null);
+	assert.equal(parseAutocompleteToken('run /plan.'), null);
+	assert.equal(parseAutocompleteToken('ratio 1/2'), null);
 });
