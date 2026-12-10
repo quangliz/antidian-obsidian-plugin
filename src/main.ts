@@ -12,60 +12,71 @@ import type { SelectionSnippet } from './obsidian/views/prompt-bar-view';
 import { ObsidianWorkspaceAdapter } from './obsidian/adapters/workspace';
 import { ObsidianVaultAdapter } from './obsidian/adapters/vault';
 import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
-import { AntigravityProvider } from './core/models/antigravity-provider';
-import { McpToolServer } from './core/models/mcp-tool-server';
+import type { AntigravityProvider } from './core/models/antigravity-provider';
 import {
-	ChangeStagingManager,
 	ChangeSetValidator,
 	ChangeSetDiffGenerator,
 	ChangeSetApplicator,
-	StagedVaultOverlay,
-	MutationGate,
 	ChangeHistory,
 } from './core/transactions';
 import { ObsidianChangeHistoryStorage } from './obsidian/adapters/change-history';
-import { ContextCompiler } from './core/context/compiler';
-import {
-	ToolRegistry,
-	createGetVaultOverviewTool,
-	createListNotesTool,
-	createGetNoteOutlineTool,
-	createInspectLinksTool,
-	createSearchNotesTool,
-	createReadNoteTool,
-	createCreateNoteTool,
-	createEditNoteTool,
-	createPatchNoteTool,
-	createReplaceBlockTool,
-	createAppendNoteTool,
-	createUpdateFrontmatterTool,
-	createMoveNoteTool,
-	createDeleteNoteTool,
-	createUpdateFocusTool,
-} from './core/tools';
-import { Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
+import type { ToolRegistry } from './core/tools';
+import { createReadOnlyToolRegistry } from './core/tools/vault-registry';
+import { ConversationRuntime } from './core/conversation-runtime';
+import { type Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
 import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
+import { InlineEditController } from './obsidian/editor/inline-edit';
+import { InlineEditService } from './core/inline-edit/service';
+import type { SideChatService } from './core/side-chat/service';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
 import { ANTIDIAN_ICON, registerAntidianIcon } from './obsidian/icon';
+import { createWorkspaceTrustGuard } from './obsidian/workspace-trust';
+import { createAntidianApi, type AntidianApi } from './obsidian/api';
+import { renderPromptButton } from './obsidian/prompt-button';
+import { ObsidianNoteTemplateService } from './obsidian/adapters/note-templates';
 
 export default class AntidianPlugin extends Plugin {
 	settings!: AntidianSettings;
 	workspaceAdapter!: ObsidianWorkspaceAdapter;
 	vaultAdapter!: ObsidianVaultAdapter;
-	stagingManager!: ChangeStagingManager;
-	vaultOverlay!: StagedVaultOverlay;
-	contextCompiler!: ContextCompiler;
 	validator!: ChangeSetValidator;
 	diffGenerator!: ChangeSetDiffGenerator;
 	applicator!: ChangeSetApplicator;
-	mcpToolServer!: McpToolServer;
-	antigravityProvider!: AntigravityProvider;
 	inlineDiffController!: InlineDiffController;
-	toolRegistry!: ToolRegistry;
-	agent!: Agent;
+	inlineEditService!: InlineEditService;
+	inlineEditController!: InlineEditController;
+	/** For other plugins: `app.plugins.plugins.antidian.api` (see `src/obsidian/api.ts`). */
+	api!: AntidianApi;
+	/**
+	 * The first conversation tab's runtime, started with the plugin. It also
+	 * answers account questions (sign-in, models, quota, slash commands) for
+	 * every tab.
+	 */
+	primaryRuntime!: ConversationRuntime;
+	/** Runtimes of the other open conversation tabs. */
+	private readonly tabRuntimes = new Set<ConversationRuntime>();
+	private primaryOwner: AntidianView | null = null;
+	/** The conversation tab used last, which commands and the API act on. */
+	private lastActiveView: AntidianView | null = null;
+	private readOnlyTools!: ToolRegistry;
+	private noteTemplates!: ObsidianNoteTemplateService;
+	private trustGuard!: () => Promise<void>;
+
+	/** The backend for account-wide state; a tab's own session is on its runtime. */
+	get antigravityProvider(): AntigravityProvider {
+		return this.primaryRuntime.provider;
+	}
+
+	get agent(): Agent {
+		return this.primaryRuntime.agent;
+	}
+
+	get sideChatService(): SideChatService {
+		return this.primaryRuntime.sideChat;
+	}
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -74,14 +85,6 @@ export default class AntidianPlugin extends Plugin {
 			includeOpenTabs: () => this.settings.includeOpenTabs === true,
 		});
 		this.vaultAdapter = new ObsidianVaultAdapter(this.app);
-		this.stagingManager = new ChangeStagingManager();
-		this.vaultOverlay = new StagedVaultOverlay(
-			this.vaultAdapter,
-			this.stagingManager,
-		);
-		this.contextCompiler = new ContextCompiler({
-			vaultService: this.vaultAdapter,
-		});
 		this.validator = new ChangeSetValidator(this.vaultAdapter);
 		this.diffGenerator = new ChangeSetDiffGenerator(this.vaultAdapter);
 		const pluginDir =
@@ -96,74 +99,45 @@ export default class AntidianPlugin extends Plugin {
 			changeHistory,
 		);
 
-		this.toolRegistry = new ToolRegistry();
-		this.toolRegistry.register(createGetVaultOverviewTool(this.vaultAdapter));
-		this.toolRegistry.register(createListNotesTool(this.vaultAdapter));
-		this.toolRegistry.register(
-			createGetNoteOutlineTool(this.vaultAdapter, this.vaultOverlay),
-		);
-		this.toolRegistry.register(createInspectLinksTool(this.vaultAdapter));
-		this.toolRegistry.register(createSearchNotesTool(this.vaultAdapter));
-		this.toolRegistry.register(
-			createReadNoteTool(this.vaultAdapter, this.vaultOverlay),
-		);
-		this.toolRegistry.register(createCreateNoteTool(this.stagingManager));
-		this.toolRegistry.register(createPatchNoteTool(this.stagingManager));
-		this.toolRegistry.register(createReplaceBlockTool(this.stagingManager));
-		this.toolRegistry.register(createAppendNoteTool(this.stagingManager));
-		this.toolRegistry.register(
-			createUpdateFrontmatterTool(this.stagingManager),
-		);
-		this.toolRegistry.register(createEditNoteTool(this.stagingManager));
-		this.toolRegistry.register(createMoveNoteTool(this.stagingManager));
-		this.toolRegistry.register(createDeleteNoteTool(this.stagingManager));
-		this.toolRegistry.register(createUpdateFocusTool());
-
-		this.mcpToolServer = new McpToolServer(this.toolRegistry);
-
-		const vaultBasePath = (
-			this.app.vault.adapter as { basePath?: string }
-		).basePath;
-
-		this.antigravityProvider = new AntigravityProvider({
-			cliPath: this.settings.cliPath,
-			caCertificates: this.settings.caCertificates,
-			cwd: vaultBasePath,
-			model: this.settings.model || undefined,
-			thoughtLevel: this.settings.thoughtLevel,
-			systemPrompt: DEFAULT_AGENT_SYSTEM_PROMPT,
-			mcpToolServer: this.mcpToolServer,
-			getCompanionMcpServers: () => {
-				const disabled = new Set(this.settings.disabledCompanionMcps ?? []);
-				return discoverCompanionMcpServers(this.app).filter(
-					(server) => !disabled.has(server.pluginId),
-				);
-			},
-			initialCache: this.settings.cachedMetadata,
-			onCacheUpdate: (cache) => {
-				this.settings.cachedMetadata = cache;
-				void this.saveData(this.settings);
-			},
+		this.noteTemplates = new ObsidianNoteTemplateService(this.app);
+		this.readOnlyTools = createReadOnlyToolRegistry({
+			vault: this.vaultAdapter,
+			templates: this.noteTemplates,
 		});
+		this.trustGuard = createWorkspaceTrustGuard(this.app);
+		this.primaryRuntime = this.createRuntime();
 
 		this.inlineDiffController = new InlineDiffController(this.app);
 		this.registerEditorExtension(
 			this.inlineDiffController.getEditorExtension(),
 		);
 
-		this.agent = new Agent({
-			provider: this.antigravityProvider,
-			tools: this.toolRegistry,
-			stagingManager: this.stagingManager,
-			mutationGate: new MutationGate({
-				staging: this.stagingManager,
-				validator: this.validator,
-				diffGenerator: this.diffGenerator,
-				applicator: this.applicator,
-				vault: this.vaultAdapter,
-			}),
-			contextCompiler: this.contextCompiler,
+		this.inlineEditService = new InlineEditService({
+			cliPath: this.settings.cliPath,
+			caCertificates: this.settings.caCertificates,
+			cwd: this.vaultBasePath(),
+			model: this.settings.model || undefined,
+			thoughtLevel: this.settings.thoughtLevel,
+			readOnlyTools: this.readOnlyTools,
+			guardWorkspace: this.trustGuard,
 		});
+		this.inlineEditController = new InlineEditController({
+			app: this.app,
+			service: this.inlineEditService,
+			getModelLabel: () => {
+				const cfg = this.antigravityProvider.getModelConfig();
+				const currentVal = this.settings.model || cfg?.model.current || '';
+				const matched = cfg?.model.options.find((o) => o.value === currentVal);
+				return {
+					name: matched?.name || currentVal || 'Default',
+					effort: this.settings.thoughtLevel || cfg?.thoughtLevel?.current,
+				};
+			},
+			getPermissionMode: () => this.settings.permissionMode ?? 'ask',
+		});
+		this.registerEditorExtension(
+			this.inlineEditController.getEditorExtension(),
+		);
 
 		registerAntidianIcon();
 		this.registerView(
@@ -178,8 +152,20 @@ export default class AntidianPlugin extends Plugin {
 		this.addRibbonIcon(ANTIDIAN_ICON, `Open ${this.manifest.name}`, () => {
 			void this.activateView();
 		});
+		// Restored tabs come in unloaded, also after the first one opened.
+		this.app.workspace.onLayoutReady(() => this.loadRestoredTabs());
+		this.registerEvent(this.app.workspace.on('layout-change', () => this.loadRestoredTabs()));
+		this.registerEvent(
+			this.app.workspace.on('active-leaf-change', (leaf) => {
+				if (leaf?.view instanceof AntidianView) this.lastActiveView = leaf.view;
+			}),
+		);
 
 		registerCommands(this);
+		this.api = createAntidianApi(this);
+		this.registerMarkdownCodeBlockProcessor('antidian', (source, el) =>
+			renderPromptButton(source, el, this.api),
+		);
 
 		// One "Run /name" command per slash command or skill, known from the cache before a session starts.
 		const slashCommands = new SlashCommandRegistry(this);
@@ -195,19 +181,158 @@ export default class AntidianPlugin extends Plugin {
 
 	onunload(): void {
 		this.inlineDiffController?.clearAll();
+		this.inlineEditController?.dismiss(false);
 		this.workspaceAdapter?.destroy();
-		void this.antigravityProvider?.destroy();
+		void this.primaryRuntime?.destroy();
+		for (const runtime of this.tabRuntimes) void runtime.destroy();
+		this.tabRuntimes.clear();
+		void this.inlineEditService?.destroy();
 	}
 
-	/** The open sidebar view, without opening one. */
+	private vaultBasePath(): string | undefined {
+		return (this.app.vault.adapter as { basePath?: string }).basePath;
+	}
+
+	private createRuntime(): ConversationRuntime {
+		const backend = {
+			cliPath: this.settings.cliPath,
+			caCertificates: this.settings.caCertificates,
+			cwd: this.vaultBasePath(),
+			model: this.settings.model || undefined,
+			thoughtLevel: this.settings.thoughtLevel,
+			guardWorkspace: this.trustGuard,
+		};
+		return new ConversationRuntime({
+			vault: this.vaultAdapter,
+			templates: this.noteTemplates,
+			validator: this.validator,
+			diffGenerator: this.diffGenerator,
+			applicator: this.applicator,
+			readOnlyTools: this.readOnlyTools,
+			sideChatOptions: backend,
+			providerOptions: {
+				...backend,
+				systemPrompt: DEFAULT_AGENT_SYSTEM_PROMPT,
+				getCompanionMcpServers: () => {
+					const disabled = new Set(this.settings.disabledCompanionMcps ?? []);
+					return discoverCompanionMcpServers(this.app).filter(
+						(server) => !disabled.has(server.pluginId),
+					);
+				},
+				initialCache: this.settings.cachedMetadata,
+				onCacheUpdate: (cache) => {
+					this.settings.cachedMetadata = cache;
+					void this.saveData(this.settings);
+				},
+			},
+		});
+	}
+
+	/**
+	 * The runtime a newly opened conversation tab runs on: the primary one while
+	 * no other tab uses it, else a new one with its own `agy` process.
+	 */
+	claimRuntime(view: AntidianView): ConversationRuntime {
+		if (!this.primaryOwner) {
+			this.primaryOwner = view;
+			return this.primaryRuntime;
+		}
+		const runtime = this.createRuntime();
+		this.tabRuntimes.add(runtime);
+		return runtime;
+	}
+
+	/** Called when a tab closes: stops its runtime, or frees the primary one for the next tab. */
+	releaseRuntime(view: AntidianView, runtime: ConversationRuntime): void {
+		if (this.lastActiveView === view) this.lastActiveView = null;
+		if (runtime === this.primaryRuntime) {
+			if (this.primaryOwner === view) this.primaryOwner = null;
+			// The next tab starts its own conversation, not this one's.
+			void runtime.agent.resetSession();
+		} else {
+			this.tabRuntimes.delete(runtime);
+			void runtime.destroy();
+		}
+		this.notifyTabsChanged();
+	}
+
+	/**
+	 * Loads conversation tabs Obsidian restored without showing them, so every
+	 * tab's list has them all. They start no backend until used.
+	 */
+	loadRestoredTabs(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(ANTIDIAN_VIEW_TYPE)) {
+			if (leaf.isDeferred) void leaf.loadIfDeferred();
+		}
+	}
+
+	/** Open conversation tabs, in workspace order. */
+	listViews(): AntidianView[] {
+		return this.app.workspace
+			.getLeavesOfType(ANTIDIAN_VIEW_TYPE)
+			.map((leaf) => leaf.view)
+			.filter((view): view is AntidianView => view instanceof AntidianView);
+	}
+
+	/** Redraws every tab's list of conversation tabs (titles, running state). */
+	notifyTabsChanged(): void {
+		for (const view of this.listViews()) view.refreshTabStrip();
+	}
+
+	/** The conversation tab used last (or the first one), without opening one. */
 	findView(): AntidianView | null {
-		const view = this.app.workspace.getLeavesOfType(ANTIDIAN_VIEW_TYPE)[0]?.view;
-		return view instanceof AntidianView ? view : null;
+		const views = this.listViews();
+		if (this.lastActiveView && views.includes(this.lastActiveView)) return this.lastActiveView;
+		return views[0] ?? null;
+	}
+
+	/** The tab already showing `sessionId`, if any. */
+	findViewWithSession(sessionId: string, except?: AntidianView): AntidianView | null {
+		return (
+			this.listViews().find(
+				(view) => view !== except && view.getSessionId() === sessionId,
+			) ?? null
+		);
+	}
+
+	/**
+	 * Opens a new conversation tab next to `from` (in its sidebar, tab group,
+	 * or window), or in the right sidebar.
+	 */
+	async openConversationTab(from?: AntidianView | null): Promise<AntidianView | null> {
+		const { workspace } = this.app;
+		const anchor = from ?? this.findView();
+		let leaf: WorkspaceLeaf | null = null;
+		const parent = anchor?.leaf.parent;
+		if (anchor && parent) {
+			// A tab group is not typed as having children, but has them.
+			const index = (parent as unknown as { children: unknown[] }).children.indexOf(anchor.leaf);
+			leaf = workspace.createLeafInParent(parent, index + 1);
+		} else {
+			leaf = workspace.getRightLeaf(false);
+		}
+		if (!leaf) return null;
+		await leaf.setViewState({ type: ANTIDIAN_VIEW_TYPE, active: true });
+		await workspace.revealLeaf(leaf);
+		const view = leaf.view instanceof AntidianView ? leaf.view : null;
+		if (view) {
+			this.lastActiveView = view;
+			view.focusPrompt();
+		}
+		return view;
+	}
+
+	/** Shows a conversation tab and makes it the one commands act on. */
+	async revealView(view: AntidianView): Promise<void> {
+		this.lastActiveView = view;
+		await this.app.workspace.revealLeaf(view.leaf);
+		view.focusPrompt();
 	}
 
 	async activateView(options?: { focusPrompt?: boolean }): Promise<AntidianView | null> {
 		const { workspace } = this.app;
-		let leaf = workspace.getLeavesOfType(ANTIDIAN_VIEW_TYPE)[0];
+		// A tab restored with the workspace stays unloaded until shown.
+		let leaf = this.findView()?.leaf ?? workspace.getLeavesOfType(ANTIDIAN_VIEW_TYPE)[0];
 
 		if (!leaf) {
 			const rightLeaf = workspace.getRightLeaf(false);
@@ -222,6 +347,7 @@ export default class AntidianPlugin extends Plugin {
 
 		if (leaf) {
 			await workspace.revealLeaf(leaf);
+			await leaf.loadIfDeferred();
 			const view = leaf.view instanceof AntidianView ? leaf.view : null;
 			if (options?.focusPrompt !== false) {
 				view?.focusPrompt();
@@ -252,33 +378,29 @@ export default class AntidianPlugin extends Plugin {
 		const legacy = stored ? null : await loadLegacySettings(this.app);
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, stored ?? legacy);
 		if (legacy) await this.saveData(this.settings);
-		if (this.antigravityProvider) {
-			this.antigravityProvider.setCliPath(this.settings.cliPath);
-			this.antigravityProvider.setCaCertificates(
-				this.settings.caCertificates,
-			);
-			if (this.settings.model) {
-				this.antigravityProvider.setModel(this.settings.model);
-			}
-			if (this.settings.thoughtLevel) {
-				this.antigravityProvider.setThoughtLevel(this.settings.thoughtLevel);
-			}
-		}
+		this.applyRuntimeSettings();
 	}
 
 	async saveSettings(): Promise<void> {
+		this.inlineEditController?.refreshPermissionMode();
 		await this.saveData(this.settings);
-		if (this.antigravityProvider) {
-			this.antigravityProvider.setCliPath(this.settings.cliPath);
-			this.antigravityProvider.setCaCertificates(
-				this.settings.caCertificates,
-			);
-			if (this.settings.model) {
-				this.antigravityProvider.setModel(this.settings.model);
-			}
-			if (this.settings.thoughtLevel) {
-				this.antigravityProvider.setThoughtLevel(this.settings.thoughtLevel);
-			}
+		this.applyRuntimeSettings();
+	}
+
+	private applyRuntimeSettings(): void {
+		const backend = {
+			cliPath: this.settings.cliPath,
+			caCertificates: this.settings.caCertificates,
+			model: this.settings.model,
+			thoughtLevel: this.settings.thoughtLevel,
+		};
+		this.primaryRuntime?.applySettings(backend);
+		for (const runtime of this.tabRuntimes) runtime.applySettings(backend);
+		if (this.inlineEditService) {
+			this.inlineEditService.setCliPath(this.settings.cliPath);
+			this.inlineEditService.setCaCertificates(this.settings.caCertificates);
+			this.inlineEditService.setModel(this.settings.model || undefined);
+			this.inlineEditService.setThoughtLevel(this.settings.thoughtLevel);
 		}
 	}
 }

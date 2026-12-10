@@ -36,6 +36,7 @@ import { McpServerModal } from './obsidian/views/mcp-server-modal';
 import { findInstructionFiles, openVaultInstructions } from './obsidian/vault-instructions';
 import { describeInstructionFiles } from './core/vault-instructions';
 import { SkillsSettingsPanel } from './obsidian/views/skills-settings-view';
+import { inspectWorkspaceCustomizations, saveTrusted } from './obsidian/workspace-trust';
 
 export type PermissionMode = 'ask' | 'plan' | 'auto';
 
@@ -58,7 +59,13 @@ export interface AntidianSettings {
 	/** Maps forked child session IDs to their parent session ID, label, and turn count. */
 	sessionForks?: Record<
 		string,
-		{ parentId: string; title?: string; parentTurnCount?: number }
+		{
+			parentId: string;
+			title?: string;
+			parentTurnCount?: number;
+			/** Forked by the CLI: its own history already holds the parent's turns. */
+			native?: boolean;
+		}
 	>;
 	/** Custom user-assigned conversation titles keyed by session ID. */
 	sessionTitles?: Record<string, string>;
@@ -192,6 +199,11 @@ export class AntidianSettingTab extends PluginSettingTab {
 						name: 'Vault instructions',
 						desc: 'The agent reads AGENTS.md or GEMINI.md at the vault root, and rules in .agents/rules/, at the start of every conversation.',
 						render: (setting) => this.renderVaultInstructions(setting),
+					},
+					{
+						name: 'Agent hooks and plugins',
+						desc: 'No hooks or agent plugins in .agents/. The Antigravity CLI would run their commands when a conversation starts, so Antidian asks first.',
+						render: (setting) => this.renderWorkspaceCustomizations(setting),
 					},
 					{
 						name: 'Vault skills',
@@ -361,6 +373,26 @@ export class AntidianSettingTab extends PluginSettingTab {
 				.setButtonText(files.length > 0 ? `Open ${files[0]?.name ?? ''}` : 'Create AGENTS.md')
 				.onClick(() => void openVaultInstructions(this.app)),
 		);
+	}
+
+	private renderWorkspaceCustomizations(setting: Setting): void {
+		void inspectWorkspaceCustomizations(this.app).then(({ files, trusted }) => {
+			if (files.length === 0) return;
+			const paths = files.map((f) => f.path).join(', ');
+			setting.setDesc(
+				trusted
+					? `Trusted: ${paths}. Their commands run when a conversation starts. You are asked again if they change.`
+					: `Not trusted yet: ${paths}. You are asked before the next conversation starts.`,
+			);
+			if (!trusted) return;
+			setting.addButton((button) =>
+				button.setButtonText('Stop trusting').onClick(() => {
+					saveTrusted(this.app, null);
+					new Notice('Antidian will ask again before the next conversation starts. Restart Obsidian to stop hooks of the open conversation.');
+					this.refresh();
+				}),
+			);
+		});
 	}
 
 	private renderVaultSkills(setting: Setting): void {

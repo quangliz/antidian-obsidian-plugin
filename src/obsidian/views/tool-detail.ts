@@ -448,6 +448,8 @@ const KNOWN_TOOLS = new Set([
 	'get_note_outline',
 	'inspect_links',
 	'get_vault_overview',
+	'get_daily_note',
+	'get_template',
 	'list_notes',
 	'search_notes',
 	'web_search',
