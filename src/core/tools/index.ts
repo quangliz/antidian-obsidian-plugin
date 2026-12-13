@@ -384,7 +384,7 @@ export function createSearchNotesTool(
 	return {
 		name: 'search_notes',
 		description:
-			'Search vault notes and sections, plus other files (images, PDFs, …) by name. Returns structured matches with path, heading, matchType (title|heading|text|property|link), and snippet to pinpoint relevant sections before reading.',
+			'Search vault notes and sections, plus other files (images, PDFs, …) by name. Returns one result per file, best first: its best match with path, heading, matchType (title|heading|text|property|link), and snippet to pinpoint the relevant section before reading, plus matches when several places in the file matched.',
 		schema: {
 			type: 'object',
 			properties: {
@@ -394,7 +394,7 @@ export function createSearchNotesTool(
 				},
 				limit: {
 					type: 'number',
-					description: 'Maximum number of results to return (default 10)',
+					description: 'Maximum number of files to return (default 10, max 50)',
 				},
 			},
 			required: ['query'],
@@ -444,7 +444,8 @@ export function createReadNoteTool(
 				},
 				heading: {
 					type: 'string',
-					description: 'Optional heading section to read (notes only)',
+					description:
+						'Optional heading section to read (notes only). If the note has no such heading, the whole note is returned with headingNotFound: true.',
 				},
 			},
 			required: ['path'],

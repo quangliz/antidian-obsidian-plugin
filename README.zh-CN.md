@@ -90,7 +90,7 @@ Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨�
 | **Plan** | 自动 | 禁止 | 审查、比较、拟大纲 |
 | **Auto** | 自动 | 有效的修改立即应用 | 重复性的整理工作 |
 
-在任何模式下，只有同时满足以下条件，修改才会被应用：目标路径位于仓库内；自智能体读取后笔记没有变化；要替换的文本在笔记中恰好只出现一处。
+在任何模式下，只有同时满足以下条件，修改才会被应用：目标路径位于仓库内；自智能体在本次对话中最后一次读取后笔记没有变化（要重写整篇笔记，智能体必须先读取它）；要替换的文本在笔记中恰好只出现一处。智能体永远无法写入 Antigravity CLI 会运行的钩子、插件和 MCP 文件（见[仓库说明](#仓库说明)）。
 
 ### 命令
 
@@ -121,7 +121,7 @@ Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨�
 
 只适用于仓库某一部分的规则，可以写在该文件夹内的 `AGENTS.md`（或 `GEMINI.md`）中，例如 `Journal/AGENTS.md`。当打开的笔记位于这个文件夹或其子文件夹中时，Antidian 会随消息一起发送该文件：每个对话发送一次，文件改动后再发送一次。
 
-Antigravity CLI 还会从仓库中加载生命周期钩子（`.agents/hooks.json`）和智能体插件（`.agents/plugins/`），并在对话开始时立即运行其中定义的命令。由于你下载或同步来的仓库可能带有这些文件，Antidian 会在第一次对话前列出它们并征求你的同意，文件改动后会再次询问。你可以在 **Settings → Antidian → Agent hooks and plugins** 中取消信任。
+Antigravity CLI 还会从仓库中加载生命周期钩子（`.agents/hooks.json`）和智能体插件（`.agents/plugins/`），并在对话开始时立即运行其中定义的命令。由于你下载或同步来的仓库可能带有这些文件，Antidian 会在第一次对话前列出它们并征求你的同意，文件改动后会再次询问。你可以在 **Settings → Antidian → Agent hooks and plugins** 中取消信任。智能体本身无法创建、修改、移动或删除这些文件。
 
 ### 自定义技能
 

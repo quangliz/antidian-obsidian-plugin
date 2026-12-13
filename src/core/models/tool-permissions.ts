@@ -1,6 +1,6 @@
 import * as os from 'os';
 import * as path from 'path';
-import { MCP_SERVER_NAME, stripMcpPrefix } from '../legacy-names';
+import { LEGACY_PLUGIN_ID, MCP_SERVER_NAME, stripMcpPrefix } from '../legacy-names';
 import type { BlockedTool, BlockedToolReason } from '../types/permissions';
 
 /**
@@ -138,10 +138,24 @@ export function isPathInside(
 	return rest.length >= minDepth && rest.every((segment) => segment.length > 0);
 }
 
+/**
+ * Names of Antidian's own vault server (current and from before the rename).
+ * Matched exactly: a user's server named "my-antidian-vault-proxy" is not it.
+ */
+const VAULT_SERVER_NAMES: readonly string[] = [MCP_SERVER_NAME, `${LEGACY_PLUGIN_ID}-vault`];
+
 /** Whether an agy `call_mcp_tool` call targets Antidian's own vault server. */
 export function isVaultMcpServer(rawInput: Record<string, unknown> | undefined): boolean {
 	const server = rawInput?.ServerName ?? rawInput?.serverName ?? rawInput?.server;
-	return typeof server === 'string' && server.includes(MCP_SERVER_NAME);
+	return typeof server === 'string' && VAULT_SERVER_NAMES.includes(server.trim());
+}
+
+/** Whether a tool name is one of the vault server's tools (`mcp_<server>_<tool>` or `mcp__<server>__<tool>`). */
+function isVaultToolName(name: string): boolean {
+	return (
+		stripMcpPrefix(name) !== name ||
+		VAULT_SERVER_NAMES.some((server) => name.startsWith(`mcp__${server}__`))
+	);
 }
 
 export interface ToolPermissionContext {
@@ -174,11 +188,7 @@ export function classifyToolPermission(
 ): ToolPermissionVerdict {
 	const name = rawName.trim();
 	// The vault server enforces the permission mode itself.
-	if (
-		name.includes(MCP_SERVER_NAME) ||
-		stripMcpPrefix(name) !== name ||
-		(name === 'call_mcp_tool' && isVaultMcpServer(rawInput))
-	) {
+	if (isVaultToolName(name) || (name === 'call_mcp_tool' && isVaultMcpServer(rawInput))) {
 		return { kind: 'allow' };
 	}
 

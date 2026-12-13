@@ -88,7 +88,7 @@ Pick a mode from the lock icon in the prompt bar. You can switch at any time.
 | **Plan** | Automatic | Blocked | Auditing, comparing, outlining |
 | **Auto** | Automatic | Valid edits apply at once | Repetitive cleanup |
 
-In every mode, an edit is only applied if it targets a path inside your vault, the note has not changed since the agent read it, and the text it replaces matches exactly one place.
+In every mode, an edit is only applied if it targets a path inside your vault, the note has not changed since the agent last read it in the conversation (to rewrite a whole note, the agent has to read it first), and the text it replaces matches exactly one place. The agent can never write the hook, plugin, and MCP files the Antigravity CLI runs (see [Vault instructions](#vault-instructions)).
 
 ### Commands
 
@@ -119,7 +119,7 @@ To tell the agent how to work in your vault (how it is organized, naming and lin
 
 Rules for one part of the vault go in an `AGENTS.md` (or `GEMINI.md`) inside that folder, for example `Journal/AGENTS.md`. When the open note is in that folder or below it, Antidian sends the file with your message, once per conversation and again when it changes.
 
-The Antigravity CLI also loads lifecycle hooks (`.agents/hooks.json`) and agent plugins (`.agents/plugins/`) from the vault, and runs the commands they define as soon as a conversation starts. Because a vault you download or sync could carry them, Antidian lists them and asks before the first conversation, and again whenever they change. You can stop trusting them in **Settings → Antidian → Agent hooks and plugins**.
+The Antigravity CLI also loads lifecycle hooks (`.agents/hooks.json`) and agent plugins (`.agents/plugins/`) from the vault, and runs the commands they define as soon as a conversation starts. Because a vault you download or sync could carry them, Antidian lists them and asks before the first conversation, and again whenever they change. You can stop trusting them in **Settings → Antidian → Agent hooks and plugins**. The agent cannot create, change, move, or delete these files itself.
 
 ### Your own skills
 

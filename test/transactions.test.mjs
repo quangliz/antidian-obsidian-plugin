@@ -496,3 +496,20 @@ test('MutationGate + ChangeSetApplicator records diffSummary, detects conflicts,
 	assert.equal(redone.success, true);
 	assert.equal(vault.files.get('Notes/Plan.md'), '# Plan\n\nManual Edit\n');
 });
+
+test('StagedVaultOverlay flags a heading the staged note lacks instead of labelling the whole note with it', async () => {
+	const vault = createMemoryVault();
+	const staging = new ChangeStagingManager();
+	const overlay = new StagedVaultOverlay(vault, staging);
+	staging.startTurn();
+	staging.stage({ type: 'create', path: 'Plan.md', content: '# Plan\n\n## Goals\n- v1\n' });
+
+	const missing = await overlay.readEffectiveNote({ path: 'Plan.md', heading: 'Risks' });
+	assert.equal(missing.headingNotFound, true);
+	assert.equal(missing.heading, undefined);
+	assert.equal(missing.content, '# Plan\n\n## Goals\n- v1\n');
+
+	const found = await overlay.readEffectiveNote({ path: 'Plan.md', heading: 'Goals' });
+	assert.equal(found.heading, 'Goals');
+	assert.equal(found.headingNotFound, undefined);
+});

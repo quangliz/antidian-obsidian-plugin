@@ -25,6 +25,12 @@ export interface MutationReviewOptions {
 	/** Keep stale-base checks accurate after a file is changed mid-turn. */
 	recordReadMtime?: (path: string, mtime: number) => void;
 	/**
+	 * When the model last read a file in this session, by its resolved path.
+	 * Fills in the base of a change whose tool spelled the path differently
+	 * ("Foo" for "Projects/Foo.md"), and with it `edit_note` needs a read first.
+	 */
+	getReadMtime?: (path: string) => number | undefined;
+	/**
 	 * Ask mode: receives the final output (applied / rejected / failed) once the
 	 * user decides. `review` has already returned a pending output by then.
 	 */
@@ -46,7 +52,7 @@ export interface MutationGateDeps {
 	validator: ChangeSetValidator;
 	diffGenerator: ChangeSetDiffGenerator;
 	applicator: ChangeSetApplicator;
-	vault: Pick<VaultService, 'readNote' | 'normalizePath'>;
+	vault: Pick<VaultService, 'readNote' | 'normalizePath' | 'resolveFilePath'>;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -88,13 +94,31 @@ export class MutationGate {
 		const operation = this.deps.staging.removeOperation(changeSetId, operationId);
 		if (!operation) return output;
 
-		const path = this.deps.vault.normalizePath(operation.path);
+		// The file the change hits, however the model spelled its path.
+		const existing = this.deps.vault.resolveFilePath?.(operation.path) ?? null;
+		const path = existing ?? this.deps.vault.normalizePath(operation.path);
 		if (this.awaiting.has(path)) {
 			return {
 				staged: false,
 				applied: false,
 				error: `"${path}" has an earlier change waiting for the user's decision; this change was discarded. Don't edit this file again until that change is decided.`,
 			};
+		}
+
+		if (opts.getReadMtime && operation.type !== 'create') {
+			if (operation.baseMtime === undefined) {
+				const readMtime = opts.getReadMtime(path);
+				if (readMtime !== undefined) operation.baseMtime = readMtime;
+			}
+			// A whole-file rewrite needs a read to compare against, or it would
+			// silently replace whatever the user wrote since the model last saw it.
+			if (operation.type === 'edit' && operation.baseMtime === undefined && existing) {
+				return {
+					staged: false,
+					applied: false,
+					error: `Read "${path}" with read_note before replacing it with edit_note: it may have changed since you last saw it. Prefer replace_block or patch_note for partial edits.`,
+				};
+			}
 		}
 
 		const single: ChangeSet = {
@@ -231,7 +255,7 @@ export class MutationGate {
 		// The file changed: refresh its read mtime so later edits aren't flagged stale.
 		const { path } = single.operations[0]!;
 		const after = await this.deps.vault.readNote({ path }).catch(() => null);
-		if (after?.mtime !== undefined) opts.recordReadMtime?.(path, after.mtime);
+		if (after?.mtime !== undefined) opts.recordReadMtime?.(after.path, after.mtime);
 
 		return {
 			staged: false,

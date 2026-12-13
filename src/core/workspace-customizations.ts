@@ -19,6 +19,30 @@ export const ROOT_EXECUTABLE_FILES = ['hooks.json', 'plugins.json', 'mcp_config.
 /** Files in a `plugins/<name>/` folder that run commands. */
 export const PLUGIN_EXECUTABLE_FILES = ['hooks.json', 'mcp_config.json', 'mcp.json'] as const;
 
+/**
+ * Whether a vault path names a file `agy` runs code from: a hook, plugin, or
+ * MCP file at a customization root, or anything in its `plugins/` folder. The
+ * agent must not write these: what it wrote would run on the user's computer
+ * once the user trusts the vault's hooks again. Case is ignored, since
+ * `.Agents/hooks.json` is the same file on a case-insensitive file system.
+ */
+export function isExecutableCustomizationPath(path: string): boolean {
+	const segments = path
+		.trim()
+		.replace(/\\/g, '/')
+		.split('/')
+		.filter((s) => s.length > 0 && s !== '.')
+		.map((s) => s.toLowerCase());
+	const [root, second] = segments;
+	if (!root || !second || !(CUSTOMIZATION_ROOTS as readonly string[]).includes(root)) {
+		return false;
+	}
+	if (segments.length === 2) {
+		return (ROOT_EXECUTABLE_FILES as readonly string[]).includes(second);
+	}
+	return second === 'plugins';
+}
+
 /** Read-only access to vault-relative paths, implemented by the Obsidian adapter. */
 export interface CustomizationReader {
 	exists(path: string): Promise<boolean>;

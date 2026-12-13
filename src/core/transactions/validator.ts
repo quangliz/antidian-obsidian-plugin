@@ -5,6 +5,7 @@ import type {
 } from '../types/changes';
 import type { VaultInspectionService, VaultService } from '../types/vault';
 import { binaryMimeForPath } from '../files';
+import { isExecutableCustomizationPath } from '../workspace-customizations';
 import { applyOperationToContent } from './overlay';
 
 type ValidatorVault = VaultInspectionService &
@@ -67,6 +68,12 @@ export class ChangeSetValidator {
 			}
 
 			const normPath = this.inspector.normalizePath(op.path);
+
+			// The agent never writes, moves, or deletes the files agy runs commands from.
+			if (isExecutableCustomizationPath(op.path) || isExecutableCustomizationPath(normPath)) {
+				errors.push({ operationIndex: i, ...protectedPathError(normPath) });
+				continue;
+			}
 
 			// 2. Duplicate create check
 			if (op.type === 'create') {
@@ -204,6 +211,9 @@ export class ChangeSetValidator {
 			};
 		}
 		const newNorm = this.inspector.normalizePath(newPath);
+		if (isExecutableCustomizationPath(newPath) || isExecutableCustomizationPath(newNorm)) {
+			return protectedPathError(newNorm);
+		}
 		if (newNorm === normPath) {
 			return {
 				path: normPath,
@@ -227,4 +237,12 @@ export class ChangeSetValidator {
 		}
 		return null;
 	}
+}
+
+function protectedPathError(path: string): Omit<ValidationError, 'operationIndex'> {
+	return {
+		path,
+		code: 'protected_path',
+		message: `"${path}" is a hook, plugin, or MCP file the Antigravity CLI runs commands from; the agent cannot write, move, or delete it. Ask the user to edit it themselves.`,
+	};
 }

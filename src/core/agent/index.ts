@@ -123,6 +123,12 @@ export class Agent {
 	private mutationGate?: MutationGate;
 	private contextCompiler: ContextCompiler;
 	private activeTurnController: AbortController | null = null;
+	/**
+	 * When the model last read each file in this session, by the path the read
+	 * resolved to. Kept across turns, so an edit based on an earlier turn's read
+	 * is still checked against changes the user made since.
+	 */
+	private readMtimes = new Map<string, number>();
 
 	constructor(options: AgentOptions) {
 		this.provider = options.provider;
@@ -158,6 +164,7 @@ export class Agent {
 	async resetSession(): Promise<void> {
 		this.cancel();
 		this.contextCompiler.reset();
+		this.readMtimes.clear();
 		await this.provider.resetSession();
 		this.mutationGate?.forgetDecisions();
 	}
@@ -172,6 +179,7 @@ export class Agent {
 	async forkSession(turns: ForkedTurn[], options: { whole?: boolean } = {}): Promise<boolean> {
 		this.cancel();
 		this.mutationGate?.forgetDecisions();
+		this.readMtimes.clear();
 		// The fork has the same history, so what the compiler already sent still holds.
 		if (options.whole && (await this.provider.forkCurrentSession())) return true;
 		await this.provider.resetSession();
@@ -191,6 +199,7 @@ export class Agent {
 		this.cancel();
 		const replayed = await this.provider.loadSession(sessionId);
 		this.mutationGate?.forgetDecisions();
+		this.readMtimes.clear();
 		this.contextCompiler.reset();
 		const messages = replayed
 			.map((m) =>
@@ -220,7 +229,7 @@ export class Agent {
 		requestPermission?: ToolPermissionHandler,
 	): Promise<AgentRunResult> {
 		const rawContextUsed: ContextReference[] = [];
-		const readMtimes: Map<string, number> = new Map();
+		const readMtimes = this.readMtimes;
 		const activeTurnChangeSet = this.stagingManager?.startTurn();
 
 		const turnController = new AbortController();
@@ -293,6 +302,7 @@ export class Agent {
 									mode: permissionMode === 'auto' ? 'auto' : 'ask',
 									requestApproval,
 									recordReadMtime: (path, mtime) => readMtimes.set(path, mtime),
+									getReadMtime: (path) => readMtimes.get(path),
 									// The tool already returned a pending result; update its row.
 									onDecided: (callId, toolOutput) =>
 										onStep?.({ type: 'tool_end', toolName: call.toolName, toolOutput, callId }),

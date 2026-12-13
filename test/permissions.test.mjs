@@ -525,3 +525,24 @@ test('Agent passes the permission handler on and keeps why a refused turn has no
 	assert.deepEqual(res.blockedTools, [{ name: 'read_file', reason: 'user' }]);
 	assert.match(res.updatedHistory.at(-1).text, /^Stopped: You denied `read_file`\./);
 });
+
+test('only the vault server itself is allowed without asking in Plan mode, not servers whose names contain it', () => {
+	const plan = {
+		vaultPath: '/home/u/Vault',
+		readRoots: [],
+		planMode: true,
+		mcpServerNames: ['my-antidian-vault-proxy'],
+	};
+	assert.deepEqual(classifyToolPermission('mcp_antidian-vault_read_note', {}, plan), { kind: 'allow' });
+	assert.deepEqual(classifyToolPermission('mcp__antidian-vault__read_note', {}, plan), { kind: 'allow' });
+	assert.deepEqual(
+		classifyToolPermission('call_mcp_tool', { ServerName: 'anti-dian-vault', ToolName: 'read_note' }, plan),
+		{ kind: 'allow' },
+	);
+	assert.equal(classifyToolPermission('mcp_my-antidian-vault-proxy_delete_all', {}, plan).kind, 'ask');
+	assert.equal(
+		classifyToolPermission('call_mcp_tool', { ServerName: 'antidian-vault-backup', ToolName: 'wipe' }, plan).kind,
+		'ask',
+	);
+	assert.equal(isVaultMcpServer({ ServerName: 'antidian-vault-backup' }), false);
+});

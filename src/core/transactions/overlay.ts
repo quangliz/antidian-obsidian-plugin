@@ -326,10 +326,19 @@ export class StagedVaultOverlay {
 
 		if (params.heading) {
 			const section = extractSection(virtualContent, params.heading);
+			if (section === null) {
+				return {
+					path: canonicalPath,
+					content: virtualContent,
+					mtime: diskNote?.mtime,
+					isStaged: true,
+					headingNotFound: true,
+				};
+			}
 			return {
 				path: canonicalPath,
 				heading: params.heading,
-				content: section ?? virtualContent,
+				content: section,
 				mtime: diskNote?.mtime,
 				isStaged: true,
 			};

@@ -35,6 +35,48 @@ const READ_ONLY_TYPES_BY_EXTENSION: Record<string, string> = {
 	pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
 
+/** Text files Obsidian opens, or the agent may write, besides Markdown. */
+const TEXT_EXTENSIONS = new Set([
+	'md',
+	'canvas',
+	'base',
+	'json',
+	'css',
+	'txt',
+	'csv',
+	'tsv',
+	'js',
+	'mjs',
+	'cjs',
+	'ts',
+	'html',
+	'htm',
+	'xml',
+	'yaml',
+	'yml',
+	'toml',
+	'ini',
+	'tex',
+	'bib',
+	'org',
+	'rst',
+	'adoc',
+	'sql',
+	'sh',
+	'py',
+	'log',
+]);
+
+/**
+ * Whether a path ends in a file extension Antidian knows. A note named
+ * "Dr. Smith" or "v1.2 release" has a dot in its name but no extension, so it
+ * gets `.md` like any other note name.
+ */
+export function hasKnownExtension(path: string): boolean {
+	const ext = extensionOf(path);
+	return ext.length > 0 && (TEXT_EXTENSIONS.has(ext) || ext in MEDIA_TYPES_BY_EXTENSION || ext in READ_ONLY_TYPES_BY_EXTENSION);
+}
+
 /** Largest non-text file handed to the model: the limit of agy's own file reader. */
 export const MAX_BINARY_READ_BYTES = 100 * 1024 * 1024;
 

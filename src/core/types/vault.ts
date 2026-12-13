@@ -13,6 +13,8 @@ export interface SearchResult {
 	snippet: string;
 	score: number;
 	matchType: SearchMatchType;
+	/** How many places in the file matched, when more than one did. */
+	matches?: number;
 }
 
 export interface SearchNotesParams {
@@ -31,6 +33,8 @@ export interface NoteContent {
 	content: string;
 	mtime?: number;
 	isStaged?: boolean;
+	/** The requested heading is not in the note: `content` is the whole note. */
+	headingNotFound?: boolean;
 }
 
 /** A non-text vault file (image, PDF, audio, video, Office document). */
@@ -290,6 +294,12 @@ export interface VaultInspectionService {
 	fileExists(path: string): Promise<boolean>;
 	getFileMtime(path: string): Promise<number | null>;
 	headingExists(path: string, heading: string): Promise<boolean>;
+	/**
+	 * The vault path of the existing file a write to `path` changes (`path` may
+	 * be a link such as "Foo"), or null when there is none. Without it, paths are
+	 * only normalized.
+	 */
+	resolveFilePath?(path: string): string | null;
 }
 
 export interface VaultMutationService {

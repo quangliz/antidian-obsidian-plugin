@@ -5,7 +5,7 @@ import {
 	normalizePath as obsNormalizePath,
 	parseLinktext,
 } from 'obsidian';
-import {
+import type {
 	VaultService,
 	SearchNotesParams,
 	ReadNoteParams,
@@ -24,7 +24,7 @@ import {
 	VaultOverviewParams,
 	VaultOverviewResult,
 } from '../../core/types/vault';
-import {
+import type {
 	AppliedChangeSet,
 	AppliedOperation,
 	ChangeSet,
@@ -35,8 +35,10 @@ import {
 	MutationService,
 	RollbackResult,
 } from '../../core/types/changes';
-import { MAX_BINARY_READ_BYTES, binaryMimeForPath } from '../../core/files';
+import { MAX_BINARY_READ_BYTES, binaryMimeForPath, hasKnownExtension } from '../../core/files';
 import { applyOperationToContent } from '../../core/transactions/overlay';
+import { applySectionPatch } from '../../core/transactions/markdown';
+import { rankSearchResults } from '../../core/search';
 import {
 	filteredProperties,
 	isEmptyNoteFilter,
@@ -77,13 +79,18 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 	}
 
 	normalizePath(rawPath: string): string {
-		let p = rawPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
-		// Only default to .md when there is no file extension at all
-		const basename = p.split('/').pop() || '';
-		if (!basename.includes('.')) {
-			p += '.md';
+		const p = obsNormalizePath(rawPath.trim().replace(/\\/g, '/').replace(/^\/+/, ''));
+		// A file already at that exact path keeps it, whatever its extension.
+		// Otherwise a name only has an extension if it is a known one:
+		// "Dr. Smith" and "v1.2 release" are note names, not files of type " smith".
+		if (hasKnownExtension(p) || this.app.vault.getAbstractFileByPath(p) instanceof TFile) {
+			return p;
 		}
-		return obsNormalizePath(p);
+		return obsNormalizePath(`${p}.md`);
+	}
+
+	resolveFilePath(path: string): string | null {
+		return this.resolveFile(path)?.path ?? null;
 	}
 
 	isPathWithinVault(rawPath: string): boolean {
@@ -91,7 +98,6 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		if (
 			!p ||
 			p.includes('\0') ||
-			p.includes('..') ||
 			p.startsWith('/') ||
 			p.includes('://') ||
 			/^[A-Za-z]:/.test(p)
@@ -103,6 +109,8 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			.toLowerCase();
 		const segments = p.split('/').filter(Boolean);
 		for (const seg of segments) {
+			// A ".." segment climbs out of the folder; "So... what.md" is a fine name.
+			if (seg.trim() === '..') return false;
 			const lower = seg.toLowerCase();
 			if (lower === configDirLower || lower === '.git') {
 				return false;
@@ -339,8 +347,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			}
 		}
 
-		allResults.sort((a, b) => b.score - a.score);
-		return allResults.slice(0, limit);
+		return rankSearchResults(allResults, limit);
 	}
 
 	async readNote(params: ReadNoteParams): Promise<NoteContent | null> {
@@ -403,11 +410,12 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			}
 		}
 
+		// Not the section asked for: say so, so the whole note is not taken for it.
 		return {
 			path: file.path,
-			heading: params.heading,
 			content,
 			mtime,
+			headingNotFound: true,
 		};
 	}
 
@@ -837,55 +845,14 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		heading: string,
 		newContent: string,
 	): Promise<void> {
-		const norm = this.normalizePath(path);
-		let file = this.app.vault.getAbstractFileByPath(norm);
-		if (!(file instanceof TFile)) {
-			file = this.metadataAdapter.getFirstLinkpathDest(path, '');
-		}
-		if (!(file instanceof TFile)) {
+		const file = this.resolveFile(path);
+		if (!file) {
 			throw new Error(`File not found in vault: ${path}`);
 		}
-
+		// The same text transform as validation and the diff the user approved,
+		// not the metadata cache, whose heading offsets can lag behind the file.
 		const fullContent = await this.app.vault.read(file);
-		const cache = this.metadataAdapter.getFileCache(file);
-		const cleanTarget = heading.trim().toLowerCase().replace(/^#+\s*/, '');
-
-		const targetItem = cache?.headings?.find(
-			(h) => h.heading.trim().toLowerCase() === cleanTarget,
-		);
-
-		if (targetItem && cache?.headings) {
-			const startOffset = targetItem.position.start.offset;
-			const currentLevel = targetItem.level;
-			let endOffset = fullContent.length;
-
-			const targetIdx = cache.headings.indexOf(targetItem);
-			for (let j = targetIdx + 1; j < cache.headings.length; j++) {
-				const nextItem = cache.headings[j];
-				if (nextItem && nextItem.level <= currentLevel) {
-					endOffset = nextItem.position.start.offset;
-					break;
-				}
-			}
-
-			let replacement = newContent;
-			if (!newContent.trim().startsWith('#')) {
-				const hashes = '#'.repeat(targetItem.level);
-				replacement = `${hashes} ${targetItem.heading}\n\n${newContent.trim()}\n\n`;
-			} else {
-				replacement = `${newContent.trim()}\n\n`;
-			}
-
-			const updated =
-				fullContent.slice(0, startOffset) +
-				replacement +
-				fullContent.slice(endOffset).trimStart();
-
-			await this.app.vault.modify(file, updated);
-		} else {
-			const toAppend = `\n\n## ${heading}\n\n${newContent.trim()}\n`;
-			await this.app.vault.append(file, toAppend);
-		}
+		await this.app.vault.modify(file, applySectionPatch(fullContent, heading, newContent));
 	}
 
 	private findHeadingForOffset(
@@ -922,18 +889,6 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 					appliedAt: Date.now(),
 					previousContent: undefined,
 				});
-			} else if (op.type === 'patch-section') {
-				const existing = await this.readNote({
-					path: op.path,
-					heading: op.heading,
-				});
-				previousContent = existing?.content;
-				await this.patchSection(op.path, op.heading, op.content);
-				appliedOps.push({
-					operation: op,
-					appliedAt: Date.now(),
-					previousContent,
-				});
 			} else if (op.type === 'edit') {
 				const norm = this.normalizePath(op.path);
 				let file = this.app.vault.getAbstractFileByPath(norm);
@@ -952,6 +907,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 					previousContent,
 				});
 			} else if (
+				op.type === 'patch-section' ||
 				op.type === 'replace-block' ||
 				op.type === 'append' ||
 				op.type === 'update-frontmatter'

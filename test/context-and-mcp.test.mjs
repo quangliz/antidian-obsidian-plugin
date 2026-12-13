@@ -361,3 +361,32 @@ test('Agent.cancel aborts active turn, forwards cancel to provider, and preserve
 	);
 	assert.equal(result.updatedHistory[result.updatedHistory.length - 1]?.text, 'Partial answer');
 });
+
+test('Agent keeps read times across turns of a session, so a later edit is still checked for changes', async () => {
+	let turnContext;
+	const turns = [];
+	const fakeProvider = {
+		getMcpToolServer: () => ({
+			setTurnContext(ctx) {
+				turnContext = ctx;
+			},
+			clearTurnContext() {},
+		}),
+		cancel() {},
+		async resetSession() {},
+		async runTurn() {
+			turns.push(turnContext);
+			return { answer: 'ok', stopReason: 'end_turn' };
+		},
+	};
+	const agent = new Agent({ provider: fakeProvider });
+
+	await agent.run('read it');
+	turns[0].recordReadMtime('Note.md', 1000);
+	await agent.run('now rewrite it');
+	assert.equal(turns[1].getReadMtime('Note.md'), 1000);
+
+	await agent.resetSession();
+	await agent.run('new conversation');
+	assert.equal(turns[2].getReadMtime('Note.md'), undefined);
+});

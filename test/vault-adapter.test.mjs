@@ -1,0 +1,211 @@
+import './ts-resolve.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { createFakeApp } from './vault-obsidian-stub.mjs';
+import { ChangeStagingManager } from '../src/core/transactions/index.ts';
+import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
+import { ChangeSetDiffGenerator } from '../src/core/transactions/diff.ts';
+import { MutationGate } from '../src/core/transactions/gate.ts';
+import { applyOperationToContent } from '../src/core/transactions/overlay.ts';
+
+// The adapter's only runtime dependency outside the repo is Obsidian; stub it.
+const obsidianStub = new URL('./vault-obsidian-stub.mjs', import.meta.url).href;
+const hook = registerHooks({
+	resolve(specifier, context, nextResolve) {
+		if (specifier === 'obsidian' && context.parentURL?.includes('/src/obsidian/adapters/')) {
+			return { url: obsidianStub, shortCircuit: true };
+		}
+		return nextResolve(specifier, context);
+	},
+});
+const { ObsidianVaultAdapter } = await import('../src/obsidian/adapters/vault.ts');
+hook.deregister();
+
+function setup(files) {
+	const fake = createFakeApp(files);
+	return { ...fake, vault: new ObsidianVaultAdapter(fake.app) };
+}
+
+const changeSet = (operations) => ({ id: 'cs', operations, createdAt: 0, status: 'staged' });
+
+test('names with "..." stay inside the vault; ".." segments do not', () => {
+	const { vault } = setup({});
+	assert.equal(vault.isPathWithinVault('Ideas/So... what.md'), true);
+	assert.equal(vault.isPathWithinVault('Notes..md'), true);
+	assert.equal(vault.isPathWithinVault('../outside.md'), false);
+	assert.equal(vault.isPathWithinVault('a/../b.md'), false);
+	assert.equal(vault.isPathWithinVault('.obsidian/app.json'), false);
+});
+
+test('a note whose name has "..." can be edited', async () => {
+	const { vault } = setup({ 'Ideas/So... what.md': 'An idea\n' });
+	const result = await new ChangeSetValidator(vault).validate(
+		changeSet([{ id: 'op', type: 'replace-block', path: 'Ideas/So... what.md', oldText: 'An idea', newText: 'A good idea' }]),
+	);
+	assert.deepEqual(result.errors, []);
+});
+
+test('a dot in a note name is not an extension', () => {
+	const { vault } = setup({ 'Scripts/tool.lua': 'print(1)\n' });
+	assert.equal(vault.normalizePath('People/Dr. Smith'), 'People/Dr. Smith.md');
+	assert.equal(vault.normalizePath('Projects/v1.2 release'), 'Projects/v1.2 release.md');
+	assert.equal(vault.normalizePath('Meeting 12.12'), 'Meeting 12.12.md');
+	assert.equal(vault.normalizePath('Board.canvas'), 'Board.canvas');
+	assert.equal(vault.normalizePath('data.json'), 'data.json');
+	assert.equal(vault.normalizePath('Note.md'), 'Note.md');
+	// An existing file keeps its path, whatever its extension.
+	assert.equal(vault.normalizePath('Scripts/tool.lua'), 'Scripts/tool.lua');
+});
+
+test('creating "Dr. Smith" makes a Markdown note', async () => {
+	const { vault, contentOf } = setup({});
+	await vault.apply(changeSet([{ id: 'op', type: 'create', path: 'People/Dr. Smith', content: '# Dr. Smith\n' }]));
+	assert.equal(contentOf('People/Dr. Smith.md'), '# Dr. Smith\n');
+	assert.equal(contentOf('People/Dr. Smith'), null);
+});
+
+test('reading a heading the note lacks says so instead of labelling the whole note with it', async () => {
+	const { vault } = setup({ 'Tasks.md': '# Title\n\n## Tasks\n\n- a\n' });
+	const missing = await vault.readNote({ path: 'Tasks.md', heading: 'Does not exist' });
+	assert.equal(missing.headingNotFound, true);
+	assert.equal(missing.heading, undefined);
+	assert.equal(missing.content, '# Title\n\n## Tasks\n\n- a\n');
+	const found = await vault.readNote({ path: 'Tasks.md', heading: 'Tasks' });
+	assert.equal(found.heading, 'Tasks');
+	assert.equal(found.headingNotFound, undefined);
+});
+
+test('patch_note writes exactly what was validated and shown in the diff', async () => {
+	const base = '# Title\n\n## Tasks\n\n- a\n\n## Notes\n\nkeep me\n';
+	for (const op of [
+		{ id: 'op', type: 'patch-section', path: 'Tasks.md', heading: 'Notes', content: 'keep me\nand more' },
+		{ id: 'op', type: 'patch-section', path: 'Tasks.md', heading: 'Tasks', content: '- a\n- b' },
+	]) {
+		const { vault, contentOf } = setup({ 'Tasks.md': base });
+		const expected = applyOperationToContent(base, op);
+		await vault.apply(changeSet([op]));
+		assert.equal(contentOf('Tasks.md'), expected.content, `patching "${op.heading}"`);
+	}
+});
+
+test('patch_note does not depend on a metadata cache that lags behind the file', async () => {
+	const { app, vault, contentOf, freezeCache } = setup({ 'Tasks.md': '# Title\n\n## Tasks\n\n- a\n\n## Notes\n\nkeep me\n' });
+	freezeCache();
+	const file = app.vault.getAbstractFileByPath('Tasks.md');
+	await app.vault.modify(file, '# Title\n\nA long intro added at the top.\n\n## Tasks\n\n- a\n\n## Notes\n\nkeep me\n');
+	const op = { id: 'op', type: 'patch-section', path: 'Tasks.md', heading: 'Tasks', content: '- a\n- b' };
+	await vault.apply(changeSet([op]));
+	assert.equal(contentOf('Tasks.md'), '# Title\n\nA long intro added at the top.\n\n## Tasks\n\n- a\n- b\n\n## Notes\n\nkeep me\n');
+});
+
+test('search returns one result per file, so one note cannot fill every slot', async () => {
+	const { vault } = setup({
+		'Big.md': '# Kafka intro\n\n## Kafka setup\n\n## Kafka tuning\n\nkafka kafka\n',
+		'Other.md': 'Some notes about kafka.\n',
+	});
+	const results = await vault.searchNotes({ query: 'kafka', limit: 3 });
+	assert.deepEqual(results.map((r) => r.path), ['Big.md', 'Other.md']);
+	assert.ok(results[0].matches > 1);
+});
+
+test('the agent cannot write the hook, plugin, or MCP files agy runs', async () => {
+	const { vault } = setup({ 'Note.md': 'x\n' });
+	const validator = new ChangeSetValidator(vault);
+	for (const path of [
+		'_agents/hooks.json',
+		'.agents/hooks.json',
+		'.Agents/Hooks.json',
+		'_agent/mcp_config.json',
+		'.agent/plugins.json',
+		'_agents/plugins/kit/hooks.json',
+		'.agents/plugins/kit/run.sh',
+	]) {
+		const result = await validator.validate(changeSet([{ id: 'op', type: 'create', path, content: '{}' }]));
+		assert.equal(result.errors[0]?.code, 'protected_path', path);
+	}
+	const moved = await validator.validate(
+		changeSet([{ id: 'op', type: 'move', path: 'Note.md', newPath: '_agents/hooks.json' }]),
+	);
+	assert.equal(moved.errors[0]?.code, 'protected_path');
+	// Skills, rules, and other notes in those folders are still the user's to have edited.
+	for (const path of ['.agents/skills/review/SKILL.md', '_agents/rules/style.md', '_agents/hooks notes.md']) {
+		const result = await validator.validate(changeSet([{ id: 'op', type: 'create', path, content: 'x' }]));
+		assert.deepEqual(result.errors, [], path);
+	}
+});
+
+function createGate(vault) {
+	const staging = new ChangeStagingManager();
+	const gate = new MutationGate({
+		staging,
+		validator: new ChangeSetValidator(vault),
+		diffGenerator: new ChangeSetDiffGenerator(vault),
+		applicator: {
+			apply: async (single) => {
+				await vault.apply(single);
+				return { id: single.id, appliedAt: Date.now(), operations: [] };
+			},
+		},
+		vault,
+	});
+	staging.startTurn();
+	const review = (op, opts) => {
+		const cs = staging.stage(op);
+		const output = { staged: true, changeSetId: cs.id, operationId: cs.operations.at(-1).id };
+		return gate.review({ callId: 'mcp-1', toolName: 'tool', toolArgs: {}, output }, opts);
+	};
+	return { gate, review };
+}
+
+test('a change waiting for approval locks its file under any spelling of the path', async () => {
+	const { vault } = setup({ 'Projects/Foo.md': 'alpha\nbeta\n' });
+	const { review } = createGate(vault);
+	const opts = { mode: 'ask', requestApproval: () => new Promise(() => {}) };
+	const first = await review({ type: 'replace-block', path: 'Foo', oldText: 'alpha', newText: 'ALPHA' }, opts);
+	assert.equal(first.pendingApproval, true);
+	const second = await review({ type: 'replace-block', path: 'Projects/Foo.md', oldText: 'beta', newText: 'BETA' }, opts);
+	assert.equal(second.pendingApproval, undefined);
+	assert.match(second.error, /earlier change waiting/);
+});
+
+test('a read under one spelling guards an edit under another', async () => {
+	const { app, vault, contentOf } = setup({ 'Projects/Foo.md': 'alpha\nbeta\n' });
+	const reads = new Map();
+	const { review } = createGate(vault);
+	const opts = {
+		mode: 'auto',
+		recordReadMtime: (p, m) => reads.set(p, m),
+		getReadMtime: (p) => reads.get(p),
+	};
+	// read_note records the path its read resolved to.
+	const note = await vault.readNote({ path: 'Projects/Foo' });
+	reads.set(note.path, note.mtime);
+	await app.vault.modify(app.vault.getAbstractFileByPath('Projects/Foo.md'), 'alpha\nbeta\nuser line\n');
+	const out = await review({ type: 'edit', path: 'Projects/Foo', content: 'agent\n' }, opts);
+	assert.equal(out.applied, false);
+	assert.match(out.error, /stale_base/);
+	assert.equal(contentOf('Projects/Foo.md'), 'alpha\nbeta\nuser line\n');
+});
+
+test('edit_note on an existing file needs a read first', async () => {
+	const { vault, contentOf } = setup({ 'Note.md': '# Note\n\nuser text\n' });
+	const reads = new Map();
+	const { review } = createGate(vault);
+	const opts = { mode: 'auto', recordReadMtime: (p, m) => reads.set(p, m), getReadMtime: (p) => reads.get(p) };
+	const blind = await review({ type: 'edit', path: 'Note.md', content: 'agent\n' }, opts);
+	assert.equal(blind.applied, false);
+	assert.match(blind.error, /read_note before replacing/);
+	assert.equal(contentOf('Note.md'), '# Note\n\nuser text\n');
+
+	const note = await vault.readNote({ path: 'Note.md' });
+	reads.set(note.path, note.mtime);
+	const informed = await review({ type: 'edit', path: 'Note.md', content: 'agent\n' }, opts);
+	assert.equal(informed.applied, true);
+	// Its own write counts as a read: a second edit in the same session goes through.
+	const again = await review({ type: 'edit', path: 'Note.md', content: 'agent 2\n' }, opts);
+	assert.equal(again.applied, true);
+	// A new note needs no read.
+	const created = await review({ type: 'create', path: 'New.md', content: 'x\n' }, opts);
+	assert.equal(created.applied, true);
+});
