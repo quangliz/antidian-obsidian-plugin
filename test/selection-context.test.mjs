@@ -2,7 +2,8 @@ import './ts-resolve.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	buildCanvasSelection, canvasSelectionKey, countSelectionLines, formatSelectionPillLabel,
+	buildCanvasSelection, buildExcalidrawSelection, canvasSelectionKey, countSelectionLines,
+	excalidrawSelectionKey, formatExcalidrawSelectionPillLabel, formatSelectionPillLabel,
 	resolveNextEditorSelection, resolveVisibleSelections,
 } from '../src/core/context/selection.ts';
 import { ContextCompiler } from '../src/core/context/compiler.ts';
@@ -90,4 +91,59 @@ test('queued selection approval follows the most recent queue click, including e
 	const result = queue.take();
 	assert.equal(result.text, 'First\n\nSecond');
 	assert.deepEqual(result.visibleSelections, {});
+});
+
+test('Excalidraw summaries format types/labels, skip deleted/duplicates, and cap element count', () => {
+	assert.equal(formatExcalidrawSelectionPillLabel(1), '1 element selected');
+	assert.equal(formatExcalidrawSelectionPillLabel(4), '4 elements selected');
+
+	const elements = [
+		{ id: 'r1', type: 'rectangle', text: 'Service\n  Box' },
+		{ id: 'f1', type: 'frame', name: 'Cluster A' },
+		{ id: 'a1', type: 'arrow' },
+		{ id: 'del', type: 'ellipse', text: 'Removed', isDeleted: true },
+		{ id: 'long', type: 'text', text: 'y'.repeat(200) },
+		{ id: 'r1', type: 'rectangle', text: 'duplicate' },
+		...Array.from({ length: 20 }, (_, n) => ({ id: `e-${n}`, type: 'rectangle' })),
+	];
+	const result = buildExcalidrawSelection('Drawings/arch.excalidraw.md', elements);
+	assert.equal(result.elementIds.length, 20);
+	assert.deepEqual(result.elementSummaries.slice(0, 4), [
+		'- r1 (rectangle): Service Box',
+		'- f1 (frame): Cluster A',
+		'- a1 (arrow)',
+		`- long (text): ${'y'.repeat(180)}…`,
+	]);
+	assert.equal(buildExcalidrawSelection('Drawings/arch.excalidraw.md', []), undefined);
+	assert.equal(
+		buildExcalidrawSelection('Drawings/arch.excalidraw.md', [{ id: 'del', isDeleted: true }]),
+		undefined,
+	);
+});
+
+test('resolveVisibleSelections and ContextCompiler track Excalidraw selections like Canvas', async () => {
+	const original = buildExcalidrawSelection('Drawings/arch.excalidraw.md', [
+		{ id: 'r1', type: 'rectangle', text: 'Original box' },
+	]);
+	const edited = buildExcalidrawSelection('Drawings/arch.excalidraw.md', [
+		{ id: 'r1', type: 'rectangle', text: 'Renamed box' },
+	]);
+	const visible = { excalidrawKey: excalidrawSelectionKey(original) };
+
+	assert.deepEqual(resolveVisibleSelections({ excalidrawSelection: original }, visible), {
+		excalidrawSelection: original,
+	});
+	assert.deepEqual(resolveVisibleSelections({ excalidrawSelection: original }, {}), {});
+	assert.deepEqual(resolveVisibleSelections({ excalidrawSelection: edited }, visible), {});
+
+	const compiler = new ContextCompiler();
+	const first = await compiler.compile('First', { excalidrawSelection: original });
+	assert.match(first.context, /Selected Excalidraw Elements in Drawings\/arch\.excalidraw\.md \(1\):\n- r1 \(rectangle\): Original box/);
+	assert.equal(first.contextRefs[0].reason, 'Excalidraw selection');
+	assert.equal((await compiler.compile('Again', { excalidrawSelection: original })).context, undefined);
+	const changed = await compiler.compile('Edited', { excalidrawSelection: edited });
+	assert.match(changed.context, /Renamed box/);
+	assert.doesNotMatch(changed.context, /Original box/);
+	await compiler.compile('Switch away', { activeFile: 'Notes/a.md' });
+	assert.match((await compiler.compile('Back', { excalidrawSelection: edited })).context, /Renamed box/);
 });

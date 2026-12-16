@@ -123,3 +123,90 @@ test('workspace switches Canvas to Markdown without carrying old cards and clean
 	assert.equal(events.count(), 0);
 	assert.deepEqual(adapter.getActiveContext(), {});
 });
+
+test('workspace tracks Excalidraw element selections, enriches bound labels, and clears on switch', () => {
+	const main = makeDocument();
+	const events = eventTarget();
+	const root = {};
+	let selectedElementIds = { 'rect-1': true, 'frame-1': true };
+	let labelText = 'API Gateway';
+	const excalidrawLeaf = {
+		getRoot: () => root,
+		view: Object.assign(new FileView(), {
+			getViewType: () => 'excalidraw',
+			containerEl: { ownerDocument: main.doc, isConnected: true },
+			file: { path: 'Drawings/arch.excalidraw.md' },
+			excalidrawAPI: {
+				getAppState: () => ({ selectedElementIds }),
+				getSceneElements: () => [
+					{ id: 'rect-1', type: 'rectangle', isDeleted: false },
+					{ id: 'text-1', type: 'text', containerId: 'rect-1', text: labelText, isDeleted: false },
+					{ id: 'frame-1', type: 'frame', name: 'Backend', isDeleted: false },
+					{ id: 'deleted-1', type: 'ellipse', isDeleted: true },
+				],
+			},
+		}),
+	};
+	const markdown = new MarkdownView();
+	Object.assign(markdown, {
+		getMode: () => 'source',
+		getViewType: () => 'markdown',
+		containerEl: { ownerDocument: main.doc, isConnected: true },
+		file: { path: 'Notes/spec.md' },
+		editor: { getSelection: () => '', getCursor: () => ({ line: 0, ch: 0 }) },
+	});
+	const noteLeaf = { getRoot: () => root, view: markdown };
+	const sidebar = {
+		getRoot: () => root,
+		view: { getViewType: () => 'antidian-sidebar' },
+	};
+	let current = excalidrawLeaf;
+	const workspace = {
+		containerEl: { ownerDocument: main.doc },
+		rootSplit: root,
+		on: events.on,
+		offref: (ref) => events.off(...ref),
+		getMostRecentLeaf: () => current,
+		iterateAllLeaves: (cb) => [excalidrawLeaf, noteLeaf].forEach(cb),
+	};
+	const adapter = new ObsidianWorkspaceAdapter({ workspace });
+	const observed = [];
+	const unsubscribe = adapter.onContextChange((context) => observed.push(context));
+	try {
+		assert.equal(observed.at(-1).activeFile, 'Drawings/arch.excalidraw.md');
+		assert.deepEqual(observed.at(-1).excalidrawSelection, {
+			filePath: 'Drawings/arch.excalidraw.md',
+			elementIds: ['rect-1', 'frame-1'],
+			elementSummaries: [
+				'- rect-1 (rectangle): API Gateway',
+				'- frame-1 (frame): Backend',
+			],
+		});
+		assert.equal(main.win.timers.size, 1);
+
+		// Polling detects updated bound label text
+		labelText = 'Edge Proxy';
+		for (const tick of main.win.timers.values()) tick();
+		assert.match(observed.at(-1).excalidrawSelection.elementSummaries[0], /Edge Proxy/);
+
+		// Focusing sidebar keeps the Excalidraw selection
+		events.emit('active-leaf-change', sidebar);
+		assert.equal(observed.at(-1).excalidrawSelection.filePath, 'Drawings/arch.excalidraw.md');
+
+		// Clearing selection on the board removes the selection pill
+		selectedElementIds = {};
+		for (const tick of main.win.timers.values()) tick();
+		assert.equal(observed.at(-1).excalidrawSelection, undefined);
+
+		// Switching to Markdown stops the selection polling timer
+		current = noteLeaf;
+		events.emit('active-leaf-change', current);
+		assert.equal(observed.at(-1).excalidrawSelection, undefined);
+		assert.equal(main.win.timers.size, 0);
+	} finally {
+		unsubscribe();
+		adapter.destroy();
+	}
+	assert.equal(main.doc.count(), 0);
+	assert.equal(events.count(), 0);
+});

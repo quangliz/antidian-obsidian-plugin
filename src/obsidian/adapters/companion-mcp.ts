@@ -3,6 +3,7 @@ import { MCP_SERVER_NAME } from '../../core/legacy-names';
 import {
 	COMPANION_MCP_PLUGIN_SUFFIX,
 	normalizeCompanionMcpServer,
+	stoppedCompanionMcpServer,
 	type CompanionMcpServer,
 } from '../../core/types';
 
@@ -10,6 +11,8 @@ interface CompanionPluginInstance {
 	manifest?: {
 		id?: string;
 		name?: string;
+		description?: string;
+		version?: string;
 	};
 	getAntidianMcpServer?: () => unknown;
 }
@@ -21,7 +24,8 @@ interface ObsidianPluginManagerLike {
 
 /**
  * Discovers enabled Obsidian plugins whose ID ends with `-antidian` and expose
- * `getAntidianMcpServer()`, returning validated loopback HTTP MCP descriptors.
+ * `getAntidianMcpServer()`, returning validated loopback HTTP MCP descriptors
+ * (including stopped companion plugins so settings can surface their status).
  */
 export function discoverCompanionMcpServers(app: App): CompanionMcpServer[] {
 	const manager = (app as App & { plugins?: ObsidianPluginManagerLike }).plugins;
@@ -41,19 +45,29 @@ export function discoverCompanionMcpServers(app: App): CompanionMcpServer[] {
 
 		try {
 			const raw = instance.getAntidianMcpServer();
-			if (!raw) continue;
 			const pluginName = instance.manifest?.name ?? pluginId;
-			const normalized = normalizeCompanionMcpServer(
-				pluginId,
-				pluginName,
-				raw,
-				reservedNames,
-			);
+			const normalized =
+				raw === null || raw === undefined
+					? stoppedCompanionMcpServer(
+							pluginId,
+							pluginName,
+							{
+								description: instance.manifest?.description,
+								version: instance.manifest?.version,
+							},
+							reservedNames,
+						)
+					: normalizeCompanionMcpServer(
+							pluginId,
+							pluginName,
+							raw,
+							reservedNames,
+						);
 			if (!normalized) continue;
 			reservedNames.add(normalized.serverName);
 			discovered.push(normalized);
 		} catch {
-			// Skip companion plugins whose MCP endpoint is unavailable or throws.
+			// Skip companion plugins whose MCP endpoint throws unexpectedly.
 		}
 	}
 

@@ -1,4 +1,8 @@
-import type { ActiveContext, CanvasSelectionContext } from '../types/context';
+import type {
+	ActiveContext,
+	CanvasSelectionContext,
+	ExcalidrawSelectionContext,
+} from '../types/context';
 
 export interface CachedEditorSelection {
 	filePath?: string;
@@ -92,23 +96,79 @@ export function canvasSelectionKey(context?: CanvasSelectionContext): string | u
 		: undefined;
 }
 
+export interface ExcalidrawElementSnapshot {
+	id?: unknown;
+	type?: unknown;
+	text?: unknown;
+	name?: unknown;
+	isDeleted?: unknown;
+}
+
+const MAX_EXCALIDRAW_ELEMENTS = 20;
+const MAX_EXCALIDRAW_ELEMENT_SUMMARY_CHARS = 180;
+
+/** Formats the compact label displayed on the PromptBar Excalidraw selection pill. */
+export function formatExcalidrawSelectionPillLabel(count: number): string {
+	return count === 1 ? '1 element selected' : `${count} elements selected`;
+}
+
+/** Summarizes selected local Excalidraw elements, skipping deleted or duplicate entries. */
+export function buildExcalidrawSelection(
+	filePath: string,
+	elements: Iterable<ExcalidrawElementSnapshot>,
+): ExcalidrawSelectionContext | undefined {
+	const elementIds: string[] = [];
+	const elementSummaries: string[] = [];
+	for (const element of elements) {
+		if (elementIds.length >= MAX_EXCALIDRAW_ELEMENTS) break;
+		if (element.isDeleted === true) continue;
+		if (typeof element.id !== 'string' || !element.id || elementIds.includes(element.id)) continue;
+		const type = typeof element.type === 'string' && element.type.trim() ? element.type.trim() : '';
+		const rawLabel =
+			typeof element.text === 'string' && element.text.trim()
+				? element.text.replace(/\s+/g, ' ').trim()
+				: typeof element.name === 'string' && element.name.trim()
+					? element.name.replace(/\s+/g, ' ').trim()
+					: '';
+		const label =
+			rawLabel.length > MAX_EXCALIDRAW_ELEMENT_SUMMARY_CHARS
+				? `${rawLabel.slice(0, MAX_EXCALIDRAW_ELEMENT_SUMMARY_CHARS)}…`
+				: rawLabel;
+		const header = type ? `- ${element.id} (${type})` : `- ${element.id}`;
+		elementIds.push(element.id);
+		elementSummaries.push(label ? `${header}: ${label}` : header);
+	}
+	return filePath && elementIds.length ? { filePath, elementIds, elementSummaries } : undefined;
+}
+
+/** One identity for the adapter, composer and compiler, including the summaries actually sent. */
+export function excalidrawSelectionKey(context?: ExcalidrawSelectionContext): string | undefined {
+	return context?.elementIds.length
+		? JSON.stringify([context.filePath, context.elementIds, context.elementSummaries ?? []])
+		: undefined;
+}
+
 export interface VisibleSelectionContext {
 	editor?: { path?: string; text: string };
 	canvasKey?: string;
+	excalidrawKey?: string;
 }
 
 /** An automatic selection can be attached only if the composer displayed it and it is still current. */
 export function resolveVisibleSelections(
 	current: ActiveContext,
 	visible: VisibleSelectionContext,
-): Pick<ActiveContext, 'selection' | 'canvasSelection'> {
-	const result: Pick<ActiveContext, 'selection' | 'canvasSelection'> = {};
+): Pick<ActiveContext, 'selection' | 'canvasSelection' | 'excalidrawSelection'> {
+	const result: Pick<ActiveContext, 'selection' | 'canvasSelection' | 'excalidrawSelection'> = {};
 	if (visible.editor && visible.editor.path === current.activeFile &&
 		visible.editor.text === current.selection && current.selection?.trim()) {
 		result.selection = current.selection;
 	}
 	if (visible.canvasKey && visible.canvasKey === canvasSelectionKey(current.canvasSelection)) {
 		result.canvasSelection = current.canvasSelection;
+	}
+	if (visible.excalidrawKey && visible.excalidrawKey === excalidrawSelectionKey(current.excalidrawSelection)) {
+		result.excalidrawSelection = current.excalidrawSelection;
 	}
 	return result;
 }

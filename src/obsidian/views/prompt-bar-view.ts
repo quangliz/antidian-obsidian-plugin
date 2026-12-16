@@ -15,7 +15,13 @@ import {
 import type AntidianPlugin from '../../main';
 import { ActiveContext } from '../../core/types/context';
 import { PromptHistoryNavigator } from '../../core/context/prompt-history';
-import { canvasSelectionKey, formatSelectionPillLabel, type VisibleSelectionContext } from '../../core/context/selection';
+import {
+	canvasSelectionKey,
+	excalidrawSelectionKey,
+	formatExcalidrawSelectionPillLabel,
+	formatSelectionPillLabel,
+	type VisibleSelectionContext,
+} from '../../core/context/selection';
 import type { QueuedTurnPayload } from '../../core/context/turn-queue';
 import { MediaInput } from '../../core/types/model';
 import type { PermissionMode } from '../../settings';
@@ -194,8 +200,11 @@ export class PromptBarView {
 	private selectionContextLabelEl!: HTMLElement;
 	private canvasContextPillEl!: HTMLElement;
 	private canvasContextLabelEl!: HTMLElement;
+	private excalidrawContextPillEl!: HTMLElement;
+	private excalidrawContextLabelEl!: HTMLElement;
 	private includeSelectionContext = true;
 	private includeCanvasContext = true;
+	private includeExcalidrawContext = true;
 	private visibleSelections: VisibleSelectionContext = {};
 	private permissionPillEl!: HTMLElement;
 	private permissionIconEl!: HTMLElement;
@@ -533,6 +542,27 @@ export class PromptBarView {
 				this.canvasContextPillEl.addClass('antidian-hidden');
 			}
 		}
+
+		if (this.excalidrawContextPillEl && this.excalidrawContextLabelEl) {
+			const excalidraw = ctx.excalidrawSelection;
+			if (excalidraw && excalidraw.elementIds.length > 0) {
+				this.excalidrawContextPillEl.removeClass('antidian-hidden');
+				this.excalidrawContextLabelEl.setText(
+					formatExcalidrawSelectionPillLabel(excalidraw.elementIds.length),
+				);
+				if (this.includeExcalidrawContext) {
+					this.visibleSelections.excalidrawKey = excalidrawSelectionKey(excalidraw);
+				}
+				this.setContextPillState(
+					this.excalidrawContextPillEl,
+					this.includeExcalidrawContext,
+					'Selected Excalidraw elements',
+					[excalidraw.filePath, ...(excalidraw.elementSummaries ?? [])].join('\n'),
+				);
+			} else {
+				this.excalidrawContextPillEl.addClass('antidian-hidden');
+			}
+		}
 	}
 
 	public isContextIncluded(): boolean {
@@ -770,6 +800,16 @@ export class PromptBarView {
 		);
 		this.canvasContextPillEl = canvasPill.pillEl;
 		this.canvasContextLabelEl = canvasPill.labelEl;
+
+		const excalidrawPill = createExternalPill(
+			'shapes',
+			'Toggle Excalidraw selection context',
+			() => {
+				this.includeExcalidrawContext = !this.includeExcalidrawContext;
+			},
+		);
+		this.excalidrawContextPillEl = excalidrawPill.pillEl;
+		this.excalidrawContextLabelEl = excalidrawPill.labelEl;
 
 		this.updateActiveNotePill();
 

@@ -1419,6 +1419,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				activeFile: raw.activeFile,
 				selection: selections.selection,
 				canvasSelection: selections.canvasSelection,
+				excalidrawSelection: selections.excalidrawSelection,
 			}, queuedSelections);
 		}
 		return {

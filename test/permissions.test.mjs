@@ -213,6 +213,83 @@ test('classifyToolPermission asks about reads elsewhere, other built-ins, and MC
 	assert.deepEqual(classifyToolPermission('mcp_antidian-vault_edit_note', {}, plan), { kind: 'allow' });
 });
 
+test('classifyToolPermission allows read-only companion/external MCP tools in Plan mode while mutating tools still ask', () => {
+	const plan = {
+		vaultPath: '/home/u/Vault',
+		readRoots: readFileRoots('/home/u/Vault', 'antigravity-antidian', '/home/u', 'sess-1'),
+		planMode: true,
+		mcpServerNames: ['excalidraw'],
+	};
+	const allow = { kind: 'allow' };
+
+	// Read-only Excalidraw & external MCP tools by name
+	assert.deepEqual(classifyToolPermission('mcp_excalidraw_get_scene_info', {}, plan), allow);
+	assert.deepEqual(classifyToolPermission('mcp_excalidraw_get_elements', {}, plan), allow);
+	assert.deepEqual(classifyToolPermission('mcp_excalidraw_search_elements', {}, plan), allow);
+	assert.deepEqual(classifyToolPermission('mcp_excalidraw_get_selected_elements', {}, plan), allow);
+	assert.deepEqual(classifyToolPermission('mcp_excalidraw_check_layout', {}, plan), allow);
+	assert.deepEqual(
+		classifyToolPermission('call_mcp_tool', { ServerName: 'excalidraw', ToolName: 'get_elements' }, plan),
+		allow,
+	);
+	assert.deepEqual(classifyToolPermission('mcp__excalidraw__list_frames', {}, plan), allow);
+	assert.deepEqual(classifyToolPermission('mcp_github_get_issue', {}, plan), allow);
+
+	// Explicit MCP annotations and ACP toolKind
+	assert.deepEqual(
+		classifyToolPermission('mcp_excalidraw_export_image', { format: 'png' }, {
+			...plan,
+			toolAnnotations: { readOnlyHint: true },
+		}),
+		allow,
+	);
+	assert.equal(
+		classifyToolPermission('mcp_excalidraw_export_image', { saveToVaultPath: 'Assets/diagram.png' }, {
+			...plan,
+			toolAnnotations: { readOnlyHint: true },
+		}).kind,
+		'ask',
+	);
+	assert.deepEqual(
+		classifyToolPermission('mcp_custom_opaque_action', {}, { ...plan, toolKind: 'read' }),
+		allow,
+	);
+	assert.equal(
+		classifyToolPermission('mcp_excalidraw_get_elements', {}, {
+			...plan,
+			toolAnnotations: { readOnlyHint: false },
+		}).kind,
+		'ask',
+	);
+	assert.equal(
+		classifyToolPermission('mcp_excalidraw_get_elements', {}, {
+			...plan,
+			toolAnnotations: { destructiveHint: true },
+		}).kind,
+		'ask',
+	);
+	assert.equal(
+		classifyToolPermission('mcp_excalidraw_get_elements', {}, { ...plan, toolKind: 'edit' }).kind,
+		'ask',
+	);
+
+	// Mutating / ambiguous MCP tools still ask in Plan mode
+	for (const mutating of [
+		'mcp_excalidraw_create_elements',
+		'mcp_excalidraw_update_elements',
+		'mcp_excalidraw_delete_elements',
+		'mcp_excalidraw_set_view',
+		'mcp_excalidraw_clear_scene',
+		'mcp_excalidraw_connect_elements',
+		'mcp_excalidraw_add_mermaid',
+		'mcp_excalidraw_align_elements',
+		'mcp_excalidraw_get_and_delete',
+		'mcp_excalidraw_export_image',
+	]) {
+		assert.equal(classifyToolPermission(mutating, {}, plan).kind, 'ask', `${mutating} should ask in Plan mode`);
+	}
+});
+
 test('AntigravityAcpClient allows skill reads, refuses unanswerable requests, and reports them', async () => {
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'antidian-perm-'));
 	const fakeBin = path.join(tmpDir, 'fake-agy.mjs');

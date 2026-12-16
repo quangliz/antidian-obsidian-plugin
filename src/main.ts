@@ -11,6 +11,7 @@ import {
 import type { SelectionSnippet } from './obsidian/views/prompt-bar-view';
 import { ObsidianWorkspaceAdapter } from './obsidian/adapters/workspace';
 import { ObsidianVaultAdapter } from './obsidian/adapters/vault';
+import { isCompanionMcpServerRunning } from './core/types/companion-mcp';
 import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
 import type { AntigravityProvider } from './core/models/antigravity-provider';
 import {
@@ -218,7 +219,7 @@ export default class AntidianPlugin extends Plugin {
 				getCompanionMcpServers: () => {
 					const disabled = new Set(this.settings.disabledCompanionMcps ?? []);
 					return discoverCompanionMcpServers(this.app).filter(
-						(server) => !disabled.has(server.pluginId),
+						(server) => isCompanionMcpServerRunning(server) && !disabled.has(server.pluginId),
 					);
 				},
 				initialCache: this.settings.cachedMetadata,

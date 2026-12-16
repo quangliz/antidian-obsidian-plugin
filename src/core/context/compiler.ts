@@ -1,4 +1,4 @@
-import { canvasSelectionKey } from './selection';
+import { canvasSelectionKey, excalidrawSelectionKey } from './selection';
 import type { ActiveContext, ContextReference } from '../types/context';
 import type { NoteOutline, VaultService } from '../types/vault';
 import type { HarnessPermissionMode } from '../tools';
@@ -81,6 +81,7 @@ export class ContextCompiler {
 	/** Open tabs last described, as a key; undefined when none were. */
 	private lastOpenFiles: string | undefined;
 	private lastCanvasSelectionKey: string | undefined;
+	private lastExcalidrawSelectionKey: string | undefined;
 	private pendingForkTurns: ForkedTurn[] | null = null;
 
 	constructor(options: ContextCompilerOptions = {}) {
@@ -92,6 +93,7 @@ export class ContextCompiler {
 		this.lastSelection = undefined;
 		this.lastOpenFiles = undefined;
 		this.lastCanvasSelectionKey = undefined;
+		this.lastExcalidrawSelectionKey = undefined;
 		this.pendingForkTurns = null;
 		this.sentFolderRules.clear();
 	}
@@ -239,6 +241,25 @@ export class ContextCompiler {
 			});
 		}
 		this.lastCanvasSelectionKey = canvasKey;
+
+		// 6. Excalidraw selection (deduplicated)
+		const excalidrawSel = context?.excalidrawSelection;
+		const excalidrawKey = excalidrawSelectionKey(excalidrawSel);
+		if (excalidrawSel && excalidrawKey && excalidrawKey !== this.lastExcalidrawSelectionKey) {
+			const lines =
+				excalidrawSel.elementSummaries && excalidrawSel.elementSummaries.length > 0
+					? excalidrawSel.elementSummaries
+					: excalidrawSel.elementIds.map((id) => `- Element ${id}`);
+			blocks.push(
+				`[Selected Excalidraw Elements in ${excalidrawSel.filePath} (${excalidrawSel.elementIds.length}):\n${lines.join('\n')}\n]`,
+			);
+			contextRefs.push({
+				path: excalidrawSel.filePath,
+				reason: 'Excalidraw selection',
+				snippet: `${excalidrawSel.elementIds.length} element${excalidrawSel.elementIds.length === 1 ? '' : 's'}`,
+			});
+		}
+		this.lastExcalidrawSelectionKey = excalidrawKey;
 
 		return {
 			context: blocks.length > 0 ? blocks.join('\n\n') : undefined,
