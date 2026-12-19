@@ -17,16 +17,19 @@ function harness(renderFrames) {
 	};
 	let text = '';
 	const shown = [];
+	const discarded = [];
 	const loop = new StreamRenderLoop({
 		getText: () => text,
 		schedule: (fn) => at(now + 1, fn),
 		// Each render takes `renderFrames` frames (slow, like MathJax).
 		render: (t) => new Promise((resolve) => at(now + renderFrames, () => resolve(t))),
 		show: (_result, t) => shown.push(t),
+		discard: (t) => discarded.push(t),
 	});
 	return {
 		loop,
 		shown,
+		discarded,
 		setText: (t) => (text = t),
 		async run(frames) {
 			for (let i = 0; i < frames; i++) {
@@ -91,4 +94,15 @@ test('a failed render does not stall the loop', async () => {
 	loop.request();
 	await flushMicrotasks();
 	assert.deepEqual(shown, ['ab']);
+});
+
+test('a render superseded by reset() is discarded, not shown', async () => {
+	const h = harness(5);
+	h.setText('first answer');
+	h.loop.request();
+	await h.run(2); // render now in flight
+	h.loop.reset();
+	await h.run(10);
+	assert.deepEqual(h.shown, []);
+	assert.deepEqual(h.discarded, ['first answer']);
 });

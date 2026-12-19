@@ -83,7 +83,7 @@ test('keeps the newest entries and drops old copies past the size limit', () => 
 	assert.ok(history.get('d').snapshot);
 });
 
-test('saves on every change and loads entries back after a restart', async () => {
+test('saves changes and loads entries back after a restart', async () => {
 	const storage = memoryStorage();
 	const first = new ChangeHistory(storage);
 	await first.load();
@@ -91,7 +91,9 @@ test('saves on every change and loads entries back after a restart', async () =>
 	first.markUndone('a', 11);
 	first.record(changeSet('b', [{ type: 'edit', path: 'Note.md', content: 'y' }]), snapshot('b'), 12);
 	await first.flush();
-	assert.equal(storage.saves.length, 3);
+	// Three changes in one burst share one write of the latest state.
+	assert.equal(storage.saves.length, 1);
+	assert.equal(storage.saves[0].length, 2);
 
 	const second = new ChangeHistory(storage);
 	await second.load();
@@ -473,4 +475,30 @@ test('legacy entries without afterHash pass inspectRollback without false confli
 	const res = await applicator.rollback('old');
 	assert.equal(res.success, true);
 	assert.equal(files.get('Legacy.md'), 'original');
+});
+
+test('changes made while a write runs collapse into one more write', async () => {
+	const saves = [];
+	let release;
+	const storage = {
+		async load() {
+			return null;
+		},
+		save(entries) {
+			saves.push(entries.map((e) => e.changeSetId));
+			// The first write stays open until released.
+			if (saves.length === 1) return new Promise((resolve) => (release = resolve));
+			return Promise.resolve();
+		},
+	};
+	const history = new ChangeHistory(storage);
+	await history.load();
+	history.record(changeSet('a', []), snapshot('a'));
+	await Promise.resolve();
+	await Promise.resolve();
+	assert.equal(saves.length, 1, 'the first write has started');
+	for (const id of ['b', 'c', 'd', 'e']) history.record(changeSet(id, []), snapshot(id));
+	release();
+	await history.flush();
+	assert.deepEqual(saves, [['a'], ['a', 'b', 'c', 'd', 'e']]);
 });

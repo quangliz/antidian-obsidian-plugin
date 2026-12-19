@@ -865,6 +865,16 @@ export function findFirstUnlinkedMention(
 		});
 	if (prepared.length === 0) return null;
 
+	// Masking only turns characters into spaces, so any space-free piece of a
+	// term that matches after masking is also in the raw text. A line (or
+	// note) lacking each term's longest such piece can't match: skip it cheaply.
+	const needles = prepared.map((term) =>
+		term.lower.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a), ''),
+	);
+	const containsTerm = (textLower: string) =>
+		needles.some((needle) => textLower.includes(needle));
+	if (!containsTerm(content.toLowerCase())) return null;
+
 	const lines = content.split(/\r?\n/);
 	const startLine = findFrontmatterEndLine(lines);
 	let fenceChar = '';
@@ -892,6 +902,7 @@ export function findFirstUnlinkedMention(
 			currentHeading = headingMatch[1].trim();
 		}
 
+		if (!containsTerm(rawLine.toLowerCase())) continue;
 		const maskedLower = maskMarkdownLine(rawLine).toLowerCase();
 		const hit = findTermInMaskedLine(maskedLower, prepared);
 		if (hit) {

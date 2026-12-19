@@ -207,6 +207,8 @@ export class ChangeHistory {
 	private limits: ChangeHistoryLimits;
 	private loading: Promise<void> | null = null;
 	private saving: Promise<void> = Promise.resolve();
+	/** A write is queued and has not started yet; later changes ride along with it. */
+	private saveQueued = false;
 	private listeners = new Set<() => void>();
 
 	constructor(storage?: ChangeHistoryStorage, limits: ChangeHistoryLimits = DEFAULT_HISTORY_LIMITS) {
@@ -363,10 +365,19 @@ export class ChangeHistory {
 		this.notify();
 		const storage = this.storage;
 		if (!storage) return;
-		const entries = this.entries.map((e) => ({ ...e }));
-		// Writes run one after another, and the latest one wins. A failed write
-		// (reported by the storage) leaves undo working until Obsidian restarts.
-		this.saving = this.saving.then(() => storage.save(entries)).catch(() => undefined);
+		// Writes run one after another and each saves the whole history, so a
+		// burst of changes made while a write is queued or running collapses
+		// into one more write of the latest state (no timer: nothing is lost
+		// if Obsidian closes right after). A failed write (reported by the
+		// storage) leaves undo working until Obsidian restarts.
+		if (this.saveQueued) return;
+		this.saveQueued = true;
+		this.saving = this.saving
+			.then(() => {
+				this.saveQueued = false;
+				return storage.save(this.entries.map((e) => ({ ...e })));
+			})
+			.catch(() => undefined);
 	}
 
 	private notify(): void {
