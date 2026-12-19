@@ -2,7 +2,6 @@ import {
 	App,
 	Component,
 	HoverParent,
-	ButtonComponent,
 	MarkdownRenderer,
 	Notice,
 	TFile,
@@ -19,6 +18,7 @@ import {
 import { bindNoteLink, linkifyCodeWikilinks } from './note-link';
 import { buildToolDetail } from './tool-detail';
 import { confirmAction } from './confirm-action';
+import { createBadge, createButton, createIconButton, renderDiffStat } from './ui';
 import { originalTextSize } from '../../core/sessions/trace';
 import { loadedSkillName } from '../../core/skills';
 import { parseAskQuestionOutcome } from '../../core/models/elicitation';
@@ -1256,17 +1256,7 @@ export class ThinkingStateView {
 			}
 
 			// Diff stats
-			if (step.add !== undefined || step.del !== undefined) {
-				const diffSpan = row.createSpan({
-					cls: 'antidian-thinking-row-diff',
-				});
-				if (step.add !== undefined) {
-					diffSpan.createSpan({ cls: 'diff-add', text: `+${step.add}` });
-				}
-				if (step.del !== undefined) {
-					diffSpan.createSpan({ cls: 'diff-del', text: ` −${step.del}` });
-				}
-			}
+			renderDiffStat(row, step.add, step.del, 'antidian-thinking-row-diff');
 
 			// Outcome tag for writes, visible even when the row is collapsed.
 			if (step.approval) {
@@ -1388,13 +1378,13 @@ export class ThinkingStateView {
 		});
 		bar.createSpan({ cls: 'antidian-approval-label', text: `${count} changes waiting` });
 		const actions = bar.createDiv({ cls: 'antidian-approval-actions' });
-		new ButtonComponent(actions)
-			.setButtonText('Reject all')
-			.onClick(() => this.resolveAllPending('reject'));
-		new ButtonComponent(actions)
-			.setCta()
-			.setButtonText('Approve all')
-			.onClick(() => this.resolveAllPending('approve'));
+		createButton(actions, { text: 'Reject all', onClick: () => this.resolveAllPending('reject') });
+		createButton(actions, {
+			text: 'Approve all',
+			icon: 'check',
+			variant: 'primary',
+			onClick: () => this.resolveAllPending('approve'),
+		});
 	}
 
 	private renderAmbientRow(): void {
@@ -1589,6 +1579,8 @@ export class ThinkingStateView {
 			message:
 				'This restores the affected note(s) to how they were before this turn. Later edits to the same note may be lost.',
 			cta: 'Undo',
+			tone: 'primary',
+			icon: 'undo',
 		});
 		if (!confirmed) return 0;
 
@@ -1672,36 +1664,34 @@ export class ThinkingStateView {
 				bar.createSpan({ cls: 'antidian-approval-label', text: 'Apply this change?' });
 			}
 			const actions = bar.createDiv({ cls: 'antidian-approval-actions' });
-			new ButtonComponent(actions)
-				.setButtonText('Reject')
-				.onClick(() => approval.resolve?.('reject'));
-			new ButtonComponent(actions)
-				.setCta()
-				.setButtonText('Approve')
-				.onClick(() => approval.resolve?.('approve'));
+			createButton(actions, { text: 'Reject', onClick: () => approval.resolve?.('reject') });
+			createButton(actions, {
+				text: 'Approve',
+				icon: 'check',
+				variant: 'primary',
+				onClick: () => approval.resolve?.('approve'),
+			});
 			return;
 		}
 
 		if (approval.state === 'rejected') {
-			bar.createSpan({ cls: 'antidian-approval-status', text: 'Rejected' });
+			createBadge(bar, 'Rejected', 'neutral', 'x');
 			return;
 		}
 		if (approval.state === 'undone') {
-			bar.createSpan({ cls: 'antidian-approval-status', text: 'Undone' });
+			createBadge(bar, 'Undone', 'neutral', 'undo');
 			return;
 		}
 
-		bar.createSpan({
-			cls: 'antidian-approval-status is-applied',
-			text: approval.autoApproved ? 'Applied automatically' : 'Applied',
-		});
+		createBadge(bar, approval.autoApproved ? 'Applied automatically' : 'Applied', 'success', 'check');
 		const changeSetId = approval.appliedChangeSetId;
 		if (changeSetId && this.undoChange) {
-			new ButtonComponent(bar.createDiv({ cls: 'antidian-approval-actions' }))
-				.setIcon('undo')
-				.setTooltip('Undo this change')
-				.setDisabled(approval.busy === true)
-				.onClick(() => void this.undoStep(step, changeSetId));
+			createIconButton(bar.createDiv({ cls: 'antidian-approval-actions' }), {
+				icon: 'undo',
+				label: 'Undo this change',
+				disabled: approval.busy === true,
+				onClick: () => void this.undoStep(step, changeSetId),
+			});
 		}
 	}
 
@@ -1711,6 +1701,8 @@ export class ThinkingStateView {
 			title: 'Undo this change?',
 			message: `This restores ${name} to how it was before this change. Later changes to the same note may be lost.`,
 			cta: 'Undo',
+			tone: 'primary',
+			icon: 'undo',
 		});
 		if (!confirmed || !this.undoChange || !step.approval) return;
 		step.approval.busy = true;

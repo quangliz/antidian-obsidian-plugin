@@ -72,6 +72,7 @@ export function createWorkspaceTrustGuard(app: App): () => Promise<void> {
 				'The Antigravity CLI loads these files from the vault and runs what they define as soon as a conversation starts, outside Antidian\'s permission checks. Continue only if you or someone you trust wrote them.',
 			details: files.map((f) => describeCustomizationFile(f.path)),
 			cta: 'Trust and continue',
+			tone: 'warning',
 		}).finally(() => {
 			asking = null;
 		});

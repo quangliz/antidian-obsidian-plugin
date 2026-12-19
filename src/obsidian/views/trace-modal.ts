@@ -1,4 +1,4 @@
-import { App, ButtonComponent, Modal, Notice, setIcon, setTooltip } from 'obsidian';
+import { App, Notice, setIcon, setTooltip } from 'obsidian';
 import { DEFAULT_AGENT_SYSTEM_PROMPT } from '../../core/agent';
 import {
 	formatBytes,
@@ -16,6 +16,8 @@ import {
 	type TraceSpan,
 	type TurnTrace,
 } from '../../core/sessions/turn-trace';
+import { AntidianModal, createBadge, createButton, createCallout } from './ui';
+import { PERMISSION_MODE_ICON } from './mode-cycle';
 
 /** Text past this length is shown cut, with a button to show the rest. */
 const PREVIEW_CHARS = 6000;
@@ -52,7 +54,7 @@ function firstLine(text: string, max = 70): string {
  * The trace of one turn: a timeline of model work, tool calls, and waits, and,
  * for each step, exactly what the model received (the context inspector).
  */
-export class TurnTraceModal extends Modal {
+export class TurnTraceModal extends AntidianModal {
 	private record: TurnSentRecord;
 	private trace: TurnTrace;
 	private selectedId = ROOT_ID;
@@ -64,13 +66,18 @@ export class TurnTraceModal extends Modal {
 	private rowEls = new Map<string, HTMLElement>();
 
 	constructor(app: App, record: TurnSentRecord) {
-		super(app);
+		super(app, {
+			icon: 'scan-eye',
+			title: 'Trace',
+			subtitle: firstLine(record.userText, 110),
+			cls: 'antidian-trace-modal',
+		});
 		this.record = record;
 		this.trace = buildTurnTrace(record);
 	}
 
 	onOpen(): void {
-		this.modalEl.addClass('antidian-trace-modal');
+		this.buildFrame();
 		this.scope.register(['Mod'], 'f', () => {
 			this.searchEl.focus();
 			this.searchEl.select();
@@ -80,21 +87,22 @@ export class TurnTraceModal extends Modal {
 	}
 
 	onClose(): void {
-		this.contentEl.empty();
+		super.onClose();
 		this.rowEls.clear();
 	}
 
 	private render(): void {
-		const { contentEl, trace, record } = this;
+		const { bodyEl: contentEl, footerEl, headerActionsEl, trace, record } = this;
 		contentEl.empty();
+		footerEl.empty();
+		headerActionsEl.empty();
 
-		const header = contentEl.createDiv({ cls: 'antidian-trace-header' });
-		const title = header.createDiv({ cls: 'antidian-trace-title', text: 'Trace' });
 		if (record.mode) {
-			const chip = title.createSpan({ cls: 'antidian-trace-mode', text: MODE_LABEL[record.mode] });
+			const chip = createBadge(headerActionsEl, MODE_LABEL[record.mode], record.mode === 'auto' ? 'warning' : 'neutral', PERMISSION_MODE_ICON[record.mode]);
 			setTooltip(chip, 'The permission mode this turn ran in.');
 		}
-		const search = header.createDiv({ cls: 'antidian-trace-search' });
+		if (record.stopped) createBadge(headerActionsEl, 'Stopped', 'danger', 'square');
+		const search = headerActionsEl.createDiv({ cls: 'antidian-trace-search' });
 		this.searchEl = search.createEl('input', {
 			type: 'search',
 			attr: { placeholder: 'Search steps', 'aria-label': 'Search steps' },
@@ -138,14 +146,12 @@ export class TurnTraceModal extends Modal {
 			);
 		}
 		if (record.stopped) {
-			const note = contentEl.createDiv({ cls: 'antidian-trace-banner' });
-			setIcon(note.createSpan({ cls: 'antidian-trace-icon' }), 'square');
-			note.createSpan({ text: 'You stopped this turn: steps after the stop are not shown.' });
+			createCallout(contentEl, { icon: 'square', tone: 'danger', cls: 'antidian-trace-banner' }).body.createSpan({
+				text: 'You stopped this turn: steps after the stop are not shown.',
+			});
 		}
 		if (record.timesFrom === 'transcript') {
-			const note = contentEl.createDiv({ cls: 'antidian-trace-banner' });
-			setIcon(note.createSpan({ cls: 'antidian-trace-icon' }), 'clock');
-			note.createSpan({
+			createCallout(contentEl, { icon: 'clock', cls: 'antidian-trace-banner' }).body.createSpan({
 				text: "Times are from agy's transcript, to the second: calls under a second show as 0ms, and the last model call has no end time.",
 			});
 		}
@@ -158,8 +164,7 @@ export class TurnTraceModal extends Modal {
 		this.detailEl = contentEl.createDiv({ cls: 'antidian-trace-detail' });
 		this.renderDetail();
 
-		const footer = contentEl.createDiv({ cls: 'antidian-trace-footer' });
-		const legend = footer.createDiv({ cls: 'antidian-trace-legend' });
+		const legend = footerEl.createDiv({ cls: 'antidian-trace-legend' });
 		for (const [cls, text] of [
 			['is-model', 'Model'],
 			['is-tool', 'Tool call'],
@@ -170,13 +175,14 @@ export class TurnTraceModal extends Modal {
 			item.createSpan({ cls: `antidian-trace-swatch ${cls}` });
 			item.createSpan({ text });
 		}
-		new ButtonComponent(footer).setButtonText('Copy as Markdown').onClick(async () => {
-			try {
-				await navigator.clipboard.writeText(formatSentRecordMarkdown(record));
-				new Notice('Copied.');
-			} catch {
-				new Notice('Could not copy to the clipboard.');
-			}
+		createButton(footerEl, {
+			text: 'Copy as Markdown',
+			icon: 'copy',
+			onClick: () =>
+				void navigator.clipboard.writeText(formatSentRecordMarkdown(record)).then(
+					() => new Notice('Copied.'),
+					() => new Notice('Could not copy to the clipboard.'),
+				),
 		});
 	}
 
@@ -233,9 +239,9 @@ export class TurnTraceModal extends Modal {
 			after.toggleClass('is-before', flip);
 			after.setCssProps({ '--at': pct(flip ? span.start : span.end, trace.durationMs) });
 			after.createSpan({ text: formatDuration(span.end - span.start) });
-			if (span.id === trace.slowestId) after.createSpan({ cls: 'antidian-trace-badge', text: 'Slowest' });
-			if (span.unfinished) after.createSpan({ cls: 'antidian-trace-badge is-muted', text: 'No answer' });
-			if (span.noEnd) after.createSpan({ cls: 'antidian-trace-badge is-muted', text: 'End not logged' });
+			if (span.id === trace.slowestId) createBadge(after, 'Slowest', 'warning');
+			if (span.unfinished) createBadge(after, 'No answer');
+			if (span.noEnd) createBadge(after, 'End not logged');
 			if (span.usage) after.createSpan({ cls: 'antidian-trace-tokens', text: `${compactNumber(span.usage.input + span.usage.cacheRead)} → ${compactNumber(span.usage.output)}` });
 		}
 		this.applyFilter();

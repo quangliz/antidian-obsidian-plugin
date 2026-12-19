@@ -256,8 +256,21 @@ body {
 	50% { opacity: 0.45; }
 }
 
+/* ── Shared icon button ──────────────────────────────────────────────────────
+   One look for every square, borderless icon button (createIconButton in
+   views/ui.ts); the older classes below only set their size. */
+.antidian-icon-btn,
+button.antidian-icon-btn,
 .antidian-nav-btn,
-button.antidian-nav-btn {
+button.antidian-nav-btn,
+.antidian-msg-action-btn,
+button.antidian-msg-action-btn,
+button.antidian-queue-btn,
+.antidian-session-list button.antidian-session-action-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
 	width: 24px;
 	height: 24px;
 	padding: 0;
@@ -267,21 +280,46 @@ button.antidian-nav-btn {
 	box-shadow: none;
 	color: var(--text-muted);
 	cursor: pointer;
-	display: flex;
-	align-items: center;
-	justify-content: center;
 	transition: background-color 0.15s ease, color 0.15s ease;
-	--icon-size: 16px;
+	--icon-size: 15px;
 }
 
+.antidian-icon-btn:hover,
+button.antidian-icon-btn:hover,
 .antidian-nav-btn:hover,
-.antidian-nav-btn.is-active {
+.antidian-nav-btn.is-active,
+.antidian-msg-action-btn:hover,
+button.antidian-msg-action-btn:hover,
+button.antidian-queue-btn:hover,
+.antidian-session-list button.antidian-session-action-btn:hover {
 	background: var(--background-modifier-hover);
 	color: var(--text-normal);
 }
 
-.antidian-nav-btn:focus-visible {
+.antidian-icon-btn:focus-visible,
+.antidian-nav-btn:focus-visible,
+.antidian-msg-action-btn:focus-visible,
+button.antidian-queue-btn:focus-visible {
+	outline: none;
 	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+button.antidian-icon-btn.is-danger:hover,
+.antidian-session-list button.antidian-session-action-btn.is-danger,
+.antidian-session-list button.antidian-session-action-btn.is-danger-hover:hover {
+	color: var(--text-error);
+}
+
+button.antidian-icon-btn:disabled,
+button.antidian-msg-action-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
+	background: transparent;
+}
+
+.antidian-nav-btn,
+button.antidian-nav-btn {
+	--icon-size: 16px;
 }
 
 /* ------------------------------------------------------------- */
@@ -1521,22 +1559,8 @@ button.antidian-promptbar-btn-send:enabled:hover {
 button.antidian-queue-btn {
 	width: 22px;
 	height: 22px;
-	padding: 0;
-	border: none;
 	border-radius: 5px;
-	background: transparent;
-	box-shadow: none;
-	color: var(--text-muted);
-	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
 	--icon-size: 13px;
-}
-
-button.antidian-queue-btn:hover {
-	background: var(--background-modifier-hover);
-	color: var(--text-normal);
 }
 
 button.antidian-promptbar-btn-queue {
@@ -2885,18 +2909,8 @@ button.antidian-thinking-header-btn:hover {
 }
 
 .antidian-thinking-row-diff {
-	font-family: var(--font-monospace);
-	font-size: 11px;
 	margin-left: auto;
 	flex-shrink: 0;
-}
-
-.antidian-thinking-row-diff .diff-add {
-	color: var(--color-green);
-}
-
-.antidian-thinking-row-diff .diff-del {
-	color: var(--color-red);
 }
 
 .antidian-thinking-step-detail {
@@ -3190,13 +3204,6 @@ button.antidian-thinking-header-btn:hover {
 	margin-left: auto;
 }
 
-.antidian-approval-status {
-	color: var(--text-faint);
-}
-
-.antidian-approval-status.is-applied {
-	color: var(--color-green);
-}
 
 /* ── Inline Editor Diff Review (CodeMirror 6) ─────────────────────────────── */
 
@@ -3359,25 +3366,9 @@ button.antidian-thinking-header-btn:hover {
 
 .antidian-msg-action-btn,
 button.antidian-msg-action-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
 	width: 22px;
 	height: 22px;
-	padding: 0;
-	border: none;
-	border-radius: 6px;
-	background: transparent;
-	box-shadow: none;
 	color: var(--text-faint);
-	cursor: pointer;
-	transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.antidian-msg-action-btn:hover,
-button.antidian-msg-action-btn:hover {
-	background: var(--background-modifier-hover);
-	color: var(--text-normal);
 }
 
 .antidian-msg-action-btn.is-copied,
@@ -3547,29 +3538,9 @@ button.antidian-msg-action-btn:disabled {
 }
 
 .antidian-session-list button.antidian-session-action-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
 	width: 22px;
 	height: 22px;
-	padding: 0;
-	border: none;
 	border-radius: 4px;
-	background: transparent;
-	box-shadow: none;
-	color: var(--text-muted);
-	cursor: pointer;
-	transition: color 0.15s ease, background-color 0.15s ease;
-}
-
-.antidian-session-list button.antidian-session-action-btn:hover {
-	background: var(--background-modifier-hover);
-	color: var(--text-normal);
-}
-
-.antidian-session-list button.antidian-session-action-btn.is-danger,
-.antidian-session-list button.antidian-session-action-btn.is-danger-hover:hover {
-	color: var(--text-error);
 }
 
 .antidian-session-list button.antidian-session-action-btn svg {
@@ -4213,46 +4184,13 @@ button.antidian-question-btn:disabled {
 	white-space: nowrap;
 }
 
-/* Refused tool calls, under the answer of a turn agy ended */
+/* Refused tool calls, under the answer of a turn agy ended (a callout) */
 .antidian-blocked-notice {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
 	margin-top: 8px;
-	padding: 8px 10px;
-	border-radius: 10px;
-	border: 1px solid color-mix(in srgb, var(--color-orange) 40%, var(--background-modifier-border));
-	background: color-mix(in srgb, var(--color-orange) 8%, var(--background-primary));
-	font-size: var(--font-ui-small);
-	color: var(--text-muted);
-}
-
-.antidian-blocked-notice-icon {
-	display: inline-flex;
-	flex-shrink: 0;
-	margin-top: 2px;
-	color: var(--color-orange);
-	--icon-size: 15px;
-}
-
-.antidian-blocked-notice-body {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 6px;
-	min-width: 0;
 }
 
 .antidian-blocked-notice-text p {
 	margin: 0;
-}
-
-button.antidian-blocked-notice-continue {
-	height: auto;
-	padding: 3px 10px;
-	border-radius: 7px;
-	font-size: var(--font-ui-smaller);
-	cursor: pointer;
 }
 
 .antidian-approval-bulk {
@@ -4261,43 +4199,122 @@ button.antidian-blocked-notice-continue {
 
 /* ── Agent change history ─────────────────────────────────────────────────── */
 
+.modal.antidian-history-modal {
+	width: min(620px, 94vw);
+	max-height: 80vh;
+}
+
 .antidian-history-list {
 	display: flex;
 	flex-direction: column;
-	max-height: 60vh;
-	overflow-y: auto;
+	gap: 2px;
+}
+
+.antidian-history-day {
+	padding: 10px 4px 4px;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-semibold);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.antidian-history-day:first-child {
+	padding-top: 0;
 }
 
 .antidian-history-row {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	padding: 8px 0;
-	border-bottom: 1px solid var(--background-modifier-border);
+	padding: 8px;
+	border-radius: var(--radius-m);
 }
 
-.antidian-history-row.is-undone .antidian-history-op {
-	color: var(--text-muted);
+.antidian-history-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.antidian-history-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 30px;
+	height: 30px;
+	border-radius: 8px;
+	--history-color: var(--text-muted);
+	color: var(--history-color);
+	background: color-mix(in srgb, var(--history-color) 13%, transparent);
+	--icon-size: 15px;
+}
+
+.antidian-history-icon.is-accent { --history-color: var(--interactive-accent); }
+.antidian-history-icon.is-success { --history-color: var(--color-green); }
+.antidian-history-icon.is-warning { --history-color: var(--color-orange); }
+.antidian-history-icon.is-danger { --history-color: var(--color-red); }
+
+.antidian-history-row.is-undone .antidian-history-icon {
+	filter: grayscale(1);
+	opacity: 0.6;
 }
 
 .antidian-history-body {
+	display: flex;
 	flex: 1;
+	flex-direction: column;
+	gap: 3px;
 	min-width: 0;
 }
 
 .antidian-history-op {
-	overflow-wrap: anywhere;
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+}
+
+.antidian-history-verb {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.antidian-history-arrow {
+	color: var(--text-faint);
 }
 
 .antidian-history-path {
-	font-weight: var(--font-medium);
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
 }
 
-.antidian-history-meta,
-.antidian-history-status,
-.antidian-history-empty {
+.antidian-history-name {
+	color: var(--text-normal);
+	font-weight: var(--font-medium);
+	overflow-wrap: anywhere;
+}
+
+.antidian-history-path.is-link {
+	cursor: pointer;
+}
+
+.antidian-history-path.is-link:hover .antidian-history-name {
+	color: var(--text-accent);
+	text-decoration: underline;
+}
+
+.antidian-history-folder {
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
+	overflow-wrap: anywhere;
+}
+
+.antidian-history-row.is-undone .antidian-history-name {
+	color: var(--text-muted);
+	text-decoration: line-through;
 }
 
 .antidian-history-meta {
@@ -4305,35 +4322,43 @@ button.antidian-blocked-notice-continue {
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 8px;
-}
-
-.antidian-history-diff-stats {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font-family: var(--font-monospace);
+	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
-	font-weight: 600;
-}
-
-.antidian-history-diff-add {
-	color: var(--color-green);
-}
-
-.antidian-history-diff-del {
-	color: var(--color-red);
 }
 
 .antidian-history-actions {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 4px;
 	flex-shrink: 0;
 }
 
+.antidian-history-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	padding: 28px 16px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	text-align: center;
+}
+
+.antidian-history-empty-icon {
+	color: var(--text-faint);
+	--icon-size: 28px;
+}
+
+.antidian-history-empty-title {
+	color: var(--text-normal);
+	font-weight: var(--font-semibold);
+}
+
 .antidian-confirm-details {
-	margin: 8px 0 14px;
-	padding-left: 20px;
+	margin: 0;
+	padding: 8px 10px 8px 26px;
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
 	color: var(--text-muted);
 	font-size: var(--font-ui-small);
 }
@@ -4399,15 +4424,6 @@ button.antidian-blocked-notice-continue {
 	font-size: 11px;
 }
 
-.antidian-pending-bar-stats .diff-add,
-.antidian-pending-pill-stats .diff-add {
-	color: var(--color-green);
-}
-
-.antidian-pending-bar-stats .diff-del,
-.antidian-pending-pill-stats .diff-del {
-	color: var(--color-red);
-}
 
 .antidian-pending-bar-actions {
 	display: flex;
@@ -4417,7 +4433,9 @@ button.antidian-blocked-notice-continue {
 	flex-wrap: wrap;
 }
 
-/* One button style for every card: the pending bar, questions, inline edit. */
+/* One button style for every card: the pending bar, questions, inline edit,
+   and createButton (views/ui.ts). */
+button.antidian-btn,
 button.antidian-pending-bar-btn,
 button.antidian-question-btn,
 button.antidian-inline-edit-btn,
@@ -4439,6 +4457,7 @@ button.antidian-inline-edit-submit {
 	transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
+button.antidian-btn:not(.is-primary, .is-danger):hover,
 button.antidian-pending-bar-btn:hover,
 button.antidian-question-btn:not(.mod-cta):hover,
 button.antidian-inline-edit-btn:not(.is-accept):hover {
@@ -4446,6 +4465,7 @@ button.antidian-inline-edit-btn:not(.is-accept):hover {
 	border-color: var(--background-modifier-border-hover, var(--background-modifier-border));
 }
 
+button.antidian-btn:focus-visible,
 button.antidian-pending-bar-btn:focus-visible,
 button.antidian-question-btn:focus-visible,
 button.antidian-inline-edit-btn:focus-visible,
@@ -5252,37 +5272,22 @@ body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
 	--trace-failed: var(--color-red);
 }
 
-.antidian-trace-modal .modal-content {
-	display: flex;
+.modal.antidian-trace-modal > .modal-content {
 	flex: 1 1 auto;
-	flex-direction: column;
-	gap: 12px;
-	min-height: 0;
+}
+
+.antidian-trace-modal .antidian-modal-body {
 	overflow: hidden;
 }
 
-.antidian-trace-header,
 .antidian-trace-stats,
-.antidian-trace-footer {
+.antidian-trace-banner {
 	flex-shrink: 0;
-}
-
-.antidian-trace-header {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	padding-right: 36px;
-}
-
-.antidian-trace-title {
-	font-size: var(--font-ui-large);
-	font-weight: var(--font-semibold);
 }
 
 .antidian-trace-search {
 	position: relative;
-	margin-left: auto;
-	width: min(240px, 40vw);
+	width: min(240px, 32vw);
 }
 
 .antidian-trace-search input {
@@ -5516,18 +5521,6 @@ body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
 	white-space: nowrap;
 }
 
-.antidian-trace-badge {
-	padding: 0 6px;
-	border-radius: var(--radius-s);
-	background: rgba(var(--color-orange-rgb), 0.15);
-	color: var(--color-orange);
-}
-
-.antidian-trace-badge.is-muted {
-	background: var(--background-modifier-hover);
-	color: var(--text-muted);
-}
-
 .antidian-trace-duration.is-before {
 	left: auto;
 	right: calc(100% - var(--at));
@@ -5539,28 +5532,6 @@ body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
 .antidian-trace-tokens {
 	color: var(--text-faint);
 	font-variant-numeric: tabular-nums;
-}
-
-.antidian-trace-mode {
-	margin-left: 8px;
-	padding: 1px 8px;
-	border-radius: var(--radius-s);
-	background: var(--background-modifier-hover);
-	color: var(--text-muted);
-	font-size: var(--font-ui-smaller);
-	font-weight: var(--font-normal);
-	vertical-align: middle;
-}
-
-.antidian-trace-banner {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 6px 10px;
-	border-radius: var(--radius-s);
-	background: var(--background-secondary);
-	color: var(--text-muted);
-	font-size: var(--font-ui-smaller);
 }
 
 .antidian-trace-detail {
@@ -5642,22 +5613,13 @@ body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
 	font-size: var(--font-ui-smaller);
 }
 
-.antidian-trace-footer {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-}
-
 .antidian-trace-legend {
+	margin-right: auto;
 	display: flex;
 	flex-wrap: wrap;
 	gap: 14px;
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
-}
-
-.antidian-trace-footer button {
-	margin-left: auto;
 }
 
 .antidian-trace-legend-item {
@@ -5698,4 +5660,269 @@ body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
 		grid-auto-flow: row;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
+}
+
+/* ══ Shared components (views/ui.ts) ═════════════════════════════════════ */
+
+/* Buttons: the base look is the card-button rule above. */
+button.antidian-btn {
+	justify-content: center;
+}
+
+.antidian-btn-icon {
+	display: inline-flex;
+	--icon-size: 14px;
+}
+
+button.antidian-btn.is-primary {
+	border-color: var(--interactive-accent);
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+button.antidian-btn.is-primary:hover {
+	background: var(--interactive-accent-hover);
+	border-color: var(--interactive-accent-hover);
+}
+
+button.antidian-btn.is-danger {
+	border-color: color-mix(in srgb, var(--color-red) 55%, var(--background-modifier-border));
+	background: color-mix(in srgb, var(--color-red) 12%, var(--background-primary));
+	color: var(--text-error);
+}
+
+button.antidian-btn.is-danger:hover {
+	background: color-mix(in srgb, var(--color-red) 20%, var(--background-primary));
+}
+
+button.antidian-btn.is-ghost {
+	border-color: transparent;
+	background: transparent;
+	color: var(--text-muted);
+}
+
+button.antidian-btn.is-ghost:hover {
+	color: var(--text-normal);
+}
+
+button.antidian-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+/* Badges */
+.antidian-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 1px 7px;
+	border-radius: 999px;
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+	line-height: 1.5;
+	white-space: nowrap;
+	--badge-color: var(--text-muted);
+	color: var(--badge-color);
+	background: color-mix(in srgb, var(--badge-color) 14%, transparent);
+}
+
+.antidian-badge.is-neutral {
+	background: var(--background-modifier-hover);
+}
+
+.antidian-badge.is-accent { --badge-color: var(--text-accent); }
+.antidian-badge.is-success { --badge-color: var(--color-green); }
+.antidian-badge.is-warning { --badge-color: var(--color-orange); }
+.antidian-badge.is-danger { --badge-color: var(--color-red); }
+
+.antidian-badge-icon {
+	display: inline-flex;
+	--icon-size: 12px;
+}
+
+/* Callouts */
+.antidian-callout {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 8px 10px;
+	border-radius: 10px;
+	--callout-color: var(--text-muted);
+	border: 1px solid color-mix(in srgb, var(--callout-color) 35%, var(--background-modifier-border));
+	background: color-mix(in srgb, var(--callout-color) 7%, var(--background-primary));
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.antidian-callout.is-neutral {
+	border-color: var(--background-modifier-border);
+	background: var(--background-secondary);
+}
+
+.antidian-callout.is-accent { --callout-color: var(--interactive-accent); }
+.antidian-callout.is-success { --callout-color: var(--color-green); }
+.antidian-callout.is-warning { --callout-color: var(--color-orange); }
+.antidian-callout.is-danger { --callout-color: var(--color-red); }
+
+.antidian-callout-icon {
+	display: inline-flex;
+	flex-shrink: 0;
+	margin-top: 1px;
+	color: var(--callout-color);
+	--icon-size: 15px;
+}
+
+.antidian-callout-body {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+	min-width: 0;
+}
+
+.antidian-callout-body p {
+	margin: 0;
+}
+
+/* Lines added / removed */
+.antidian-diff-stat {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.antidian-diff-stat-add {
+	color: var(--color-green);
+}
+
+.antidian-diff-stat-del {
+	color: var(--color-red);
+}
+
+/* Modal frame */
+.modal.antidian-modal {
+	padding: 0;
+	overflow: hidden;
+	border-radius: var(--antidian-card-radius);
+}
+
+.modal.antidian-modal > .modal-header {
+	position: absolute;
+	top: 14px;
+	right: 14px;
+	z-index: 1;
+	padding: 0;
+	margin: 0;
+}
+
+.modal.antidian-modal > .modal-content {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	padding: 0;
+}
+
+.antidian-modal-header {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 16px 56px 14px 18px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.antidian-modal-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 32px;
+	height: 32px;
+	border-radius: 9px;
+	--modal-icon-color: var(--interactive-accent);
+	color: var(--modal-icon-color);
+	background: color-mix(in srgb, var(--modal-icon-color) 14%, transparent);
+	--icon-size: 17px;
+}
+
+.antidian-modal-icon.is-neutral { --modal-icon-color: var(--text-muted); }
+.antidian-modal-icon.is-success { --modal-icon-color: var(--color-green); }
+.antidian-modal-icon.is-warning { --modal-icon-color: var(--color-orange); }
+.antidian-modal-icon.is-danger { --modal-icon-color: var(--color-red); }
+
+.antidian-modal-titles {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.antidian-modal-title {
+	font-size: var(--font-ui-medium);
+	font-weight: var(--font-semibold);
+	color: var(--text-normal);
+}
+
+.antidian-modal-subtitle {
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.antidian-modal-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-left: auto;
+}
+
+.antidian-modal-header-actions:empty {
+	display: none;
+}
+
+.antidian-modal-body {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 12px;
+	min-height: 0;
+	padding: 14px 18px;
+	overflow-y: auto;
+}
+
+.antidian-modal-footer {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	padding: 10px 18px;
+	border-top: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+}
+
+.antidian-modal-footer:empty {
+	display: none;
+}
+
+.antidian-modal-footer-note {
+	margin-right: auto;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+
+.modal.antidian-confirm-modal {
+	width: min(460px, 92vw);
+}
+
+.antidian-confirm-message {
+	margin: 0;
+	color: var(--text-normal);
+	line-height: 1.5;
 }

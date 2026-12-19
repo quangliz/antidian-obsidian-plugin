@@ -16,6 +16,13 @@ const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
 	auto: 'Auto',
 };
 
+/** Lucide icon of each permission mode (prompt bar, trace). */
+export const PERMISSION_MODE_ICON: Record<PermissionMode, string> = {
+	ask: 'lock',
+	plan: 'shield',
+	auto: 'unlock',
+};
+
 /** Cycles permission mode in order: Ask → Plan → Auto → Ask. */
 export function nextPermissionMode(current?: PermissionMode): PermissionMode {
 	const mode: PermissionMode = current ?? 'ask';

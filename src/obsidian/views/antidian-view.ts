@@ -30,6 +30,7 @@ import {
 } from '../../core/sessions/turn-trace';
 import type { SavedTurn } from '../../core/types/sessions';
 import { TurnTraceModal } from './trace-modal';
+import { createButton, createCallout } from './ui';
 import type { ConversationRuntime } from '../../core/conversation-runtime';
 import { Message, MediaInput } from '../../core/types/model';
 import { ChangeSetValidator, type ApprovalDecision } from '../../core/transactions';
@@ -1945,28 +1946,24 @@ export class AntidianView extends ItemView implements HoverParent {
 	): void {
 		const text = describeBlockedTools(blocked);
 		if (!text) return;
-		const notice = parent.createDiv({ cls: 'antidian-blocked-notice' });
-		const iconEl = notice.createSpan({ cls: 'antidian-blocked-notice-icon' });
-		setIcon(iconEl, 'shield-alert');
-		const body = notice.createDiv({ cls: 'antidian-blocked-notice-body' });
+		const { body } = createCallout(parent, { icon: 'shield-alert', tone: 'warning', cls: 'antidian-blocked-notice' });
 		const textEl = body.createDiv({ cls: 'antidian-blocked-notice-text' });
 		void MarkdownRenderer.render(this.app, text, textEl, '', this);
 		// A reopened conversation offers Continue on its last answer only.
 		if (options.withContinue === false) return;
-		const continueBtn = body.createEl('button', {
-			cls: 'antidian-blocked-notice-continue',
+		const continueBtn = createButton(body, {
 			text: 'Continue',
-			attr: { type: 'button' },
+			icon: 'play',
+			label: 'Ask the agent to carry on without the refused tools',
+			onClick: () => {
+				if (this.isRunning) {
+					new Notice('Wait for the current response to finish.');
+					return;
+				}
+				continueBtn.remove();
+				void this.handleSend(blockedContinuePrompt(blocked), []);
+			},
 		});
-		setTooltip(continueBtn, 'Ask the agent to carry on without the refused tools');
-		continueBtn.onclick = () => {
-			if (this.isRunning) {
-				new Notice('Wait for the current response to finish.');
-				return;
-			}
-			continueBtn.remove();
-			void this.handleSend(blockedContinuePrompt(blocked), []);
-		};
 	}
 
 	private recordPendingForkIfReady(): void {

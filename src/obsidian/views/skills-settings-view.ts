@@ -291,6 +291,7 @@ export class VaultSkillSettings {
 			title: `Delete ${folderName}?`,
 			message: `Moves ${directoryPath}/ and everything in it to the trash.`,
 			cta: 'Delete',
+			icon: 'trash-2',
 		}).then(async (confirmed) => {
 			if (!confirmed) return;
 			try {

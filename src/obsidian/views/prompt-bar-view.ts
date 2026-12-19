@@ -50,7 +50,7 @@ import {
 	segmentPrompt,
 } from './prompt-chips';
 import { formatSelectionBlock } from './user-message-format';
-import { nextPermissionMode, permissionModeLabel } from './mode-cycle';
+import { nextPermissionMode, PERMISSION_MODE_ICON, permissionModeLabel } from './mode-cycle';
 
 export interface SelectionSnippet {
 	text: string;
@@ -129,9 +129,9 @@ function isPreviewable(item: MediaInput): boolean {
 }
 
 const PERMISSION_MODES: { value: PermissionMode; label: string; desc: string; icon: string }[] = [
-	{ value: 'ask', label: 'Ask', desc: 'Approve changes before they are applied', icon: 'lock' },
-	{ value: 'plan', label: 'Plan', desc: 'Read-only proposals', icon: 'shield' },
-	{ value: 'auto', label: 'Auto', desc: 'Apply valid changes automatically', icon: 'unlock' },
+	{ value: 'ask', label: 'Ask', desc: 'Approve changes before they are applied', icon: PERMISSION_MODE_ICON.ask },
+	{ value: 'plan', label: 'Plan', desc: 'Read-only proposals', icon: PERMISSION_MODE_ICON.plan },
+	{ value: 'auto', label: 'Auto', desc: 'Apply valid changes automatically', icon: PERMISSION_MODE_ICON.auto },
 ];
 
 interface ContextMenuItem {

@@ -1,4 +1,5 @@
 import { setIcon, setTooltip } from 'obsidian';
+import { renderDiffStat } from './ui';
 import {
 	formatPendingOperationTag,
 	pendingNoteName,
@@ -60,23 +61,7 @@ export class PendingChangesBarView {
 			text: summary.countLabel,
 		});
 
-		if (summary.totalAdditions > 0 || summary.totalDeletions > 0) {
-			const statsEl = titleGroup.createSpan({
-				cls: 'antidian-pending-bar-stats',
-			});
-			if (summary.totalAdditions > 0) {
-				statsEl.createSpan({
-					cls: 'diff-add',
-					text: `+${summary.totalAdditions}`,
-				});
-			}
-			if (summary.totalDeletions > 0) {
-				statsEl.createSpan({
-					cls: 'diff-del',
-					text: `−${summary.totalDeletions}`,
-				});
-			}
-		}
+		renderDiffStat(titleGroup, summary.totalAdditions, summary.totalDeletions, 'antidian-pending-bar-stats');
 
 		const actions = header.createDiv({ cls: 'antidian-pending-bar-actions' });
 
@@ -149,17 +134,7 @@ export class PendingChangesBarView {
 				text: pendingNoteName(item.path),
 			});
 
-			if (item.additions > 0 || item.deletions > 0) {
-				const stats = pill.createSpan({
-					cls: 'antidian-pending-pill-stats',
-				});
-				if (item.additions > 0) {
-					stats.createSpan({ cls: 'diff-add', text: `+${item.additions}` });
-				}
-				if (item.deletions > 0) {
-					stats.createSpan({ cls: 'diff-del', text: `−${item.deletions}` });
-				}
-			}
+			renderDiffStat(pill, item.additions, item.deletions, 'antidian-pending-pill-stats');
 
 			setTooltip(pill, this.formatPillTooltip(item));
 			pill.addEventListener('click', (e) => {
