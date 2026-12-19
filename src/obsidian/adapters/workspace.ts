@@ -1,11 +1,19 @@
 import type { EditorView } from '@codemirror/view';
 import { FileView, MarkdownView, WorkspaceWindow, type App, type ItemView, type WorkspaceLeaf } from 'obsidian';
-import type { ActiveContext, CanvasSelectionContext, ContextService } from '../../core/types/context';
+import type {
+	ActiveContext,
+	CanvasSelectionContext,
+	ContextService,
+	ExcalidrawSelectionContext,
+} from '../../core/types/context';
 import {
 	buildCanvasSelection,
+	buildExcalidrawSelection,
 	canvasSelectionKey,
+	excalidrawSelectionKey,
 	type CachedEditorSelection,
 	type CanvasNodeSnapshot,
+	type ExcalidrawElementSnapshot,
 	resolveNextEditorSelection,
 } from '../../core/context/selection';
 import {
@@ -32,6 +40,17 @@ type CanvasNode = CanvasCardData & { getData?: () => CanvasCardData };
 type CanvasView = ItemView & {
 	canvas?: { selection?: Set<CanvasNode> };
 	file?: { path?: unknown };
+};
+type ExcalidrawRawElement = ExcalidrawElementSnapshot & {
+	containerId?: unknown;
+};
+type ExcalidrawView = ItemView & {
+	file?: { path?: unknown };
+	excalidrawAPI?: {
+		getAppState?: () => { selectedElementIds?: Record<string, boolean> } | null | undefined;
+		getSceneElements?: () => readonly ExcalidrawRawElement[] | null | undefined;
+	};
+	getViewSelectedElements?: () => readonly ExcalidrawRawElement[] | null | undefined;
 };
 
 const CANVAS_REFRESH_MS = 450;
@@ -66,6 +85,7 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 	private cachedEditorSelection: CachedEditorSelection | undefined;
 	private cachedVisualSelection: VisualSelection | undefined;
 	private cachedCanvasSelection: CanvasSelectionContext | undefined;
+	private cachedExcalidrawSelection: ExcalidrawSelectionContext | undefined;
 	private handoffUntil = 0;
 	private canvasTimer: number | null = null;
 	private destroyed = false;
@@ -122,7 +142,12 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 		const nextCanvas = this.readCanvasSelection(canvas);
 		const canvasChanged = canvasSelectionKey(this.cachedCanvasSelection) !== canvasSelectionKey(nextCanvas);
 		this.cachedCanvasSelection = nextCanvas;
-		this.syncCanvasRefresh(Boolean(canvas));
+		const excalidraw = view?.getViewType() === 'excalidraw' ? view as ExcalidrawView : undefined;
+		const nextExcalidraw = this.readExcalidrawSelection(excalidraw);
+		const excalidrawChanged =
+			excalidrawSelectionKey(this.cachedExcalidrawSelection) !== excalidrawSelectionKey(nextExcalidraw);
+		this.cachedExcalidrawSelection = nextExcalidraw;
+		this.syncCanvasRefresh(Boolean(canvas || excalidraw));
 		return {
 			context: {
 				activeFile: path,
@@ -130,8 +155,9 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 				cursor: ObsidianEditorAdapter.getCursor(markdown?.editor),
 				openFiles: this.includeOpenTabs() ? this.getOpenNotePaths(path) : undefined,
 				canvasSelection: nextCanvas,
+				excalidrawSelection: nextExcalidraw,
 			},
-			selectionChanged: editorChanged || canvasChanged,
+			selectionChanged: editorChanged || canvasChanged || excalidrawChanged,
 		};
 	}
 
@@ -231,6 +257,7 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 			if (this.contentLeaf?.view.containerEl.ownerDocument === doc) {
 				this.contentLeaf = null;
 				this.cachedCanvasSelection = undefined;
+				this.cachedExcalidrawSelection = undefined;
 				this.stopCanvasRefresh();
 			}
 		}
@@ -272,6 +299,55 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 			}
 		}
 		return buildCanvasSelection(canvasPath, snapshots(view.canvas.selection));
+	}
+
+	private readExcalidrawSelection(view?: ExcalidrawView): ExcalidrawSelectionContext | undefined {
+		const filePath = view?.file?.path;
+		if (typeof filePath !== 'string' || !filePath || !view) return;
+		try {
+			const api = view.excalidrawAPI;
+			const selectedMap = api?.getAppState?.()?.selectedElementIds;
+			const rawElements = api?.getSceneElements?.();
+			if (selectedMap && typeof selectedMap === 'object' && Array.isArray(rawElements)) {
+				// One pass (this runs on every poll): keep the selected elements, and the
+				// text bound to a selected container, which can come before or after it.
+				const allElements: readonly ExcalidrawRawElement[] = rawElements;
+				const boundTextByContainer = new Map<string, string>();
+				const selectedElements: ExcalidrawRawElement[] = [];
+				for (const el of allElements) {
+					if (el.isDeleted === true) continue;
+					if (typeof el.id === 'string' && selectedMap[el.id]) selectedElements.push(el);
+					if (
+						el.type === 'text' &&
+						typeof el.containerId === 'string' &&
+						selectedMap[el.containerId] &&
+						typeof el.text === 'string' &&
+						el.text.trim()
+					) {
+						boundTextByContainer.set(el.containerId, el.text);
+					}
+				}
+				const selected: ExcalidrawElementSnapshot[] = selectedElements.map((el) => ({
+					id: el.id,
+					type: el.type,
+					text:
+						typeof el.text === 'string' && el.text.trim()
+							? el.text
+							: boundTextByContainer.get(el.id as string),
+					name: el.name,
+					isDeleted: el.isDeleted,
+				}));
+				return buildExcalidrawSelection(filePath, selected);
+			}
+			const fallbackSelected = view.getViewSelectedElements?.();
+			if (Array.isArray(fallbackSelected)) {
+				const fallbackElements: readonly ExcalidrawRawElement[] = fallbackSelected;
+				return buildExcalidrawSelection(filePath, fallbackElements);
+			}
+		} catch {
+			// Ignore malformed third-party Excalidraw view state.
+		}
+		return undefined;
 	}
 
 	private isHandoff(): boolean {
@@ -360,6 +436,7 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 		cancelHighlightRetriesForWindow();
 		this.contentLeaf = null;
 		this.cachedCanvasSelection = undefined;
+		this.cachedExcalidrawSelection = undefined;
 		for (const binding of this.documents.values()) binding.dispose();
 		this.documents.clear();
 		for (const cleanup of this.cleanups) cleanup();

@@ -32,6 +32,7 @@ import {
 	setMcpServerEnabled,
 	type McpServerListItem,
 } from './core/models/mcp-config';
+import { isCompanionMcpServerRunning } from './core/types/companion-mcp';
 import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
 import { McpServerModal } from './obsidian/views/mcp-server-modal';
 import { findInstructionFiles, openVaultInstructions } from './obsidian/vault-instructions';
@@ -467,9 +468,18 @@ export class AntidianSettingTab extends PluginSettingTab {
 		} else {
 			for (const companion of companions) {
 				const enabled = !disabledSet.has(companion.pluginId);
+				const running = isCompanionMcpServerRunning(companion);
+				const statusParts = running
+					? ['http', companion.url ?? '', `auto-detected (${companion.pluginId})`]
+					: [
+							'stopped',
+							companion.url ?? 'bridge not running',
+							`auto-detected (${companion.pluginId})`,
+							...(companion.error ? [companion.error] : []),
+						];
 				rows.push({
 					name: `${companion.pluginName} (${companion.serverName})`,
-					desc: `http · ${companion.url} · auto-detected (${companion.pluginId})`,
+					desc: statusParts.filter(Boolean).join(' · '),
 					render: (setting) => {
 						setting.addToggle((toggle) => {
 							toggle.setValue(enabled).onChange(async (nextEnabled) => {

@@ -48,9 +48,11 @@ import type { McpToolServer } from './mcp-tool-server';
 import {
 	classifyToolPermission,
 	readFileRoots,
+	type ToolPermissionAnnotations,
 	type ToolPermissionVerdict,
 } from './tool-permissions';
 import {
+	isCompanionMcpServerRunning,
 	toAcpHttpMcpServer,
 	type CompanionMcpResolver,
 } from '../types/companion-mcp';
@@ -555,6 +557,11 @@ export class AntigravityAcpClient {
 	private activeAnswerChunks: string[] = [];
 	/** Raw tool names (as agy names them) of this turn's tool calls, by call id. */
 	private activeToolNames = new Map<string, string>();
+	/** Optional ACP tool call metadata (kind/annotations) cached by call id for permission checks. */
+	private activeToolMeta = new Map<
+		string,
+		{ kind?: string; annotations?: ToolPermissionAnnotations }
+	>();
 	/** Tools this turn's permission requests were refused for, by name. */
 	private rejectedTools = new Map<string, BlockedTool>();
 	/** Permission scopes the user allowed for the rest of this session. */
@@ -1197,6 +1204,7 @@ export class AntigravityAcpClient {
 		this.activeCallbacks = callbacks ?? null;
 		this.activeAnswerChunks = [];
 		this.activeToolNames.clear();
+		this.activeToolMeta.clear();
 		this.rejectedTools.clear();
 		this.elicitationOutcomes.clear();
 
@@ -1325,6 +1333,7 @@ export class AntigravityAcpClient {
 			this.activeCallbacks = null;
 			this.activeAnswerChunks = [];
 			this.activeToolNames.clear();
+			this.activeToolMeta.clear();
 			this.rejectedTools.clear();
 			this.elicitationOutcomes.clear();
 			this.cancelActiveUserPrompts();
@@ -1413,6 +1422,7 @@ export class AntigravityAcpClient {
 
 		this.companionMcpServerNames.clear();
 		for (const companion of this.getCompanionMcpServers?.() ?? []) {
+			if (!isCompanionMcpServerRunning(companion)) continue;
 			if (seenNames.has(companion.serverName)) continue;
 			seenNames.add(companion.serverName);
 			this.companionMcpServerNames.add(companion.serverName);
@@ -1943,12 +1953,17 @@ export class AntigravityAcpClient {
 					toolCallId?: string;
 					title?: string;
 					name?: string;
+					kind?: string;
+					annotations?: ToolPermissionAnnotations;
 					rawInput?: Record<string, unknown>;
 			  }
 			| undefined;
 		const options =
 			(params.options as PermissionOption[] | undefined) ?? [];
 
+		const cachedMeta = toolCall?.toolCallId
+			? this.activeToolMeta.get(toolCall.toolCallId)
+			: undefined;
 		const rawName =
 			toolCall?.name ??
 			(toolCall?.toolCallId ? this.activeToolNames.get(toolCall.toolCallId) : undefined) ??
@@ -1962,6 +1977,8 @@ export class AntigravityAcpClient {
 			readRoots: readFileRoots(this.cwd, this.appDataDir, undefined, sessionId),
 			planMode: this.mcpToolServer?.isPlanMode() ?? false,
 			mcpServerNames: [...this.companionMcpServerNames],
+			toolKind: typeof toolCall?.kind === 'string' ? toolCall.kind : cachedMeta?.kind,
+			toolAnnotations: toolCall?.annotations ?? cachedMeta?.annotations,
 		});
 		const toolName = stripMcpPrefix(rawName) || 'unknown tool';
 
@@ -2168,6 +2185,18 @@ export class AntigravityAcpClient {
 			if (update.toolCallId && rawName) {
 				// The raw name: permission requests may name the tool only by this id.
 				this.activeToolNames.set(update.toolCallId, rawName);
+			}
+			if (update.toolCallId) {
+				const extra = update as unknown as {
+					kind?: unknown;
+					annotations?: ToolPermissionAnnotations;
+				};
+				if (typeof extra.kind === 'string' || extra.annotations) {
+					this.activeToolMeta.set(update.toolCallId, {
+						kind: typeof extra.kind === 'string' ? extra.kind : undefined,
+						annotations: extra.annotations,
+					});
+				}
 			}
 			const toolArgs = update.args ?? update.rawInput ?? {};
 			if (displayName === 'update_steps') {
