@@ -27,7 +27,7 @@
   <a href="README.md">English</a> · <strong>简体中文</strong>
 </p>
 
-> 本文是 [README.md](README.md) 的中文译本，已同步至 1.4.1 版。如有出入，以英文版为准。插件界面目前只有英文，因此下文中的按钮、设置和命令名称保留英文原文。
+> 本文是 [README.md](README.md) 的中文译本，已同步至 1.5.0 版。如有出入，以英文版为准。插件界面目前只有英文，因此下文中的按钮、设置和命令名称保留英文原文。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
@@ -78,7 +78,7 @@ Antidian 把 Google 的 Antigravity 智能体带进 Obsidian，并让它以谨�
 
 ## 使用
 
-在侧边栏底部的输入框中输入。用 `@` 提及笔记或附加文件，用 `/` 调用斜杠命令和技能，用 `Shift+Tab` 切换权限模式（`Ask → Plan → Auto`）。输入框为空时，`↑` 和 `↓` 可以在本次对话中已发送的消息之间切换，`Esc` 清除调出的消息。智能体回答时按 `Enter` 可以把下一条消息加入队列：它会在回答结束后发送，在此之前你可以编辑或放弃它。停止回答时，队列中的消息会回到输入框。在对话抽屉中按 `/` 可聚焦搜索框。在笔记中选中的文本、在 Canvas 中选中的卡片，会以标签形式显示在输入框上方（例如 **3 lines selected**），并随下一条消息一起发送；输入时笔记中的选区会保持高亮。和当前笔记的标签一样，点击标签即可不发送它。若想发送笔记中的文本而不保持选中，选中后运行 `Antidian: Add selection to chat`，或右键点击选中的文本、文件或一组文件并选择 **Add to Antidian**。每条助手回复下方都可以复制、插入当前笔记或据此新建笔记；也可以高亮回复中的一段，选择 **Quote** 把它引用到对话中，选择 **Side question** 就它单独提问，或选择 **Insert** 直接插入笔记。
+在侧边栏底部的输入框中输入。用 `@` 提及笔记或附加文件，用 `/` 调用斜杠命令和技能，用 `Shift+Tab` 切换权限模式（`Ask → Plan → Auto`）。输入框为空时，`↑` 和 `↓` 可以在本次对话中已发送的消息之间切换，`Esc` 清除调出的消息。智能体回答时按 `Enter` 可以把下一条消息加入队列：它会在回答结束后发送，在此之前你可以编辑或放弃它。停止回答时，队列中的消息会回到输入框。在对话抽屉中按 `/` 可聚焦搜索框。在笔记中选中的文本、在 Canvas 中选中的卡片、在 Excalidraw 绘图中选中的元素，会以标签形式显示在输入框上方（例如 **3 lines selected** 或 **2 elements selected**），并随下一条消息一起发送；输入时笔记中的选区会保持高亮。和当前笔记的标签一样，点击标签即可不发送它。若想发送笔记中的文本而不保持选中，选中后运行 `Antidian: Add selection to chat`，或右键点击选中的文本、文件或一组文件并选择 **Add to Antidian**。每条助手回复下方都可以复制、插入当前笔记或据此新建笔记；也可以高亮回复中的一段，选择 **Quote** 把它引用到对话中，选择 **Side question** 就它单独提问，或选择 **Insert** 直接插入笔记。
 
 ### 权限模式
 
@@ -145,7 +145,7 @@ Read the daily notes from the last 7 days, then write a review with three sectio
 
 在 **Settings → Antidian → MCP servers** 中添加更多工具：
 
-- **配套插件**：专为 Antidian 设计的 Obsidian 插件（例如 **Excalidraw MCP**）启用后会被自动发现。可以在这个列表中单独开启或关闭每一个。
+- **配套插件**：专为 Antidian 设计的 Obsidian 插件（例如 **Excalidraw MCP**）启用后会被自动发现；其服务器未运行时显示为 **stopped**。可以在这个列表中单独开启或关闭每一个。
 - **你自己的 MCP 服务器**：添加、编辑、开启或关闭、删除服务器，无论它运行在你的电脑上还是在线上。Antigravity CLI 使用同一份列表。修改会在新对话中生效。
 
 ## 设置
@@ -180,7 +180,7 @@ Antidian 在后台运行 Google 官方的 Antigravity CLI（`agy`）。智能体
 
 Antidian 需要驱动一个本地智能体进程，因此 Obsidian 的自动审核会在插件页面上列出以下能力：
 
-- **执行命令**（`child_process`）：直接启动 `agy` 程序（不经过 shell），并运行 `tar` 解压下载的文件。智能体没有 shell 权限：它用内置工具运行命令或写入文件的请求都会被拒绝；仓库访问通过 MCP 服务器进行，因此它的内置文件工具无法打开你的仓库。无需询问即可进行的操作只有：读取技能文件（`<vault>/.agents/skills/`、`~/.agents/skills/`、`~/.gemini/config/skills/`）、`agy` 保存在 `~/.gemini/<app-data-dir>/mcp/<server>/` 中的 MCP 工具定义，以及当前会话保存在 `~/.gemini/<app-data-dir>/brain/<session>/.system_generated/` 下的工具输出，此外还可以搜索和打开网页。其他任何操作（例如读取电脑上其他位置的文件）都会等待你选择 **Allow once**、**Allow for this session** 或 **Deny**。对你自己添加的 MCP 服务器以及已启用的本地 `*-antidian` 配套插件的调用会被允许，在 Plan 模式下则会先询问。当某个工具被拒绝时，`agy` 会结束这一轮对话：Antidian 会说明是哪个工具以及原因，并提供 **Continue** 按钮。
+- **执行命令**（`child_process`）：直接启动 `agy` 程序（不经过 shell），并运行 `tar` 解压下载的文件。智能体没有 shell 权限：它用内置工具运行命令或写入文件的请求都会被拒绝；仓库访问通过 MCP 服务器进行，因此它的内置文件工具无法打开你的仓库。无需询问即可进行的操作只有：读取技能文件（`<vault>/.agents/skills/`、`~/.agents/skills/`、`~/.gemini/config/skills/`）、`agy` 保存在 `~/.gemini/<app-data-dir>/mcp/<server>/` 中的 MCP 工具定义，以及当前会话保存在 `~/.gemini/<app-data-dir>/brain/<session>/.system_generated/` 下的工具输出，此外还可以搜索和打开网页。其他任何操作（例如读取电脑上其他位置的文件）都会等待你选择 **Allow once**、**Allow for this session** 或 **Deny**。对你自己添加的 MCP 服务器以及已启用的本地 `*-antidian` 配套插件的调用会被允许。在 Plan 模式下，只有只读工具无需询问即可运行：配套插件中名称表明只读的工具（例如 `get_…` 或 `list_…`），以及其他服务器中标记为只读的工具；其余调用都会先询问。当某个工具被拒绝时，`agy` 会结束这一轮对话：Antidian 会说明是哪个工具以及原因，并提供 **Continue** 按钮。
 - **访问仓库以外的文件**（`fs`）：在 `~/.gemini/bin` 中安装和更新 `agy`，读取和删除本插件在 `~/.gemini` 下的对话和日志，并读取你配置的证书文件或你通过粘贴、拖放附加的文件。
 - **枚举仓库文件**：列出文件，以便智能体搜索你的仓库、你可以 `@` 提及笔记。搜索在本地进行，只有智能体请求的结果才会被发送。
 - **剪贴板**：点击消息的复制按钮时复制该消息；粘贴到输入框时读取复制的文件路径。
