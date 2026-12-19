@@ -5,6 +5,15 @@ export interface CanvasSelectionContext {
 	nodeSummaries?: string[];
 }
 
+export interface ExcalidrawSelectionContext {
+	filePath: string;
+	elementIds: string[];
+	/** Optional human-readable summaries of selected elements (type/text/name). */
+	elementSummaries?: string[];
+	/** How many elements are selected; `elementIds` holds at most the first 20. */
+	totalCount?: number;
+}
+
 export interface ActiveContext {
 	activeFile?: string;
 	selection?: string;
@@ -15,6 +24,7 @@ export interface ActiveContext {
 	/** Other notes open in tabs (only when the user turned this on); their outlines are sent, not their text. */
 	openFiles?: string[];
 	canvasSelection?: CanvasSelectionContext;
+	excalidrawSelection?: ExcalidrawSelectionContext;
 }
 
 export interface ContextReference {
