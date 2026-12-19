@@ -233,7 +233,19 @@ test('classifyToolPermission allows read-only companion/external MCP tools in Pl
 		allow,
 	);
 	assert.deepEqual(classifyToolPermission('mcp__excalidraw__list_frames', {}, plan), allow);
-	assert.deepEqual(classifyToolPermission('mcp_github_get_issue', {}, plan), allow);
+	// Tool names are only trusted for companion servers; other servers must annotate.
+	for (const external of [
+		'mcp_github_get_issue',
+		'mcp__postgres__query',
+		'call_mcp_tool',
+	]) {
+		const input = external === 'call_mcp_tool' ? { ServerName: 'postgres', ToolName: 'query' } : {};
+		assert.equal(classifyToolPermission(external, input, plan).kind, 'ask', `${external} should ask in Plan mode`);
+	}
+	assert.deepEqual(
+		classifyToolPermission('mcp__github__get_issue', {}, { ...plan, toolAnnotations: { readOnlyHint: true } }),
+		allow,
+	);
 
 	// Explicit MCP annotations and ACP toolKind
 	assert.deepEqual(
@@ -285,6 +297,9 @@ test('classifyToolPermission allows read-only companion/external MCP tools in Pl
 		'mcp_excalidraw_align_elements',
 		'mcp_excalidraw_get_and_delete',
 		'mcp_excalidraw_export_image',
+		'mcp_excalidraw_find_and_replace',
+		'mcp_excalidraw_read_and_send_digest',
+		'mcp_excalidraw_list_and_merge',
 	]) {
 		assert.equal(classifyToolPermission(mutating, {}, plan).kind, 'ask', `${mutating} should ask in Plan mode`);
 	}

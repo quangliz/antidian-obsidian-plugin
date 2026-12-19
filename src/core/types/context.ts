@@ -10,6 +10,8 @@ export interface ExcalidrawSelectionContext {
 	elementIds: string[];
 	/** Optional human-readable summaries of selected elements (type/text/name). */
 	elementSummaries?: string[];
+	/** How many elements are selected; `elementIds` holds at most the first 20. */
+	totalCount?: number;
 }
 
 export interface ActiveContext {

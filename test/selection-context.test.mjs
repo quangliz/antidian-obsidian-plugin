@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
 	buildCanvasSelection, buildExcalidrawSelection, canvasSelectionKey, countSelectionLines,
-	excalidrawSelectionKey, formatExcalidrawSelectionPillLabel, formatSelectionPillLabel,
+	excalidrawSelectionCount, excalidrawSelectionKey, formatExcalidrawSelectionPillLabel, formatSelectionPillLabel,
 	resolveNextEditorSelection, resolveVisibleSelections,
 } from '../src/core/context/selection.ts';
 import { ContextCompiler } from '../src/core/context/compiler.ts';
@@ -108,6 +108,9 @@ test('Excalidraw summaries format types/labels, skip deleted/duplicates, and cap
 	];
 	const result = buildExcalidrawSelection('Drawings/arch.excalidraw.md', elements);
 	assert.equal(result.elementIds.length, 20);
+	// The pill and context report every selected element, not just the summarized ones.
+	assert.equal(result.totalCount, 24);
+	assert.equal(excalidrawSelectionCount(result), 24);
 	assert.deepEqual(result.elementSummaries.slice(0, 4), [
 		'- r1 (rectangle): Service Box',
 		'- f1 (frame): Cluster A',

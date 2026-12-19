@@ -261,4 +261,50 @@ describe('companion MCP discovery helpers', () => {
 			],
 		);
 	});
+	it('discoverCompanionMcpServers reads stopped details from getAntidianMcpServerStatus()', () => {
+		const fakeApp = {
+			plugins: {
+				enabledPlugins: new Set(['excalidraw-mcp-antidian']),
+				plugins: {
+					'excalidraw-mcp-antidian': {
+						manifest: { id: 'excalidraw-mcp-antidian', name: 'Excalidraw MCP' },
+						getAntidianMcpServer: () => null,
+						getAntidianMcpServerStatus: () => ({
+							name: 'excalidraw',
+							url: 'http://127.0.0.1:27129/mcp',
+							running: false,
+							status: 'stopped',
+							error: 'EADDRINUSE',
+						}),
+					},
+				},
+			},
+		};
+		const [server] = discoverCompanionMcpServers(fakeApp);
+		assert.equal(server.serverName, 'excalidraw');
+		assert.equal(server.url, 'http://127.0.0.1:27129/mcp');
+		assert.equal(server.status, 'stopped');
+		assert.equal(server.error, 'EADDRINUSE');
+		assert.equal(isCompanionMcpServerRunning(server), false);
+	});
+
+	it('a stopped companion does not take the name of a running one', () => {
+		const fakeApp = {
+			plugins: {
+				enabledPlugins: new Set(['a-stopped-antidian', 'b-running-antidian']),
+				plugins: {
+					'a-stopped-antidian': {
+						manifest: { id: 'a-stopped-antidian', name: 'A Stopped' },
+						getAntidianMcpServer: () => ({ name: 'shared', status: 'stopped' }),
+					},
+					'b-running-antidian': {
+						manifest: { id: 'b-running-antidian', name: 'B Running' },
+						getAntidianMcpServer: () => ({ name: 'shared', url: 'http://127.0.0.1:31000/mcp' }),
+					},
+				},
+			},
+		};
+		const running = discoverCompanionMcpServers(fakeApp).filter(isCompanionMcpServerRunning);
+		assert.deepEqual(running.map((s) => s.pluginId), ['b-running-antidian']);
+	});
 });

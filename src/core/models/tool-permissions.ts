@@ -159,8 +159,10 @@ function isVaultToolName(name: string): boolean {
 }
 
 /**
- * Read-only verb prefixes for external/companion MCP tools in Plan mode when
- * explicit MCP `annotations.readOnlyHint` or ACP `toolCall.kind` is absent.
+ * Read-only verb prefixes for companion MCP tools in Plan mode when explicit
+ * MCP `annotations.readOnlyHint` or ACP `toolCall.kind` is absent. Only used
+ * for companion servers (known `-antidian` plugins): on arbitrary servers a
+ * name like `query` can run any SQL statement.
  */
 const READ_ONLY_MCP_PREFIX =
 	/^(?:get|list|read|search|find|inspect|check|view|show|describe|query|fetch|lookup|count)(?:$|[_-]|[A-Z])/;
@@ -174,27 +176,72 @@ const MUTATING_MCP_TOKEN = new Set([
 	'align',
 	'append',
 	'apply',
+	'approve',
+	'archive',
+	'assign',
+	'cancel',
+	'change',
 	'clear',
+	'close',
+	'commit',
 	'connect',
+	'copy',
 	'create',
 	'delete',
+	'deploy',
+	'disable',
 	'drop',
+	'duplicate',
 	'edit',
+	'enable',
 	'exec',
 	'execute',
+	'export',
+	'forward',
+	'group',
+	'import',
 	'insert',
+	'install',
+	'invite',
+	'invoke',
+	'kill',
+	'lock',
+	'mark',
+	'merge',
+	'modify',
 	'move',
+	'overwrite',
 	'patch',
 	'post',
+	'publish',
+	'push',
 	'put',
 	'remove',
 	'rename',
+	'replace',
+	'reply',
 	'reset',
 	'restack',
+	'restore',
+	'revert',
+	'rewrite',
 	'run',
 	'save',
+	'send',
 	'set',
+	'share',
+	'start',
+	'stop',
+	'submit',
+	'sync',
+	'toggle',
+	'transfer',
+	'trigger',
+	'ungroup',
+	'uninstall',
+	'unlock',
 	'update',
+	'upload',
 	'wipe',
 	'write',
 ]);
@@ -249,7 +296,10 @@ export function classifyToolPermission(
 	// trusted; in Plan mode, allow read-only tools and ask before mutating ones.
 	const mcpTarget = parseMcpToolTarget(name, rawInput, ctx.mcpServerNames ?? []);
 	if (mcpTarget) {
-		if (!ctx.planMode || isReadOnlyMcpTool(mcpTarget.tool, rawInput, ctx)) {
+		if (
+			!ctx.planMode ||
+			isReadOnlyMcpTool(mcpTarget.tool, rawInput, ctx, mcpTarget.companion)
+		) {
 			return { kind: 'allow' };
 		}
 		return {
@@ -310,6 +360,8 @@ export function classifyToolPermission(
 interface ParsedMcpToolTarget {
 	label: string;
 	tool: string;
+	/** Whether the server is one of the companion servers Antidian gave `agy`. */
+	companion: boolean;
 }
 
 function parseMcpToolTarget(
@@ -320,20 +372,26 @@ function parseMcpToolTarget(
 	if (name === 'call_mcp_tool') {
 		const server = stringArg(rawInput, ['ServerName', 'serverName', 'server']) ?? 'unknown server';
 		const tool = stringArg(rawInput, ['ToolName', 'toolName', 'tool']) ?? 'unknown tool';
-		return { label: `${server}/${tool}`, tool };
+		return { label: `${server}/${tool}`, tool, companion: serverNames.includes(server) };
 	}
 	const double = /^mcp__(.+?)__(.+)$/.exec(name);
-	if (double) return { label: `${double[1]}/${double[2]}`, tool: double[2]! };
+	if (double) {
+		return {
+			label: `${double[1]}/${double[2]}`,
+			tool: double[2]!,
+			companion: serverNames.includes(double[1]!),
+		};
+	}
 	if (!name.startsWith('mcp_') || name.length <= 'mcp_'.length) return null;
 	const rest = name.slice('mcp_'.length);
 	const server = serverNames.find((s) => rest.startsWith(`${s}_`));
 	if (server) {
 		const tool = rest.slice(server.length + 1);
-		return { label: `${server}/${tool}`, tool };
+		return { label: `${server}/${tool}`, tool, companion: true };
 	}
 	const sep = rest.indexOf('_');
 	const inferredTool = sep > 0 ? rest.slice(sep + 1) : rest;
-	return { label: rest, tool: inferredTool };
+	return { label: rest, tool: inferredTool, companion: false };
 }
 
 function tokenizeToolName(toolName: string): string[] {
@@ -344,11 +402,16 @@ function tokenizeToolName(toolName: string): string[] {
 		.filter((token) => token.length > 0);
 }
 
-/** Whether an external/companion MCP tool call is read-only and safe to allow in Plan mode. */
+/**
+ * Whether an external/companion MCP tool call is read-only and safe to allow in
+ * Plan mode. Any server can say so with `readOnlyHint` or ACP `kind`; guessing
+ * from the tool name is only done for companion servers (`trustToolName`).
+ */
 export function isReadOnlyMcpTool(
 	toolName: string,
 	rawInput: Record<string, unknown> | undefined,
 	ctx: Pick<ToolPermissionContext, 'toolKind' | 'toolAnnotations'>,
+	trustToolName = false,
 ): boolean {
 	if (ctx.toolAnnotations?.destructiveHint === true) return false;
 	if (ctx.toolAnnotations?.readOnlyHint === false) return false;
@@ -360,6 +423,7 @@ export function isReadOnlyMcpTool(
 	if (kind === 'read' || kind === 'search') return true;
 	if (kind === 'edit' || kind === 'delete' || kind === 'move' || kind === 'execute') return false;
 
+	if (!trustToolName) return false;
 	const trimmed = toolName.trim();
 	if (!trimmed || !READ_ONLY_MCP_PREFIX.test(trimmed)) return false;
 	const tokens = tokenizeToolName(trimmed);

@@ -309,36 +309,34 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 			const selectedMap = api?.getAppState?.()?.selectedElementIds;
 			const rawElements = api?.getSceneElements?.();
 			if (selectedMap && typeof selectedMap === 'object' && Array.isArray(rawElements)) {
+				// One pass (this runs on every poll): keep the selected elements, and the
+				// text bound to a selected container, which can come before or after it.
 				const allElements: readonly ExcalidrawRawElement[] = rawElements;
 				const boundTextByContainer = new Map<string, string>();
+				const selectedElements: ExcalidrawRawElement[] = [];
 				for (const el of allElements) {
 					if (el.isDeleted === true) continue;
+					if (typeof el.id === 'string' && selectedMap[el.id]) selectedElements.push(el);
 					if (
 						el.type === 'text' &&
 						typeof el.containerId === 'string' &&
-						el.containerId &&
+						selectedMap[el.containerId] &&
 						typeof el.text === 'string' &&
 						el.text.trim()
 					) {
 						boundTextByContainer.set(el.containerId, el.text);
 					}
 				}
-				const selected: ExcalidrawElementSnapshot[] = [];
-				for (const el of allElements) {
-					if (el.isDeleted === true) continue;
-					if (typeof el.id !== 'string' || !selectedMap[el.id]) continue;
-					const text =
+				const selected: ExcalidrawElementSnapshot[] = selectedElements.map((el) => ({
+					id: el.id,
+					type: el.type,
+					text:
 						typeof el.text === 'string' && el.text.trim()
 							? el.text
-							: boundTextByContainer.get(el.id);
-					selected.push({
-						id: el.id,
-						type: el.type,
-						text,
-						name: el.name,
-						isDeleted: el.isDeleted,
-					});
-				}
+							: boundTextByContainer.get(el.id as string),
+					name: el.name,
+					isDeleted: el.isDeleted,
+				}));
 				return buildExcalidrawSelection(filePath, selected);
 			}
 			const fallbackSelected = view.getViewSelectedElements?.();

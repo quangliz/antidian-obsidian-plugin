@@ -181,6 +181,7 @@ test('workspace tracks Excalidraw element selections, enriches bound labels, and
 				'- rect-1 (rectangle): API Gateway',
 				'- frame-1 (frame): Backend',
 			],
+			totalCount: 2,
 		});
 		assert.equal(main.win.timers.size, 1);
 

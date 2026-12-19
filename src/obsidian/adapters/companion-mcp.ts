@@ -2,6 +2,7 @@ import type { App } from 'obsidian';
 import { MCP_SERVER_NAME } from '../../core/legacy-names';
 import {
 	COMPANION_MCP_PLUGIN_SUFFIX,
+	isCompanionMcpServerRunning,
 	normalizeCompanionMcpServer,
 	stoppedCompanionMcpServer,
 	type CompanionMcpServer,
@@ -15,6 +16,8 @@ interface CompanionPluginInstance {
 		version?: string;
 	};
 	getAntidianMcpServer?: () => unknown;
+	/** Optional: the descriptor even while stopped (`running`/`status`, start `error`). */
+	getAntidianMcpServerStatus?: () => unknown;
 }
 
 interface ObsidianPluginManagerLike {
@@ -48,15 +51,7 @@ export function discoverCompanionMcpServers(app: App): CompanionMcpServer[] {
 			const pluginName = instance.manifest?.name ?? pluginId;
 			const normalized =
 				raw === null || raw === undefined
-					? stoppedCompanionMcpServer(
-							pluginId,
-							pluginName,
-							{
-								description: instance.manifest?.description,
-								version: instance.manifest?.version,
-							},
-							reservedNames,
-						)
+					? describeStoppedCompanion(pluginId, pluginName, instance, reservedNames)
 					: normalizeCompanionMcpServer(
 							pluginId,
 							pluginName,
@@ -64,7 +59,9 @@ export function discoverCompanionMcpServers(app: App): CompanionMcpServer[] {
 							reservedNames,
 						);
 			if (!normalized) continue;
-			reservedNames.add(normalized.serverName);
+			// Only a running server claims its name, so a stopped companion
+			// cannot shadow a running one that uses the same name.
+			if (isCompanionMcpServerRunning(normalized)) reservedNames.add(normalized.serverName);
 			discovered.push(normalized);
 		} catch {
 			// Skip companion plugins whose MCP endpoint throws unexpectedly.
@@ -72,4 +69,39 @@ export function discoverCompanionMcpServers(app: App): CompanionMcpServer[] {
 	}
 
 	return discovered.sort((a, b) => a.pluginName.localeCompare(b.pluginName));
+}
+
+/**
+ * A companion whose `getAntidianMcpServer()` returned nothing is stopped. Its
+ * optional `getAntidianMcpServerStatus()` can say more (URL, start error);
+ * otherwise the entry is built from the plugin's manifest.
+ */
+function describeStoppedCompanion(
+	pluginId: string,
+	pluginName: string,
+	instance: CompanionPluginInstance,
+	reservedNames: ReadonlySet<string>,
+): CompanionMcpServer | null {
+	if (typeof instance.getAntidianMcpServerStatus === 'function') {
+		try {
+			const detailed = normalizeCompanionMcpServer(
+				pluginId,
+				pluginName,
+				instance.getAntidianMcpServerStatus(),
+				reservedNames,
+			);
+			if (detailed) return { ...detailed, status: 'stopped' };
+		} catch {
+			// Fall back to the manifest below.
+		}
+	}
+	return stoppedCompanionMcpServer(
+		pluginId,
+		pluginName,
+		{
+			description: instance.manifest?.description,
+			version: instance.manifest?.version,
+		},
+		reservedNames,
+	);
 }

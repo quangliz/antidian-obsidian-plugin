@@ -17,6 +17,7 @@ import { ActiveContext } from '../../core/types/context';
 import { PromptHistoryNavigator } from '../../core/context/prompt-history';
 import {
 	canvasSelectionKey,
+	excalidrawSelectionCount,
 	excalidrawSelectionKey,
 	formatExcalidrawSelectionPillLabel,
 	formatSelectionPillLabel,
@@ -548,7 +549,7 @@ export class PromptBarView {
 			if (excalidraw && excalidraw.elementIds.length > 0) {
 				this.excalidrawContextPillEl.removeClass('antidian-hidden');
 				this.excalidrawContextLabelEl.setText(
-					formatExcalidrawSelectionPillLabel(excalidraw.elementIds.length),
+					formatExcalidrawSelectionPillLabel(excalidrawSelectionCount(excalidraw)),
 				);
 				if (this.includeExcalidrawContext) {
 					this.visibleSelections.excalidrawKey = excalidrawSelectionKey(excalidraw);

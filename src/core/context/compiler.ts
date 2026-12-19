@@ -1,4 +1,4 @@
-import { canvasSelectionKey, excalidrawSelectionKey } from './selection';
+import { canvasSelectionKey, excalidrawSelectionCount, excalidrawSelectionKey } from './selection';
 import type { ActiveContext, ContextReference } from '../types/context';
 import type { NoteOutline, VaultService } from '../types/vault';
 import type { HarnessPermissionMode } from '../tools';
@@ -250,13 +250,16 @@ export class ContextCompiler {
 				excalidrawSel.elementSummaries && excalidrawSel.elementSummaries.length > 0
 					? excalidrawSel.elementSummaries
 					: excalidrawSel.elementIds.map((id) => `- Element ${id}`);
+			const shown = excalidrawSel.elementIds.length;
+			const total = excalidrawSelectionCount(excalidrawSel);
+			const countLabel = total > shown ? `first ${shown} of ${total}` : `${total}`;
 			blocks.push(
-				`[Selected Excalidraw Elements in ${excalidrawSel.filePath} (${excalidrawSel.elementIds.length}):\n${lines.join('\n')}\n]`,
+				`[Selected Excalidraw Elements in ${excalidrawSel.filePath} (${countLabel}):\n${lines.join('\n')}\n]`,
 			);
 			contextRefs.push({
 				path: excalidrawSel.filePath,
 				reason: 'Excalidraw selection',
-				snippet: `${excalidrawSel.elementIds.length} element${excalidrawSel.elementIds.length === 1 ? '' : 's'}`,
+				snippet: `${total} element${total === 1 ? '' : 's'}`,
 			});
 		}
 		this.lastExcalidrawSelectionKey = excalidrawKey;

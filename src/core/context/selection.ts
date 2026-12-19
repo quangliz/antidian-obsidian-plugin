@@ -119,10 +119,13 @@ export function buildExcalidrawSelection(
 ): ExcalidrawSelectionContext | undefined {
 	const elementIds: string[] = [];
 	const elementSummaries: string[] = [];
+	const seen = new Set<string>();
 	for (const element of elements) {
-		if (elementIds.length >= MAX_EXCALIDRAW_ELEMENTS) break;
 		if (element.isDeleted === true) continue;
-		if (typeof element.id !== 'string' || !element.id || elementIds.includes(element.id)) continue;
+		if (typeof element.id !== 'string' || !element.id || seen.has(element.id)) continue;
+		seen.add(element.id);
+		// Count every selected element, but only summarize the first few.
+		if (elementIds.length >= MAX_EXCALIDRAW_ELEMENTS) continue;
 		const type = typeof element.type === 'string' && element.type.trim() ? element.type.trim() : '';
 		const rawLabel =
 			typeof element.text === 'string' && element.text.trim()
@@ -138,13 +141,25 @@ export function buildExcalidrawSelection(
 		elementIds.push(element.id);
 		elementSummaries.push(label ? `${header}: ${label}` : header);
 	}
-	return filePath && elementIds.length ? { filePath, elementIds, elementSummaries } : undefined;
+	return filePath && elementIds.length
+		? { filePath, elementIds, elementSummaries, totalCount: seen.size }
+		: undefined;
+}
+
+/** How many Excalidraw elements are selected, including ones past the summary limit. */
+export function excalidrawSelectionCount(context: ExcalidrawSelectionContext): number {
+	return Math.max(context.totalCount ?? 0, context.elementIds.length);
 }
 
 /** One identity for the adapter, composer and compiler, including the summaries actually sent. */
 export function excalidrawSelectionKey(context?: ExcalidrawSelectionContext): string | undefined {
 	return context?.elementIds.length
-		? JSON.stringify([context.filePath, context.elementIds, context.elementSummaries ?? []])
+		? JSON.stringify([
+				context.filePath,
+				context.elementIds,
+				context.elementSummaries ?? [],
+				excalidrawSelectionCount(context),
+			])
 		: undefined;
 }
 
