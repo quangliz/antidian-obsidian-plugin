@@ -5541,6 +5541,17 @@ body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
 	font-variant-numeric: tabular-nums;
 }
 
+.antidian-trace-mode {
+	margin-left: 8px;
+	padding: 1px 8px;
+	border-radius: var(--radius-s);
+	background: var(--background-modifier-hover);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-normal);
+	vertical-align: middle;
+}
+
 .antidian-trace-banner {
 	display: flex;
 	align-items: center;

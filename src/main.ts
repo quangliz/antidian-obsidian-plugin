@@ -21,7 +21,14 @@ import {
 	ChangeHistory,
 } from './core/transactions';
 import { ObsidianChangeHistoryStorage } from './obsidian/adapters/change-history';
-import { ObsidianTurnTimingStore } from './obsidian/adapters/turn-timing-store';
+import { ObsidianSavedTurnStore } from './obsidian/adapters/saved-turn-store';
+import { ObsidianConversationIndexStore } from './obsidian/adapters/conversation-index-store';
+import {
+	CONVERSATION_INDEX_KEYS,
+	pruneDeletedSessions,
+	readLegacyConversationIndex,
+} from './core/sessions/conversation-index';
+import { agySessionDataExists } from './core/sessions/transcript';
 import type { ToolRegistry } from './core/tools';
 import { createReadOnlyToolRegistry } from './core/tools/vault-registry';
 import { ConversationRuntime } from './core/conversation-runtime';
@@ -49,7 +56,9 @@ export default class AntidianPlugin extends Plugin {
 	diffGenerator!: ChangeSetDiffGenerator;
 	applicator!: ChangeSetApplicator;
 	/** Each conversation's turn timings, for traces reopened later. */
-	turnTimings!: ObsidianTurnTimingStore;
+	savedTurns!: ObsidianSavedTurnStore;
+	/** Custom titles, forks, side threads, pinned and deleted conversations. */
+	conversations!: ObsidianConversationIndexStore;
 	inlineDiffController!: InlineDiffController;
 	inlineEditService!: InlineEditService;
 	inlineEditController!: InlineEditController;
@@ -98,7 +107,9 @@ export default class AntidianPlugin extends Plugin {
 			new ObsidianChangeHistoryStorage(this.app, `${pluginDir}/change-history.json`),
 		);
 		void changeHistory.load();
-		this.turnTimings = new ObsidianTurnTimingStore(this.app, `${pluginDir}/sessions`);
+		this.savedTurns = new ObsidianSavedTurnStore(this.app, `${pluginDir}/sessions`);
+		this.conversations = new ObsidianConversationIndexStore(this.app, `${pluginDir}/sessions/index.json`);
+		await this.loadConversationIndex();
 		this.applicator = new ChangeSetApplicator(
 			this.vaultAdapter,
 			this.validator,
@@ -386,6 +397,31 @@ export default class AntidianPlugin extends Plugin {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, stored ?? legacy);
 		if (legacy) await this.saveData(this.settings);
 		this.applyRuntimeSettings();
+	}
+
+	/**
+	 * Loads the conversation index, moving the fields older versions kept in
+	 * `data.json` into it. They leave `data.json` only once the index is saved.
+	 */
+	private async loadConversationIndex(): Promise<void> {
+		const raw = this.settings as unknown as Record<string, unknown>;
+		const legacy = readLegacyConversationIndex(raw);
+		await this.conversations.load(legacy);
+		const deleted = this.conversations.data.deletedSessions;
+		const kept = pruneDeletedSessions(deleted, (id) => agySessionDataExists(id));
+		const pruned = (kept?.length ?? 0) !== (deleted?.length ?? 0);
+		if (pruned) this.conversations.data.deletedSessions = kept;
+		if (!legacy && !pruned) return;
+		try {
+			await this.conversations.save();
+		} catch (err) {
+			console.error('Antidian: could not save the conversation index', err);
+			return;
+		}
+		if (legacy) {
+			for (const key of CONVERSATION_INDEX_KEYS) delete raw[key];
+			await this.saveData(this.settings);
+		}
 	}
 
 	async saveSettings(): Promise<void> {

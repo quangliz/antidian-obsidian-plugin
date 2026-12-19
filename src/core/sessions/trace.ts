@@ -3,6 +3,7 @@ import type {
 	ReplayedAgentEvent,
 	ReplayedMessage,
 	StoredTurnTrace,
+	TurnUsage,
 } from '../types/sessions';
 
 type ToolEvent = Extract<ReplayedAgentEvent, { type: 'tool' }>;
@@ -228,6 +229,28 @@ export function mergeStoredTraces(
 		}
 	}
 	return out;
+}
+
+/**
+ * Token totals of a reopened conversation, from its turns' usage, and the
+ * last turn's usage (its prompt size is the context in use).
+ */
+export function sumReplayedUsage(messages: ReplayedMessage[]): { total: TurnUsage; last?: TurnUsage } {
+	const total: TurnUsage = {
+		promptTokens: 0,
+		candidatesTokens: 0,
+		totalTokens: 0,
+		cachedReadTokens: 0,
+		cachedWriteTokens: 0,
+		thoughtTokens: 0,
+	};
+	let last: TurnUsage | undefined;
+	for (const m of messages) {
+		if (m.role !== 'agent' || !m.usage) continue;
+		for (const key of Object.keys(total) as Array<keyof TurnUsage>) total[key] += m.usage[key] ?? 0;
+		last = m.usage;
+	}
+	return { total, ...(last ? { last } : {}) };
 }
 
 /** Validates untrusted JSON read back from disk. */

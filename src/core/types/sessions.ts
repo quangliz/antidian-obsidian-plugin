@@ -5,6 +5,7 @@
  */
 
 import type { MediaInput } from './model';
+import type { BlockedTool } from './permissions';
 
 /** Reasoning or a tool call inside an agent turn, in original order. */
 export type ReplayedAgentEvent =
@@ -90,20 +91,27 @@ export interface TranscriptTimeline {
 }
 
 /**
- * Antidian's own timing of a finished turn, saved beside the plugin so a trace
- * reopened later keeps millisecond times, waits, and the turn's end. No text.
+ * What Antidian remembers of a finished turn that agy's transcript does not
+ * keep: its timing in milliseconds (so a reopened trace keeps exact times,
+ * waits, and the turn's end), the permission mode it ran in, whether it was
+ * stopped, and the tools that were refused. Names and times only, no text.
  */
-export interface TurnTiming {
+export interface SavedTurn {
 	startedAt: number;
 	endedAt: number;
 	tools: Array<{ toolName: string; start: number; end?: number; failed?: boolean }>;
 	waits: Array<{ label: string; start: number; end: number }>;
+	mode?: 'ask' | 'plan' | 'auto';
+	/** The user stopped the turn (agy does not log an interrupted answer). */
+	stopped?: boolean;
+	/** Tool calls refused during the turn, for the notice and its Continue button. */
+	blocked?: BlockedTool[];
 }
 
-/** Where Antidian keeps each conversation's turn timings. */
-export interface TurnTimingStore {
-	load(sessionId: string): Promise<TurnTiming[]>;
-	append(sessionId: string, timing: TurnTiming): Promise<void>;
+/** Where Antidian keeps each conversation's saved turns. */
+export interface SavedTurnStore {
+	load(sessionId: string): Promise<SavedTurn[]>;
+	append(sessionId: string, timing: SavedTurn): Promise<void>;
 	remove(sessionId: string): Promise<void>;
 }
 

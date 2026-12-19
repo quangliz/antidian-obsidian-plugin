@@ -74,12 +74,18 @@ export interface TurnSentRecord {
 	 * timing (`saved`, milliseconds), or agy's transcript alone (`transcript`, seconds).
 	 */
 	timesFrom?: 'live' | 'saved' | 'transcript';
+	/** The permission mode the turn ran in, when known. */
+	mode?: 'ask' | 'plan' | 'auto';
+	/** The user stopped the turn. */
+	stopped?: boolean;
 }
 
 export interface TurnSentRecorderOptions {
 	now?: () => number;
 	/** Tool calls to leave out of the timeline, e.g. agy's wrapper around a vault tool call. */
 	hideTool?: (toolName: string, args: Record<string, unknown>) => boolean;
+	/** The permission mode the turn runs in. */
+	mode?: 'ask' | 'plan' | 'auto';
 }
 
 const hasError = (output: unknown): boolean =>
@@ -129,6 +135,7 @@ export class TurnSentRecorder {
 		this.data = {
 			startedAt: this.now(),
 			timesFrom: 'live',
+			...(options.mode ? { mode: options.mode } : {}),
 			steps: [],
 			userText,
 			media: sentFilesFromMedia(media),

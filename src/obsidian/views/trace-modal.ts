@@ -31,6 +31,12 @@ function compactNumber(n: number): string {
 	return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
+const MODE_LABEL: Record<NonNullable<TurnSentRecord['mode']>, string> = {
+	ask: 'Ask mode',
+	plan: 'Plan mode',
+	auto: 'Auto mode',
+};
+
 const TIMES_FROM_TIP: Record<NonNullable<TurnSentRecord['timesFrom']>, string> = {
 	live: 'Timed by Antidian as the turn ran.',
 	saved: "Timed by Antidian when the turn ran (saved in the plugin folder), with model calls from agy's transcript.",
@@ -83,7 +89,11 @@ export class TurnTraceModal extends Modal {
 		contentEl.empty();
 
 		const header = contentEl.createDiv({ cls: 'antidian-trace-header' });
-		header.createDiv({ cls: 'antidian-trace-title', text: 'Trace' });
+		const title = header.createDiv({ cls: 'antidian-trace-title', text: 'Trace' });
+		if (record.mode) {
+			const chip = title.createSpan({ cls: 'antidian-trace-mode', text: MODE_LABEL[record.mode] });
+			setTooltip(chip, 'The permission mode this turn ran in.');
+		}
 		const search = header.createDiv({ cls: 'antidian-trace-search' });
 		this.searchEl = search.createEl('input', {
 			type: 'search',
@@ -126,6 +136,11 @@ export class TurnTraceModal extends Modal {
 				`${compactNumber(trace.tokens.input)} in · ${compactNumber(trace.tokens.output)} out`,
 				`Over this turn's model calls, as agy logged them. ${trace.tokens.cacheRead.toLocaleString()} input tokens were read from the cache.`,
 			);
+		}
+		if (record.stopped) {
+			const note = contentEl.createDiv({ cls: 'antidian-trace-banner' });
+			setIcon(note.createSpan({ cls: 'antidian-trace-icon' }), 'square');
+			note.createSpan({ text: 'You stopped this turn: steps after the stop are not shown.' });
 		}
 		if (record.timesFrom === 'transcript') {
 			const note = contentEl.createDiv({ cls: 'antidian-trace-banner' });

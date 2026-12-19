@@ -21,7 +21,7 @@ data.json
 # Exclude macOS Finder (System Explorer) View States
 .DS_Store
 beautiful-ui-main/
-# Per-session turn traces saved by the plugin (contain note excerpts)
+# Conversation index and saved turns written by the plugin (titles, times, tool names)
 /sessions/
 # Undo/redo history saved by the plugin (contains note snapshots)
 /change-history.json

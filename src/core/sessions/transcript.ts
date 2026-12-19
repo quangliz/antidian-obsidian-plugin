@@ -759,3 +759,22 @@ export async function deleteAgySessionData(
 		),
 	);
 }
+
+/** Whether `agy` still has any data of this session on disk. */
+export function agySessionDataExists(
+	sessionId: string,
+	appDataDir: string = resolveAppDataDir(),
+	homeDir: string = os.homedir(),
+): boolean {
+	if (!SESSION_ID_PATTERN.test(sessionId)) return false;
+	const baseDir = path.join(homeDir, '.gemini', appDataDir);
+	try {
+		return (
+			fs.existsSync(path.join(baseDir, 'brain', sessionId)) ||
+			fs.existsSync(path.join(baseDir, 'conversations', `${sessionId}.db`))
+		);
+	} catch {
+		// Unsure: keep it hidden.
+		return true;
+	}
+}

@@ -5,7 +5,10 @@ import {
 	type SentToolResult,
 	type TurnSentRecord,
 } from './sent-to-model';
-import type { ModelCallUsage, TranscriptTimeline, TurnTiming } from '../types/sessions';
+import type { ModelCallUsage, TranscriptTimeline, SavedTurn } from '../types/sessions';
+import type { BlockedToolReason } from '../types/permissions';
+
+const BLOCKED_REASONS = new Set<string>(['vault', 'write', 'shell', 'user', 'unanswered'] satisfies BlockedToolReason[]);
 
 /**
  * A turn's timeline for the trace view. Tool calls and waits are drawn as
@@ -225,10 +228,18 @@ function innerToolName(step: ToolStep): string {
 }
 
 /** The timing of a finished live turn, to save: times only, no text. */
-export function timingFromRecord(record: TurnSentRecord): TurnTiming | undefined {
+export function savedTurnFromRecord(
+	record: TurnSentRecord,
+	extra: Pick<SavedTurn, 'mode' | 'stopped' | 'blocked'> = {},
+): SavedTurn | undefined {
 	if (record.startedAt === undefined || record.endedAt === undefined) return undefined;
 	const steps = record.steps ?? [];
 	return {
+		...(extra.mode ? { mode: extra.mode } : {}),
+		...(extra.stopped ? { stopped: true } : {}),
+		...(extra.blocked && extra.blocked.length > 0
+			? { blocked: extra.blocked.slice(0, MAX_TIMED_STEPS).map(({ name, reason }) => ({ name, reason })) }
+			: {}),
 		startedAt: record.startedAt,
 		endedAt: record.endedAt,
 		tools: steps
@@ -250,24 +261,24 @@ const isRecordObj = (v: unknown): v is Record<string, unknown> =>
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** Turns kept per conversation: older timings are dropped (their traces fall back to agy's seconds). */
-export const MAX_SAVED_TIMINGS = 200;
+export const MAX_SAVED_TURNS = 200;
 /** Tool calls and waits kept per turn. */
 const MAX_TIMED_STEPS = 500;
 
 /** The saved list with `timing` added, capped. */
-export function appendTiming(list: TurnTiming[], timing: TurnTiming): TurnTiming[] {
-	const capped: TurnTiming = {
+export function appendSavedTurn(list: SavedTurn[], timing: SavedTurn): SavedTurn[] {
+	const capped: SavedTurn = {
 		...timing,
 		tools: timing.tools.slice(0, MAX_TIMED_STEPS),
 		waits: timing.waits.slice(0, MAX_TIMED_STEPS),
 	};
-	return [...list, capped].slice(-MAX_SAVED_TIMINGS);
+	return [...list, capped].slice(-MAX_SAVED_TURNS);
 }
 
 /** Validates saved timings read back from disk (untrusted). */
-export function parseTurnTimings(raw: unknown): TurnTiming[] {
+export function parseSavedTurns(raw: unknown): SavedTurn[] {
 	const list = isRecordObj(raw) && Array.isArray(raw.turns) ? raw.turns : [];
-	const out: TurnTiming[] = [];
+	const out: SavedTurn[] = [];
 	for (const item of list) {
 		if (!isRecordObj(item) || !isNum(item.startedAt) || !isNum(item.endedAt)) continue;
 		const tools = Array.isArray(item.tools) ? item.tools : [];
@@ -289,6 +300,20 @@ export function parseTurnTimings(raw: unknown): TurnTiming[] {
 						isRecordObj(w) && typeof w.label === 'string' && isNum(w.start) && isNum(w.end),
 				)
 				.map((w) => ({ label: w.label as string, start: w.start as number, end: w.end as number })),
+			...(item.mode === 'ask' || item.mode === 'plan' || item.mode === 'auto' ? { mode: item.mode } : {}),
+			...(item.stopped === true ? { stopped: true } : {}),
+			...(() => {
+				const blocked = (Array.isArray(item.blocked) ? item.blocked : [])
+					.filter(
+						(b): b is { name: string; reason: BlockedToolReason } =>
+							isRecordObj(b) &&
+							typeof b.name === 'string' &&
+							typeof b.reason === 'string' &&
+							BLOCKED_REASONS.has(b.reason),
+					)
+					.map(({ name, reason }) => ({ name, reason }));
+				return blocked.length > 0 ? { blocked } : {};
+			})(),
 		});
 	}
 	return out;
@@ -299,9 +324,9 @@ export function parseTurnTimings(raw: unknown): TurnTiming[] {
  * one that started closest before it. Antidian starts its clock a moment
  * before agy logs the message.
  */
-export function findTiming(timings: TurnTiming[], loggedAt: number | undefined): TurnTiming | undefined {
+export function findSavedTurn(timings: SavedTurn[], loggedAt: number | undefined): SavedTurn | undefined {
 	if (loggedAt === undefined) return undefined;
-	let best: TurnTiming | undefined;
+	let best: SavedTurn | undefined;
 	for (const t of timings) {
 		const lead = loggedAt - t.startedAt;
 		if (lead < -1_500 || lead > 15_000) continue;
@@ -339,10 +364,10 @@ export function findTranscriptTurn<T extends { userText: string; timeline?: Tran
 export function recordFromTimeline(
 	base: { userText: string; media?: SentFile[] },
 	timeline: TranscriptTimeline,
-	options: { timing?: TurnTiming; live?: TurnSentRecord } = {},
+	options: { timing?: SavedTurn; live?: TurnSentRecord } = {},
 ): TurnSentRecord {
 	const { live } = options;
-	const timing = options.timing ?? (live ? timingFromRecord(live) : undefined);
+	const timing = options.timing ?? (live ? savedTurnFromRecord(live) : undefined);
 	const flat = timeline.calls.flatMap((call, c) => call.tools.map((tool) => ({ call: c, tool })));
 
 	// Pair each transcript tool call with a timed one of the same name, in order.
@@ -444,6 +469,8 @@ export function recordFromTimeline(
 		...(endedAt !== undefined ? { endedAt } : {}),
 		steps: [...toolSteps, ...waits, ...modelSteps],
 		timesFrom: timing ? 'saved' : 'transcript',
+		...(timing?.mode ? { mode: timing.mode } : {}),
+		...(timing?.stopped ? { stopped: true } : {}),
 	};
 }
 

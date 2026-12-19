@@ -9,7 +9,6 @@ import {
 	type SettingDefinitionItem,
 } from 'obsidian';
 import type AntidianPlugin from './main';
-import type { SideThreadIndex } from './core/side-chat/threads';
 import {
 	type AgyBackendSource,
 	type DetectedAgyBackend,
@@ -60,27 +59,8 @@ export interface AntidianSettings {
 	showRawToolData?: boolean;
 	/** Persisted models/tier/quota snapshot for instant startup rendering. */
 	cachedMetadata?: CachedProviderMetadata;
-	/** Maps forked child session IDs to their parent session ID, label, and turn count. */
-	sessionForks?: Record<
-		string,
-		{
-			parentId: string;
-			title?: string;
-			parentTurnCount?: number;
-			/** Forked by the CLI: its own history already holds the parent's turns. */
-			native?: boolean;
-		}
-	>;
-	/** Custom user-assigned conversation titles keyed by session ID. */
-	sessionTitles?: Record<string, string>;
-	/** Side threads of each conversation (by session ID), so they can be reopened. */
-	sideThreads?: SideThreadIndex;
 	/** Width in px of the conversation drawer, when the user resized it. */
 	sessionDrawerWidth?: number;
-	/** Pinned session IDs, in the order shown at the top of the conversation drawer. */
-	pinnedSessions?: string[];
-	/** Session IDs deleted by the user (filtered from the conversation list). */
-	deletedSessions?: string[];
 	/** Companion `*-antidian` plugin IDs whose auto-detected MCP server is disabled. */
 	disabledCompanionMcps?: string[];
 }

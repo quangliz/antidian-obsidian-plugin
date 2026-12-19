@@ -23,12 +23,12 @@ import {
 	type TurnSentRecord,
 } from '../../core/sessions/sent-to-model';
 import {
-	findTiming,
+	findSavedTurn,
 	findTranscriptTurn,
 	recordFromTimeline,
-	timingFromRecord,
+	savedTurnFromRecord,
 } from '../../core/sessions/turn-trace';
-import type { TurnTiming } from '../../core/types/sessions';
+import type { SavedTurn } from '../../core/types/sessions';
 import { TurnTraceModal } from './trace-modal';
 import type { ConversationRuntime } from '../../core/conversation-runtime';
 import { Message, MediaInput } from '../../core/types/model';
@@ -67,6 +67,7 @@ import logoUrl from '../../../assets/logo-hero.png';
 import { formatForkedTitle, UNTITLED_SESSION } from './session-format';
 import {
 	mergeStoredTraces,
+	sumReplayedUsage,
 	nativeForkDividerIndex,
 	storedTurnsToReplayedMessages,
 } from '../../core/sessions/trace';
@@ -160,7 +161,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	private activeThinking: ThinkingStateView | null = null;
 	private renderedTurns: RenderedTurn[] = [];
 	/** Saved turn timings of the conversation opened from history. */
-	private replayTimings: TurnTiming[] = [];
+	private replaySavedTurns: SavedTurn[] = [];
 	/** A message submitted while a turn runs; sent when that turn ends. */
 	private readonly turnQueue = new TurnQueueManager();
 	/** Pending fork parent info, saved once the new forked ACP session gets an ID. */
@@ -447,7 +448,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.sessionMenu = new SessionMenuController(this.rootEl, {
 			getVaultName: () => vaultName,
 			listSessions: async () => {
-				const deleted = new Set(this.plugin.settings.deletedSessions ?? []);
+				const deleted = new Set(this.plugin.conversations.data.deletedSessions ?? []);
 				const sessions = await this.agent.listSessions();
 				return deleted.size > 0
 					? sessions.filter((s) => !deleted.has(s.sessionId))
@@ -455,9 +456,9 @@ export class AntidianView extends ItemView implements HoverParent {
 			},
 			getCurrentSessionId: () =>
 				this.provider.getSessionId(),
-			getSessionForks: () => this.plugin.settings.sessionForks ?? {},
-			getSessionTitles: () => this.plugin.settings.sessionTitles ?? {},
-			getSideThreads: () => parseSideThreadIndex(this.plugin.settings.sideThreads),
+			getSessionForks: () => this.plugin.conversations.data.sessionForks ?? {},
+			getSessionTitles: () => this.plugin.conversations.data.sessionTitles ?? {},
+			getSideThreads: () => parseSideThreadIndex(this.plugin.conversations.data.sideThreads),
 			onSelectSideThread: (session, threadId) => void this.openSideThread(session, threadId),
 			onDeleteSideThread: (sessionId, threadId) => this.deleteSideThread(sessionId, threadId),
 			loadDrawerWidth: () => {
@@ -468,10 +469,10 @@ export class AntidianView extends ItemView implements HoverParent {
 				this.plugin.settings.sessionDrawerWidth = width ?? undefined;
 				void this.plugin.saveSettings();
 			},
-			getPinnedSessions: () => this.plugin.settings.pinnedSessions ?? [],
+			getPinnedSessions: () => this.plugin.conversations.data.pinnedSessions ?? [],
 			setPinnedSessions: (ids) => {
-				this.plugin.settings.pinnedSessions = ids.length > 0 ? ids : undefined;
-				void this.plugin.saveSettings();
+				this.plugin.conversations.data.pinnedSessions = ids.length > 0 ? ids : undefined;
+				this.plugin.conversations.saveSoon();
 			},
 			onSelectSession: (session) => void this.switchSession(session),
 			onNewSession: () => this.startNewSession(),
@@ -564,7 +565,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		const provider = this.provider;
 		const sessionId = provider.getSessionId() ?? undefined;
 		const title =
-			(sessionId ? this.plugin.settings.sessionTitles?.[sessionId]?.trim() : undefined) ||
+			(sessionId ? this.plugin.conversations.data.sessionTitles?.[sessionId]?.trim() : undefined) ||
 			provider.getSessionTitle() ||
 			this.resumedTitle ||
 			undefined;
@@ -587,10 +588,10 @@ export class AntidianView extends ItemView implements HoverParent {
 		const provider = this.provider;
 		const currentId = provider.getSessionId();
 		const customTitle = currentId
-			? this.plugin.settings.sessionTitles?.[currentId]?.trim()
+			? this.plugin.conversations.data.sessionTitles?.[currentId]?.trim()
 			: undefined;
 		return this.loadingSession
-			? (this.plugin.settings.sessionTitles?.[this.loadingSession.sessionId]?.trim() ||
+			? (this.plugin.conversations.data.sessionTitles?.[this.loadingSession.sessionId]?.trim() ||
 				this.loadingSession.title ||
 				UNTITLED_SESSION)
 			: (customTitle ||
@@ -682,10 +683,10 @@ export class AntidianView extends ItemView implements HoverParent {
 	private renameSession(sessionId: string, newTitle: string): void {
 		const trimmed = newTitle.trim();
 		if (!trimmed) return;
-		const titles = { ...(this.plugin.settings.sessionTitles ?? {}) };
+		const titles = { ...(this.plugin.conversations.data.sessionTitles ?? {}) };
 		titles[sessionId] = trimmed;
-		this.plugin.settings.sessionTitles = titles;
-		void this.plugin.saveData(this.plugin.settings);
+		this.plugin.conversations.data.sessionTitles = titles;
+		this.plugin.conversations.saveSoon();
 
 		if (this.provider.getSessionId() === sessionId) {
 			this.resumedTitle = trimmed;
@@ -715,10 +716,10 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	/** Forgets a side thread and deletes its `agy` data; closes it if shown. */
 	private async deleteSideThread(mainId: string, threadId: string): Promise<void> {
-		this.plugin.settings.sideThreads = removeSideThread(
-			parseSideThreadIndex(this.plugin.settings.sideThreads), mainId, threadId,
+		this.plugin.conversations.data.sideThreads = removeSideThread(
+			parseSideThreadIndex(this.plugin.conversations.data.sideThreads), mainId, threadId,
 		);
-		await this.plugin.saveData(this.plugin.settings);
+		await this.plugin.conversations.save();
 		for (const view of this.plugin.listViews()) {
 			if (view.sideChatCard?.shownThreadId() === threadId) view.sideChatCard.close();
 		}
@@ -728,40 +729,40 @@ export class AntidianView extends ItemView implements HoverParent {
 	/** Remembers a side thread of conversation `mainId` so it can be reopened. */
 	private recordSideThread(mainId: string, threadId: string, question: string): void {
 		const { index, dropped } = recordSideThread(
-			parseSideThreadIndex(this.plugin.settings.sideThreads), mainId, threadId, question,
+			parseSideThreadIndex(this.plugin.conversations.data.sideThreads), mainId, threadId, question,
 		);
-		this.plugin.settings.sideThreads = index;
-		void this.plugin.saveData(this.plugin.settings);
+		this.plugin.conversations.data.sideThreads = index;
+		this.plugin.conversations.saveSoon();
 		for (const id of dropped) void deleteAgySessionData(id, resolveAuxAppDataDir());
 	}
 
 	private async deleteSession(sessionId: string): Promise<void> {
-		const deleted = new Set(this.plugin.settings.deletedSessions ?? []);
+		const deleted = new Set(this.plugin.conversations.data.deletedSessions ?? []);
 		deleted.add(sessionId);
-		this.plugin.settings.deletedSessions = [...deleted];
+		this.plugin.conversations.data.deletedSessions = [...deleted];
 
-		if (this.plugin.settings.sessionTitles?.[sessionId]) {
-			const titles = { ...this.plugin.settings.sessionTitles };
+		if (this.plugin.conversations.data.sessionTitles?.[sessionId]) {
+			const titles = { ...this.plugin.conversations.data.sessionTitles };
 			delete titles[sessionId];
-			this.plugin.settings.sessionTitles = titles;
+			this.plugin.conversations.data.sessionTitles = titles;
 		}
-		if (this.plugin.settings.pinnedSessions?.includes(sessionId)) {
-			const pinned = this.plugin.settings.pinnedSessions.filter((id) => id !== sessionId);
-			this.plugin.settings.pinnedSessions = pinned.length > 0 ? pinned : undefined;
+		if (this.plugin.conversations.data.pinnedSessions?.includes(sessionId)) {
+			const pinned = this.plugin.conversations.data.pinnedSessions.filter((id) => id !== sessionId);
+			this.plugin.conversations.data.pinnedSessions = pinned.length > 0 ? pinned : undefined;
 		}
-		if (this.plugin.settings.sessionForks?.[sessionId]) {
-			const forks = { ...this.plugin.settings.sessionForks };
+		if (this.plugin.conversations.data.sessionForks?.[sessionId]) {
+			const forks = { ...this.plugin.conversations.data.sessionForks };
 			delete forks[sessionId];
-			this.plugin.settings.sessionForks = forks;
+			this.plugin.conversations.data.sessionForks = forks;
 		}
 
 		// Its side threads go with it.
-		const sides = forgetSideThreads(parseSideThreadIndex(this.plugin.settings.sideThreads), sessionId);
-		this.plugin.settings.sideThreads = sides.index;
+		const sides = forgetSideThreads(parseSideThreadIndex(this.plugin.conversations.data.sideThreads), sessionId);
+		this.plugin.conversations.data.sideThreads = sides.index;
 
-		await this.plugin.saveData(this.plugin.settings);
+		await this.plugin.conversations.save();
 		void deleteAgySessionData(sessionId);
-		void this.plugin.turnTimings.remove(sessionId);
+		void this.plugin.savedTurns.remove(sessionId);
 		for (const id of sides.dropped) void deleteAgySessionData(id, resolveAuxAppDataDir());
 
 		if (this.provider.getSessionId() === sessionId) {
@@ -811,10 +812,10 @@ export class AntidianView extends ItemView implements HoverParent {
 			const [replayed, stored, timings] = await Promise.all([
 				this.agent.loadSession(session.sessionId),
 				loadAgyTranscriptTurns(session.sessionId).catch(() => []),
-				this.plugin.turnTimings.load(session.sessionId),
+				this.plugin.savedTurns.load(session.sessionId),
 			]);
 			if (myToken !== this.turnToken) return;
-			this.replayTimings = timings;
+			this.replaySavedTurns = timings;
 			const childMessages = mergeStoredTraces(replayed, stored);
 			const prefixMessages = await this.resolveForkPrefixMessages(
 				session.sessionId,
@@ -824,9 +825,16 @@ export class AntidianView extends ItemView implements HoverParent {
 			loadingEl?.remove();
 			this.history = [];
 			this.resetSessionStats();
-			const fork = this.plugin.settings.sessionForks?.[session.sessionId];
+			const usage = sumReplayedUsage(childMessages);
+			this.sessionPromptTokens = usage.total.promptTokens;
+			this.sessionCandidateTokens = usage.total.candidatesTokens;
+			this.sessionTotalTokens = usage.total.totalTokens;
+			this.sessionCachedReadTokens = usage.total.cachedReadTokens;
+			this.sessionThoughtTokens = usage.total.thoughtTokens;
+			this.lastTurnPromptTokens = usage.last?.promptTokens ?? 0;
+			const fork = this.plugin.conversations.data.sessionForks?.[session.sessionId];
 			const customTitle =
-				this.plugin.settings.sessionTitles?.[session.sessionId];
+				this.plugin.conversations.data.sessionTitles?.[session.sessionId];
 			this.resumedTitle =
 				customTitle?.trim() ||
 				(fork ? formatForkedTitle(session, fork) : (session.title ?? null));
@@ -862,7 +870,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		if (visited.has(sessionId)) return [];
 		visited.add(sessionId);
 
-		const fork = this.plugin.settings.sessionForks?.[sessionId];
+		const fork = this.plugin.conversations.data.sessionForks?.[sessionId];
 		// The CLI's own history of a native fork already starts with the parent's turns.
 		if (fork?.native) return [];
 		const fallbackForkTurns = childStored[0]?.forkedContext;
@@ -963,10 +971,20 @@ export class AntidianView extends ItemView implements HoverParent {
 					.slice(0, i)
 					.reverse()
 					.find((m) => m.role === 'user');
+				// agy logged the user's message at this time; Antidian saved the turn just before.
+				const loggedAt = timeline?.startedAt ?? (message.timestamp ? Date.parse(message.timestamp) : undefined);
+				const saved = findSavedTurn(this.replaySavedTurns, Number.isFinite(loggedAt) ? loggedAt : undefined);
+				const isLastAnswer = !messages.slice(i + 1).some((m) => m.role === 'agent');
 				const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
 				await MarkdownRenderer.render(this.app, message.text, answerEl, '', this);
 				linkifyCodeWikilinks(this.app, answerEl, '');
 				markTableWrappers(answerEl);
+				if (saved?.stopped) {
+					answerEl.createEl('p', { text: 'Stopped', cls: 'antidian-stopped-text' });
+				}
+				if (saved?.blocked?.length) {
+					this.renderBlockedNotice(agentMsg, saved.blocked, { withContinue: isLastAnswer });
+				}
 				this.renderAgentFooterRow(agentMsg, {
 					copyText: message.text,
 					promptText: lastTurn?.userText,
@@ -983,7 +1001,7 @@ export class AntidianView extends ItemView implements HoverParent {
 											media: sentFilesFromMedia(userMessage?.media ?? []),
 										},
 										timeline,
-										{ timing: findTiming(this.replayTimings, timeline.startedAt) },
+										{ timing: saved },
 									),
 								).open()
 						: undefined,
@@ -1207,7 +1225,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			endThread: () => void this.runtime.sideChat.close(),
 			listThreads: () => {
 				const mainId = this.provider.getSessionId();
-				return mainId ? parseSideThreadIndex(this.plugin.settings.sideThreads)?.[mainId] ?? [] : [];
+				return mainId ? parseSideThreadIndex(this.plugin.conversations.data.sideThreads)?.[mainId] ?? [] : [];
 			},
 			resume: (threadId) => this.runtime.sideChat.resume(threadId),
 			relativeTime: (iso) => this.formatRelativeTimestamp(iso),
@@ -1541,7 +1559,9 @@ export class AntidianView extends ItemView implements HoverParent {
 		turnRecord.agentEl = agentMsg;
 		this.renderedTurns.push(turnRecord);
 
+		const turnMode = this.plugin.settings.permissionMode ?? 'ask';
 		const sentRecorder = new TurnSentRecorder(text, mediaToSend, {
+			mode: turnMode,
 			// agy's wrapper around a vault tool call: the vault tool has its own row.
 			hideTool: (name, args) => name === 'call_mcp_tool' && isVaultMcpServer(args),
 		});
@@ -1732,7 +1752,7 @@ export class AntidianView extends ItemView implements HoverParent {
 						),
 					);
 				},
-				this.plugin.settings.permissionMode ?? 'ask',
+				turnMode,
 				// Ask mode: each write waits here (without blocking the model) for Approve / Reject on its tool row
 				// and (when enabled) inline in the open Markdown editor.
 				async (request) => {
@@ -1787,8 +1807,12 @@ export class AntidianView extends ItemView implements HoverParent {
 
 			sentRecorder.finish();
 			const traceSessionId = this.provider.getSessionId();
-			const timing = timingFromRecord(sentRecorder.snapshot());
-			if (traceSessionId && timing) void this.plugin.turnTimings.append(traceSessionId, timing);
+			const savedTurn = savedTurnFromRecord(sentRecorder.snapshot(), {
+				mode: turnMode,
+				stopped: result.cancelled,
+				blocked: result.cancelled ? undefined : result.blockedTools,
+			});
+			if (traceSessionId && savedTurn) void this.plugin.savedTurns.append(traceSessionId, savedTurn);
 			this.history = result.updatedHistory;
 			this.updateSessionTitle();
 			turnCompleted = !result.cancelled;
@@ -1866,7 +1890,11 @@ export class AntidianView extends ItemView implements HoverParent {
 				timestamp: new Date().toISOString(),
 				usage: result.usage,
 				onFork: () => void this.forkFromTurn(turnRecord),
-				onInspect: () => void this.openLiveTrace(sentRecorder.snapshot(), traceSessionId),
+				onInspect: () =>
+					void this.openLiveTrace(
+						{ ...sentRecorder.snapshot(), ...(result.cancelled ? { stopped: true } : {}) },
+						traceSessionId,
+					),
 			});
 		} catch (err) {
 			turnCompleted = false;
@@ -1910,7 +1938,11 @@ export class AntidianView extends ItemView implements HoverParent {
 	 * Says which tool calls were refused (agy ends the turn on a refusal), with a
 	 * button that sends a prompt to carry on without them.
 	 */
-	private renderBlockedNotice(parent: HTMLElement, blocked: BlockedTool[]): void {
+	private renderBlockedNotice(
+		parent: HTMLElement,
+		blocked: BlockedTool[],
+		options: { withContinue?: boolean } = {},
+	): void {
 		const text = describeBlockedTools(blocked);
 		if (!text) return;
 		const notice = parent.createDiv({ cls: 'antidian-blocked-notice' });
@@ -1919,6 +1951,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		const body = notice.createDiv({ cls: 'antidian-blocked-notice-body' });
 		const textEl = body.createDiv({ cls: 'antidian-blocked-notice-text' });
 		void MarkdownRenderer.render(this.app, text, textEl, '', this);
+		// A reopened conversation offers Continue on its last answer only.
+		if (options.withContinue === false) return;
 		const continueBtn = body.createEl('button', {
 			cls: 'antidian-blocked-notice-continue',
 			text: 'Continue',
@@ -1941,15 +1975,15 @@ export class AntidianView extends ItemView implements HoverParent {
 		const childId = this.provider.getSessionId();
 		if (!childId || childId === pending.parentId) return;
 		this.pendingForkParent = null;
-		const forks = { ...(this.plugin.settings.sessionForks ?? {}) };
+		const forks = { ...(this.plugin.conversations.data.sessionForks ?? {}) };
 		forks[childId] = {
 			parentId: pending.parentId,
 			title: pending.title,
 			parentTurnCount: pending.parentTurnCount,
 			...(pending.native ? { native: true } : {}),
 		};
-		this.plugin.settings.sessionForks = forks;
-		void this.plugin.saveData(this.plugin.settings);
+		this.plugin.conversations.data.sessionForks = forks;
+		this.plugin.conversations.saveSoon();
 	}
 
 	private formatRelativeTimestamp(iso?: string): string {

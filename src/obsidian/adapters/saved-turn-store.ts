@@ -1,6 +1,6 @@
 import { normalizePath, type App } from 'obsidian';
-import { appendTiming, parseTurnTimings } from '../../core/sessions/turn-trace';
-import type { TurnTiming, TurnTimingStore } from '../../core/types/sessions';
+import { appendSavedTurn, parseSavedTurns } from '../../core/sessions/turn-trace';
+import type { SavedTurn, SavedTurnStore } from '../../core/types/sessions';
 
 const SESSION_ID = /^[\w-]{1,128}$/;
 
@@ -8,7 +8,7 @@ const SESSION_ID = /^[\w-]{1,128}$/;
  * Saves each conversation's turn timings (times and tool names only, no note
  * text) in the plugin folder, one small file per conversation.
  */
-export class ObsidianTurnTimingStore implements TurnTimingStore {
+export class ObsidianSavedTurnStore implements SavedTurnStore {
 	private readonly dir: string;
 	/** Writes per conversation, in order, so two turns never overwrite each other. */
 	private readonly queues = new Map<string, Promise<void>>();
@@ -21,36 +21,36 @@ export class ObsidianTurnTimingStore implements TurnTimingStore {
 	}
 
 	private pathFor(sessionId: string): string | undefined {
-		return SESSION_ID.test(sessionId) ? `${this.dir}/${sessionId}.timing.json` : undefined;
+		return SESSION_ID.test(sessionId) ? `${this.dir}/${sessionId}.turns.json` : undefined;
 	}
 
-	async load(sessionId: string): Promise<TurnTiming[]> {
+	async load(sessionId: string): Promise<SavedTurn[]> {
 		const path = this.pathFor(sessionId);
 		if (!path) return [];
 		await this.queues.get(sessionId);
 		const adapter = this.app.vault.adapter;
 		try {
 			if (!(await adapter.exists(path))) return [];
-			return parseTurnTimings(JSON.parse(await adapter.read(path)) as unknown);
+			return parseSavedTurns(JSON.parse(await adapter.read(path)) as unknown);
 		} catch {
 			return [];
 		}
 	}
 
-	append(sessionId: string, timing: TurnTiming): Promise<void> {
+	append(sessionId: string, timing: SavedTurn): Promise<void> {
 		return this.enqueue(sessionId, async (path) => {
 			const adapter = this.app.vault.adapter;
-			let list: TurnTiming[] = [];
+			let list: SavedTurn[] = [];
 			if (await adapter.exists(path)) {
 				try {
-					list = parseTurnTimings(JSON.parse(await adapter.read(path)) as unknown);
+					list = parseSavedTurns(JSON.parse(await adapter.read(path)) as unknown);
 				} catch {
 					list = [];
 				}
 			} else if (!(await adapter.exists(this.dir))) {
 				await adapter.mkdir(this.dir);
 			}
-			await adapter.write(path, JSON.stringify({ version: 1, turns: appendTiming(list, timing) }));
+			await adapter.write(path, JSON.stringify({ version: 1, turns: appendSavedTurn(list, timing) }));
 		});
 	}
 

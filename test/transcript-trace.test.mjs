@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { extractTranscriptContextText, parseAgyTranscriptJsonl } from '../src/core/sessions/transcript.ts';
 import { TurnSentRecorder } from '../src/core/sessions/sent-to-model.ts';
 import {
-	appendTiming,
-	MAX_SAVED_TIMINGS,
+	appendSavedTurn,
+	MAX_SAVED_TURNS,
 	buildTurnTrace,
-	findTiming,
+	findSavedTurn,
 	findTranscriptTurn,
-	parseTurnTimings,
+	parseSavedTurns,
 	recordFromTimeline,
-	timingFromRecord,
+	savedTurnFromRecord,
 } from '../src/core/sessions/turn-trace.ts';
 
 const T = (sec) => `2026-12-19T18:28:${String(sec).padStart(2, '0')}Z`;
@@ -119,7 +119,7 @@ test('with saved timing: millisecond times, waits, and the end of the last call'
 		],
 		waits: [{ label: 'Permission: get_scene', start: t0 + 2_104, end: t0 + 2_199 }],
 	};
-	assert.equal(findTiming([timing], turn.timeline.startedAt), timing);
+	assert.equal(findSavedTurn([timing], turn.timeline.startedAt), timing);
 	const record = recordFromTimeline({ userText: turn.userText }, turn.timeline, { timing });
 	assert.equal(record.timesFrom, 'saved');
 	const spans = buildTurnTrace(record).spans;
@@ -172,7 +172,7 @@ test('a live turn keeps its own steps and gets the real model calls from the tra
 	);
 });
 
-test('timingFromRecord keeps times only, and parseTurnTimings drops malformed entries', () => {
+test('savedTurnFromRecord keeps times only, and parseSavedTurns drops malformed entries', () => {
 	let clock = 1_000;
 	const rec = new TurnSentRecorder('secret note text', [], { now: () => clock });
 	rec.record({ type: 'tool_start', toolName: 'read_note', toolArgs: { path: 'Private.md' }, callId: 'mcp-1' });
@@ -181,7 +181,7 @@ test('timingFromRecord keeps times only, and parseTurnTimings drops malformed en
 	rec.addWaiting('Permission: read_file', 1_060, 1_090);
 	clock = 2_000;
 	rec.finish();
-	const timing = timingFromRecord(rec.snapshot());
+	const timing = savedTurnFromRecord(rec.snapshot());
 	assert.deepEqual(timing, {
 		startedAt: 1_000,
 		endedAt: 2_000,
@@ -189,23 +189,75 @@ test('timingFromRecord keeps times only, and parseTurnTimings drops malformed en
 		waits: [{ label: 'Permission: read_file', start: 1_060, end: 1_090 }],
 	});
 	assert.doesNotMatch(JSON.stringify(timing), /secret|Private/);
-	assert.equal(timingFromRecord(new TurnSentRecorder('x').snapshot()), undefined, 'unfinished turns are not saved');
+	assert.equal(savedTurnFromRecord(new TurnSentRecorder('x').snapshot()), undefined, 'unfinished turns are not saved');
 
 	assert.deepEqual(
-		parseTurnTimings({
+		parseSavedTurns({
 			turns: [timing, { startedAt: 'x' }, null, { startedAt: 1, endedAt: 2, tools: [{ toolName: 3 }], waits: 'no' }],
 		}),
 		[timing, { startedAt: 1, endedAt: 2, tools: [], waits: [] }],
 	);
-	assert.deepEqual(parseTurnTimings('garbage'), []);
+	assert.deepEqual(parseSavedTurns('garbage'), []);
 });
 
-test('appendTiming keeps the latest turns only', () => {
+test('appendSavedTurn keeps the latest turns only', () => {
 	let list = [];
-	for (let i = 0; i < MAX_SAVED_TIMINGS + 5; i++) {
-		list = appendTiming(list, { startedAt: i, endedAt: i + 1, tools: [], waits: [] });
+	for (let i = 0; i < MAX_SAVED_TURNS + 5; i++) {
+		list = appendSavedTurn(list, { startedAt: i, endedAt: i + 1, tools: [], waits: [] });
 	}
-	assert.equal(list.length, MAX_SAVED_TIMINGS);
+	assert.equal(list.length, MAX_SAVED_TURNS);
 	assert.equal(list[0].startedAt, 5);
-	assert.equal(list.at(-1).startedAt, MAX_SAVED_TIMINGS + 4);
+	assert.equal(list.at(-1).startedAt, MAX_SAVED_TURNS + 4);
+});
+
+test('a saved turn keeps the mode, a stop, and refused tools (names and reasons only)', () => {
+	let clock = 1_000;
+	const rec = new TurnSentRecorder('delete it', [], { now: () => clock, mode: 'auto' });
+	clock = 2_000;
+	rec.finish();
+	const snapshot = rec.snapshot();
+	assert.equal(snapshot.mode, 'auto');
+	const saved = savedTurnFromRecord(snapshot, {
+		mode: 'auto',
+		stopped: true,
+		blocked: [{ name: 'run_command', reason: 'shell', extra: 'dropped' }],
+	});
+	assert.deepEqual(saved, {
+		mode: 'auto',
+		stopped: true,
+		blocked: [{ name: 'run_command', reason: 'shell' }],
+		startedAt: 1_000,
+		endedAt: 2_000,
+		tools: [],
+		waits: [],
+	});
+	assert.equal('stopped' in savedTurnFromRecord(snapshot, { stopped: false }), false);
+
+	const [parsed] = parseSavedTurns({
+		turns: [{ ...saved, mode: 'yolo', blocked: [...saved.blocked, { name: 'x', reason: 'nope' }, 'junk'] }],
+	});
+	assert.equal(parsed.mode, undefined, 'an unknown mode is dropped');
+	assert.deepEqual(parsed.blocked, [{ name: 'run_command', reason: 'shell' }]);
+	assert.equal(parsed.stopped, true);
+
+	const [turn] = parseAgyTranscriptJsonl(jsonl);
+	const record = recordFromTimeline({ userText: turn.userText }, turn.timeline, { timing: saved });
+	assert.equal(record.mode, 'auto');
+	assert.equal(record.stopped, true);
+});
+
+test('sumReplayedUsage adds up the token use of a reopened conversation', async () => {
+	const { sumReplayedUsage } = await import('../src/core/sessions/trace.ts');
+	const u = (p, c) => ({ promptTokens: p, candidatesTokens: c, totalTokens: p + c, cachedReadTokens: 1, cachedWriteTokens: 0, thoughtTokens: 2 });
+	const { total, last } = sumReplayedUsage([
+		{ role: 'user', text: 'a' },
+		{ role: 'agent', text: 'b', usage: u(100, 10) },
+		{ role: 'user', text: 'c' },
+		{ role: 'agent', text: 'd' },
+		{ role: 'user', text: 'e' },
+		{ role: 'agent', text: 'f', usage: u(300, 30) },
+	]);
+	assert.deepEqual(total, { promptTokens: 400, candidatesTokens: 40, totalTokens: 440, cachedReadTokens: 2, cachedWriteTokens: 0, thoughtTokens: 4 });
+	assert.equal(last.promptTokens, 300);
+	assert.deepEqual(sumReplayedUsage([]).total.totalTokens, 0);
 });
