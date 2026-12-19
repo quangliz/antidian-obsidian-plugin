@@ -284,6 +284,21 @@ test('classifyToolPermission allows read-only companion/external MCP tools in Pl
 		classifyToolPermission('mcp_excalidraw_get_elements', {}, { ...plan, toolKind: 'edit' }).kind,
 		'ask',
 	);
+	// agy tags every call_mcp_tool as `execute`: that must not block a read-only companion tool.
+	assert.deepEqual(
+		classifyToolPermission('call_mcp_tool', { ServerName: 'excalidraw', ToolName: 'get_scene_info' }, {
+			...plan,
+			toolKind: 'execute',
+		}),
+		allow,
+	);
+	assert.equal(
+		classifyToolPermission('call_mcp_tool', { ServerName: 'excalidraw', ToolName: 'create_elements' }, {
+			...plan,
+			toolKind: 'execute',
+		}).kind,
+		'ask',
+	);
 
 	// Mutating / ambiguous MCP tools still ask in Plan mode
 	for (const mutating of [

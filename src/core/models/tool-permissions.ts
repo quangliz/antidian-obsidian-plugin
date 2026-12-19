@@ -421,7 +421,9 @@ export function isReadOnlyMcpTool(
 
 	const kind = ctx.toolKind?.trim().toLowerCase();
 	if (kind === 'read' || kind === 'search') return true;
-	if (kind === 'edit' || kind === 'delete' || kind === 'move' || kind === 'execute') return false;
+	// agy reports every `call_mcp_tool` as kind `execute`, whatever the tool
+	// does, so `execute` says nothing here; only a specific mutating kind does.
+	if (kind === 'edit' || kind === 'delete' || kind === 'move') return false;
 
 	if (!trustToolName) return false;
 	const trimmed = toolName.trim();
