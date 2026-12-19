@@ -5,6 +5,7 @@ import type { ChangeSetApplicator } from './applicator';
 import type { ChangeSetDiffGenerator } from './diff';
 import type { ChangeStagingManager } from './index';
 import type { ChangeSetValidator } from './validator';
+import { assessChangeRisk, type ChangeRisk } from './risk';
 
 /** What the user is asked to approve: exactly one staged operation. */
 export interface ApprovalRequest {
@@ -12,6 +13,8 @@ export interface ApprovalRequest {
 	toolName: string;
 	operation: ChangeOperation;
 	diff: FileDiff;
+	/** Set when Auto mode asks because the change is risky (see `assessChangeRisk`). */
+	risk?: ChangeRisk;
 }
 
 export type ApprovalDecision = 'approve' | 'reject';
@@ -22,6 +25,11 @@ export interface MutationReviewOptions {
 	/** `auto` approves valid changes without asking; `ask` calls `requestApproval`. */
 	mode: 'ask' | 'auto';
 	requestApproval?: ApprovalHandler;
+	/**
+	 * Auto mode: still ask before risky changes (deletes, moves that rewrite
+	 * links, removed properties, large removals). On unless `false`.
+	 */
+	confirmRisky?: boolean;
 	/** Keep stale-base checks accurate after a file is changed mid-turn. */
 	recordReadMtime?: (path: string, mtime: number) => void;
 	/**
@@ -142,11 +150,19 @@ export class MutationGate {
 			return { staged: false, applied: false, error: 'Could not compute a diff for this change.' };
 		}
 
-		if (opts.mode === 'auto') return this.apply(single, diff, opts);
+		let risk: ChangeRisk | undefined;
+		if (opts.mode === 'auto') {
+			risk =
+				opts.confirmRisky === false || !opts.requestApproval
+					? undefined
+					: assessChangeRisk(operation, diff);
+			if (!risk) return this.apply(single, diff, opts);
+		}
 
-		// Ask mode: ask now, answer the tool call without waiting for the user.
+		// Ask mode (or a risky Auto-mode change): ask now, answer the tool call
+		// without waiting for the user.
 		this.awaiting.set(path, single.id);
-		void this.decide(call, single, path, diff, opts).then((output) =>
+		void this.decide(call, single, path, diff, opts, risk).then((output) =>
 			opts.onDecided?.(call.callId, output),
 		);
 		return {
@@ -155,7 +171,10 @@ export class MutationGate {
 			pendingApproval: true,
 			changeId: single.id,
 			_diff: diff,
-			message: PENDING_MESSAGE,
+			...(risk ? { needsConfirmation: risk.summary } : {}),
+			message: risk
+				? `Auto mode asks the user before this kind of change (it ${risk.summary}). ${PENDING_MESSAGE}`
+				: PENDING_MESSAGE,
 		};
 	}
 
@@ -184,6 +203,7 @@ export class MutationGate {
 		path: string,
 		diff: FileDiff,
 		opts: MutationReviewOptions,
+		risk?: ChangeRisk,
 	): Promise<unknown> {
 		const record = (outcome: ReviewDecision['outcome'], detail?: string) =>
 			this.decisions.push({ changeId: single.id, toolName: call.toolName, path, outcome, detail });
@@ -195,6 +215,7 @@ export class MutationGate {
 					toolName: call.toolName,
 					operation: single.operations[0]!,
 					diff,
+					...(risk ? { risk } : {}),
 				});
 			} catch {
 				decision = 'reject';
@@ -220,7 +241,7 @@ export class MutationGate {
 				return { staged: false, applied: false, _diff: diff, error: `Approved but not applied: ${detail}` };
 			}
 
-			const output = await this.apply(single, diff, opts);
+			const output = await this.apply(single, diff, opts, true);
 			if (isRecord(output) && output.applied === true) record('applied');
 			else record('failed', isRecord(output) ? String(output.error) : undefined);
 			return output;
@@ -233,6 +254,7 @@ export class MutationGate {
 		single: ChangeSet,
 		diff: FileDiff,
 		opts: MutationReviewOptions,
+		approvedByUser = false,
 	): Promise<Record<string, unknown>> {
 		try {
 			const diffSummary =
@@ -261,12 +283,11 @@ export class MutationGate {
 			staged: false,
 			applied: true,
 			appliedChangeSetId: single.id,
-			autoApproved: opts.mode === 'auto',
+			autoApproved: !approvedByUser,
 			_diff: diff,
-			message:
-				opts.mode === 'auto'
-					? 'Change applied automatically (auto mode).'
-					: 'The user approved this change and it has been applied to the vault.',
+			message: approvedByUser
+				? 'The user approved this change and it has been applied to the vault.'
+				: 'Change applied automatically (auto mode).',
 		};
 	}
 }

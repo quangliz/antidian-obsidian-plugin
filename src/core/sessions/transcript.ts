@@ -10,6 +10,7 @@ import {
 import { stripMcpPrefix } from '../legacy-names';
 import { CONTEXT_MENTION_PATTERN } from './title';
 import { resolveAppDataDir } from '../models/app-data-dir';
+import { isVaultMcpServer } from '../models/tool-permissions';
 import { computeLineDiff, groupDiffHunks } from '../transactions/diff';
 import type { ChangeOperationType, DiffHunk, FileDiff } from '../types/changes';
 import type { MediaInput } from '../types/model';
@@ -17,6 +18,9 @@ import type {
 	ReplayedAgentEvent,
 	ReplayedMessage,
 	StoredTurnTrace,
+	TranscriptModelCall,
+	TranscriptTimeline,
+	TranscriptToolCall as TimelineToolCall,
 	TurnUsage,
 } from '../types/sessions';
 import { compactTraceValue } from './trace';
@@ -42,6 +46,7 @@ interface TranscriptStep {
 	output_tokens?: unknown;
 	thought_tokens?: unknown;
 	tool_calls?: unknown;
+	model?: unknown;
 }
 
 type ToolEvent = Extract<ReplayedAgentEvent, { type: 'tool' }>;
@@ -115,10 +120,15 @@ function parseToolResultContent(
 	readStepOutput?: (filePath: string) => string | undefined,
 ): {
 	output: unknown;
+	/** The result as text, without agy's timestamp lines. */
+	text: string;
+	createdAtMs?: number;
 	completedAtMs?: number;
 } {
 	let body = rawContent;
 	let completedAtMs: number | undefined;
+	const createdMatch = body.match(/^Created At:\s*(.+)$/m);
+	const createdAtMs = createdMatch?.[1] ? parseTimestampMs(createdMatch[1]) : undefined;
 
 	const completedMatch = body.match(/^Completed At:\s*(.+)$/m);
 	if (completedMatch?.[1]) {
@@ -161,15 +171,46 @@ function parseToolResultContent(
 	}
 
 	if (!body) {
-		return { output: undefined, completedAtMs };
+		return { output: undefined, text: '', createdAtMs, completedAtMs };
 	}
 
 	try {
 		const parsed: unknown = JSON.parse(body);
-		return { output: compactTraceValue(parsed), completedAtMs };
+		return { output: compactTraceValue(parsed), text: body, createdAtMs, completedAtMs };
 	} catch {
-		return { output: compactTraceValue(body), completedAtMs };
+		return { output: compactTraceValue(body), text: body, createdAtMs, completedAtMs };
 	}
+}
+
+const CONTEXT_BLOCK_MARKER = 'obsidian-context.md (editor contents)] is a [Text Block]:\n';
+
+/** The Obsidian context agy logged in a user message's metadata, if any. */
+export function extractTranscriptContextText(rawContent: string): string | undefined {
+	const at = rawContent.indexOf(CONTEXT_BLOCK_MARKER);
+	if (at === -1) return undefined;
+	const rest = rawContent.slice(at + CONTEXT_BLOCK_MARKER.length);
+	const ends = [rest.indexOf('\n</ADDITIONAL_METADATA>'), rest.search(/\n@\[[^\]\n]*\] is a \[/)].filter(
+		(i) => i >= 0,
+	);
+	const text = (ends.length > 0 ? rest.slice(0, Math.min(...ends)) : rest).trim();
+	return text || undefined;
+}
+
+/** A transcript tool call for the timeline; agy's `call_mcp_tool` is unwrapped to the tool it called. */
+function timelineToolCall(name: string, args: Record<string, unknown>): TimelineToolCall {
+	if (name === 'call_mcp_tool') {
+		const tool = args.ToolName ?? args.toolName;
+		const server = args.ServerName ?? args.serverName;
+		const inner = args.Arguments ?? args.arguments;
+		if (typeof tool === 'string' && tool.trim()) {
+			return {
+				toolName: tool.trim(),
+				...(typeof server === 'string' && !isVaultMcpServer(args) ? { server } : {}),
+				...(isRecord(inner) ? { args: inner } : {}),
+			};
+		}
+	}
+	return { toolName: name, args };
 }
 
 function buildDiffFromTexts(
@@ -361,6 +402,9 @@ export function parseAgyTranscriptJsonl(
 		hasUsage: boolean;
 		usage: TurnUsage;
 		savedAt: string;
+		timeline: TranscriptTimeline;
+		/** Timeline tool calls still waiting for their result, in order. */
+		pendingTimelineTools: TimelineToolCall[];
 	} | null = null;
 
 	const finalizeCurrent = () => {
@@ -384,6 +428,7 @@ export function parseAgyTranscriptJsonl(
 			durationMs,
 			usage: current.hasUsage ? current.usage : undefined,
 			savedAt: current.savedAt,
+			...(current.timeline.calls.length > 0 ? { timeline: current.timeline } : {}),
 		});
 		current = null;
 	};
@@ -438,6 +483,15 @@ export function parseAgyTranscriptJsonl(
 					thoughtTokens: 0,
 				},
 				savedAt: typeof step.created_at === 'string' ? step.created_at : '',
+				timeline: {
+					...(createdAtMs !== undefined ? { startedAt: createdAtMs } : {}),
+					...(() => {
+						const contextText = extractTranscriptContextText(rawContent);
+						return contextText ? { contextText } : {};
+					})(),
+					calls: [],
+				},
+				pendingTimelineTools: [],
 			};
 			continue;
 		}
@@ -466,17 +520,34 @@ export function parseAgyTranscriptJsonl(
 				current.usage.thoughtTokens += thoughtTokens;
 			}
 
+			const modelCall: TranscriptModelCall = {
+				...(createdAtMs !== undefined ? { start: createdAtMs } : {}),
+				...(typeof step.model === 'string' && step.model ? { model: step.model } : {}),
+				...(inputTokens > 0 || cachedRead > 0 || outputTokens > 0 || thoughtTokens > 0
+					? { usage: { input: inputTokens, cacheRead: cachedRead, output: outputTokens, thought: thoughtTokens } }
+					: {}),
+				...(typeof step.thinking === 'string' && step.thinking.trim() ? { thought: step.thinking.trim() } : {}),
+				...(typeof step.content === 'string' && step.content.trim() ? { answer: step.content.trim() } : {}),
+				tools: [],
+			};
+			current.timeline.calls.push(modelCall);
+
 			if (Array.isArray(step.tool_calls)) {
 				for (const rawCall of step.tool_calls) {
 					if (!isRecord(rawCall)) continue;
 					const call = rawCall as TranscriptToolCall;
 					if (typeof call.name !== 'string' || !call.name.trim()) continue;
+					const toolName = stripMcpPrefix(call.name.trim());
+					const toolArgs = parseTranscriptToolArgs(call.args);
 					current.events.push({
 						type: 'tool',
-						toolName: stripMcpPrefix(call.name.trim()),
-						toolArgs: parseTranscriptToolArgs(call.args),
+						toolName,
+						toolArgs,
 						status: 'in_progress',
 					});
+					const timelineTool = timelineToolCall(toolName, toolArgs);
+					modelCall.tools.push(timelineTool);
+					current.pendingTimelineTools.push(timelineTool);
 				}
 			}
 			continue;
@@ -488,7 +559,7 @@ export function parseAgyTranscriptJsonl(
 			);
 			if (!pendingTool) continue;
 			const rawContent = typeof step.content === 'string' ? step.content : '';
-			const { output, completedAtMs } = parseToolResultContent(
+			const { output, text, createdAtMs: toolStart, completedAtMs } = parseToolResultContent(
 				rawContent,
 				options?.readStepOutput,
 			);
@@ -496,6 +567,14 @@ export function parseAgyTranscriptJsonl(
 			const isError =
 				step.status === 'ERROR' ||
 				(isRecord(output) && 'error' in output && Boolean(output.error));
+			const timelineTool = current.pendingTimelineTools.shift();
+			if (timelineTool) {
+				const start = toolStart ?? createdAtMs;
+				if (start !== undefined) timelineTool.start = start;
+				if (completedAtMs !== undefined) timelineTool.end = completedAtMs;
+				timelineTool.output = text;
+				if (isError) timelineTool.failed = true;
+			}
 			pendingTool.status = isError ? 'failed' : 'completed';
 			if (isRecord(output) && !('_diff' in output)) {
 				const reconstructed = reconstructDiffFromToolArgs(

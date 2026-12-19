@@ -4,8 +4,9 @@ import type { ChangeSet } from '../types/changes';
 import type { ElicitationHandler } from '../types/elicitation';
 import type { BlockedTool, ToolPermissionHandler } from '../types/permissions';
 import type { PlanStep } from '../types/plan';
+import { builtinResultText, type SentToolResult } from '../sessions/sent-to-model';
 import { parseFocusText } from '../models/plan';
-import { blockedToolsReply } from '../models/tool-permissions';
+import { blockedToolsReply, isVaultMcpServer } from '../models/tool-permissions';
 import { type HarnessPermissionMode, type Tool, ToolRegistry } from '../tools';
 import type { ApprovalHandler, ChangeStagingManager, MutationGate } from '../transactions';
 import {
@@ -46,6 +47,10 @@ export type AgentStepEvent =
 	| { type: 'tool_end'; toolName: string; toolOutput: unknown; callId?: string }
 	| { type: 'plan_update'; steps: PlanStep[] }
 	| { type: 'focus_update'; focus: string }
+	/** The Obsidian context attached to this turn's prompt (undefined: nothing new). */
+	| { type: 'context_sent'; text?: string }
+	/** A tool result the model received this turn (for the context inspector). */
+	| { type: 'tool_result_sent'; result: SentToolResult }
 	| {
 			type: 'answer';
 			text: string;
@@ -54,6 +59,12 @@ export type AgentStepEvent =
 	  }
 	| { type: 'cancelled' }
 	| { type: 'error'; message: string };
+
+/** Per-turn settings that are not part of the conversation itself. */
+export interface AgentTurnOptions {
+	/** Auto mode: still ask before risky writes (see `assessChangeRisk`). Default true. */
+	confirmRiskyInAuto?: boolean;
+}
 
 export interface AgentRunResult {
 	answer: string;
@@ -99,7 +110,7 @@ Recommended vault workflow:
    - \`create_note\` for new notes (check first whether a matching note already exists to avoid duplicates), and \`edit_note\` only when a full-file rewrite is truly needed
    - \`move_note\` to rename or move a file (Obsidian updates links), never copy + delete
    - \`delete_note\` only when the user asks to delete; it moves the file to the trash
-3. Each write tool call is reviewed on its own. In Auto mode it is applied before the tool returns (\`applied: true\`). In Ask mode the tool returns at once with \`pendingApproval: true\`: the user is shown the change, and it is not in the vault until they approve it. Don't retry it or edit that file again until it is decided (such edits are refused); continue other work or finish your answer, saying the change awaits the user's approval. Decisions arrive later in a tool result or with the user's next message; if a change was rejected, don't retry it — ask the user instead. \`read_note\` and \`get_note_outline\` reflect applied edits only.
+3. Each write tool call is reviewed on its own. In Auto mode it is applied before the tool returns (\`applied: true\`), except risky changes (deleting a note, moving a file other notes link to, removing properties, or removing or replacing 20 or more lines), which wait for approval like in Ask mode. In Ask mode the tool returns at once with \`pendingApproval: true\`: the user is shown the change, and it is not in the vault until they approve it. Don't retry it or edit that file again until it is decided (such edits are refused); continue other work or finish your answer, saying the change awaits the user's approval. Decisions arrive later in a tool result or with the user's next message; if a change was rejected, don't retry it — ask the user instead. \`read_note\` and \`get_note_outline\` reflect applied edits only.
 4. Use a skill only when it matches the request or the user invokes it with \`/name\`. Skills cannot run scripts or shell commands here, and their vault edits still go through the \`antidian-vault\` tools.
 5. In Plan Mode (read-only), do not call write tools; present your analysis and proposed edits in markdown.
 
@@ -227,6 +238,7 @@ export class Agent {
 		signal?: AbortSignal,
 		requestElicitation?: ElicitationHandler,
 		requestPermission?: ToolPermissionHandler,
+		turnOptions: AgentTurnOptions = {},
 	): Promise<AgentRunResult> {
 		const rawContextUsed: ContextReference[] = [];
 		const readMtimes = this.readMtimes;
@@ -279,9 +291,12 @@ export class Agent {
 			};
 		}
 
+		onStep?.({ type: 'context_sent', text: turnContextText });
 		onStep?.({ type: 'thinking' });
 		onStep?.({ type: 'answer_start' });
 
+		/** Arguments of agy's built-in tool calls by id, for the context inspector. */
+		const builtinArgs = new Map<string, Record<string, unknown>>();
 		const mcpServer = this.provider.getMcpToolServer();
 		mcpServer?.setTurnContext(
 			{
@@ -301,6 +316,7 @@ export class Agent {
 								this.mutationGate!.review(call, {
 									mode: permissionMode === 'auto' ? 'auto' : 'ask',
 									requestApproval,
+									confirmRisky: turnOptions.confirmRiskyInAuto !== false,
 									recordReadMtime: (path, mtime) => readMtimes.set(path, mtime),
 									getReadMtime: (path) => readMtimes.get(path),
 									// The tool already returned a pending result; update its row.
@@ -320,9 +336,22 @@ export class Agent {
 					void beforeTool?.();
 					onStep?.({ type: 'tool_start', toolName, toolArgs, callId });
 				},
-				onToolEnd: ({ callId, toolName, toolOutput }) => {
+				onToolEnd: ({ callId, toolName, toolArgs, toolOutput, sentText, sentFiles }) => {
 					if (toolName === 'update_focus') return;
 					onStep?.({ type: 'tool_end', toolName, toolOutput, callId });
+					if (sentText !== undefined) {
+						onStep?.({
+							type: 'tool_result_sent',
+							result: {
+								callId,
+								toolName,
+								source: 'vault',
+								args: toolArgs,
+								text: sentText,
+								files: sentFiles ?? [],
+							},
+						});
+					}
 				},
 			},
 		);
@@ -337,6 +366,7 @@ export class Agent {
 					onAnswerDelta: (text) =>
 						onStep?.({ type: 'answer_delta', text }),
 					onToolStart: (toolName, toolArgs, callId) => {
+						if (callId) builtinArgs.set(callId, toolArgs);
 						void beforeTool?.();
 						onStep?.({
 							type: 'tool_start',
@@ -351,6 +381,21 @@ export class Agent {
 							toolName,
 							toolOutput,
 							callId: callId ? `acp-${callId}` : undefined,
+						});
+						const args = callId ? builtinArgs.get(callId) : undefined;
+						// agy's call_mcp_tool to the vault server: the vault tool's own
+						// result is already recorded, exactly as sent.
+						if (toolName === 'call_mcp_tool' && isVaultMcpServer(args)) return;
+						onStep?.({
+							type: 'tool_result_sent',
+							result: {
+								callId: callId ? `acp-${callId}` : undefined,
+								toolName,
+								source: 'builtin',
+								...(args ? { args } : {}),
+								text: builtinResultText(toolOutput),
+								files: [],
+							},
 						});
 					},
 					onElicitation: requestElicitation,

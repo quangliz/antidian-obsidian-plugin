@@ -21,6 +21,7 @@ import {
 	ChangeHistory,
 } from './core/transactions';
 import { ObsidianChangeHistoryStorage } from './obsidian/adapters/change-history';
+import { ObsidianTurnTimingStore } from './obsidian/adapters/turn-timing-store';
 import type { ToolRegistry } from './core/tools';
 import { createReadOnlyToolRegistry } from './core/tools/vault-registry';
 import { ConversationRuntime } from './core/conversation-runtime';
@@ -47,6 +48,8 @@ export default class AntidianPlugin extends Plugin {
 	validator!: ChangeSetValidator;
 	diffGenerator!: ChangeSetDiffGenerator;
 	applicator!: ChangeSetApplicator;
+	/** Each conversation's turn timings, for traces reopened later. */
+	turnTimings!: ObsidianTurnTimingStore;
 	inlineDiffController!: InlineDiffController;
 	inlineEditService!: InlineEditService;
 	inlineEditController!: InlineEditController;
@@ -95,6 +98,7 @@ export default class AntidianPlugin extends Plugin {
 			new ObsidianChangeHistoryStorage(this.app, `${pluginDir}/change-history.json`),
 		);
 		void changeHistory.load();
+		this.turnTimings = new ObsidianTurnTimingStore(this.app, `${pluginDir}/sessions`);
 		this.applicator = new ChangeSetApplicator(
 			this.vaultAdapter,
 			this.validator,

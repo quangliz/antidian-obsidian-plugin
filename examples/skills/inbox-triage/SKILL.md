@@ -1,6 +1,6 @@
 ---
 name: inbox-triage
-description: Sort the notes in an inbox folder into the vault: suggest a folder, a clearer title, tags, and properties for each, following how the vault is already organized, then move and tidy them with the user's approval. Use when the user asks to triage, sort, file, or clean up an inbox, a "To sort" folder, or unfiled notes.
+description: Sort the notes in an inbox folder into the vault. Suggest a folder, a clearer title, tags, and properties for each, following how the vault is already organized, then move and tidy them with the user's approval. Use when the user asks to triage, sort, file, or clean up an inbox, a "To sort" folder, or unfiled notes.
 ---
 
 # Inbox triage

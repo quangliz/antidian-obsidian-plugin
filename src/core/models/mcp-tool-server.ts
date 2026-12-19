@@ -1,6 +1,7 @@
 import * as http from 'http';
 import * as crypto from 'crypto';
 import { FileToolResult, type ToolContext, type ToolRegistry } from '../tools';
+import { base64Bytes, type SentFile } from '../sessions/sent-to-model';
 
 export interface McpToolServerInfo {
 	url: string;
@@ -14,6 +15,10 @@ export interface McpToolCallEvent {
 	toolName: string;
 	toolArgs: Record<string, unknown>;
 	toolOutput?: unknown;
+	/** On tool end: the text the model received, exactly as sent. */
+	sentText?: string;
+	/** On tool end: files sent as bytes with the result (sizes only). */
+	sentFiles?: SentFile[];
 }
 
 interface JsonRpcRequest {
@@ -267,17 +272,20 @@ export class McpToolServer {
 					blockedByPlanMode: true,
 					message: `Plan Mode (read-only) is active: "${name}" was not staged. Present your proposed changes to the user in markdown instead.`,
 				};
+				const blockedText = JSON.stringify(blockedOutput);
 				this.onToolEnd?.({
 					callId,
 					toolName: name,
 					toolArgs: args,
 					toolOutput: blockedOutput,
+					sentText: blockedText,
+					sentFiles: [],
 				});
 				this.sendResult(res, msg.id, {
 					content: [
 						{
 							type: 'text',
-							text: JSON.stringify(blockedOutput),
+							text: blockedText,
 						},
 					],
 				});
@@ -304,30 +312,31 @@ export class McpToolServer {
 					});
 				}
 				const extraBlocks: Record<string, unknown>[] = [];
+				const sentFiles: SentFile[] = [];
 				if (output instanceof FileToolResult) {
 					extraBlocks.push(fileContentBlock(output.file));
+					sentFiles.push({
+						name: output.file.path,
+						mimeType: output.file.mimeType,
+						bytes: base64Bytes(output.file.data),
+					});
 					output = output.info;
 				}
 				// Ask-mode decisions made since the last result reach the model here.
 				const reviewNotes = turnContext?.takeReviewNotes?.();
 				if (reviewNotes) extraBlocks.push({ type: 'text', text: reviewNotes });
+				const text =
+					typeof output === 'string' ? output : JSON.stringify(withoutPrivateFields(output));
 				this.onToolEnd?.({
 					callId,
 					toolName: name,
 					toolArgs: args,
 					toolOutput: output,
+					sentText: reviewNotes ? `${text}\n\n${reviewNotes}` : text,
+					sentFiles,
 				});
 				this.sendResult(res, msg.id, {
-					content: [
-						{
-							type: 'text',
-							text:
-								typeof output === 'string'
-									? output
-									: JSON.stringify(withoutPrivateFields(output)),
-						},
-						...extraBlocks,
-					],
+					content: [{ type: 'text', text }, ...extraBlocks],
 				});
 			} catch (err) {
 				const errOutput = {
@@ -338,6 +347,8 @@ export class McpToolServer {
 					toolName: name,
 					toolArgs: args,
 					toolOutput: errOutput,
+					sentText: JSON.stringify(errOutput),
+					sentFiles: [],
 				});
 				this.sendResult(res, msg.id, {
 					isError: true,

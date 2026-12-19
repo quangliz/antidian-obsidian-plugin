@@ -17,6 +17,19 @@ import {
 	ContextService,
 } from '../../core/types/context';
 import { Agent, AgentStepEvent } from '../../core/agent';
+import {
+	sentFilesFromMedia,
+	TurnSentRecorder,
+	type TurnSentRecord,
+} from '../../core/sessions/sent-to-model';
+import {
+	findTiming,
+	findTranscriptTurn,
+	recordFromTimeline,
+	timingFromRecord,
+} from '../../core/sessions/turn-trace';
+import type { TurnTiming } from '../../core/types/sessions';
+import { TurnTraceModal } from './trace-modal';
 import type { ConversationRuntime } from '../../core/conversation-runtime';
 import { Message, MediaInput } from '../../core/types/model';
 import { ChangeSetValidator, type ApprovalDecision } from '../../core/transactions';
@@ -78,6 +91,7 @@ import {
 	blockedContinuePrompt,
 	blockedToolsReply,
 	describeBlockedTools,
+	isVaultMcpServer,
 } from '../../core/models/tool-permissions';
 import type { BlockedTool } from '../../core/types/permissions';
 import { ThinkingStateView } from './thinking-state-view';
@@ -145,6 +159,8 @@ export class AntidianView extends ItemView implements HoverParent {
 	/** Trace of the current/last turn; holds any pending write approvals. */
 	private activeThinking: ThinkingStateView | null = null;
 	private renderedTurns: RenderedTurn[] = [];
+	/** Saved turn timings of the conversation opened from history. */
+	private replayTimings: TurnTiming[] = [];
 	/** A message submitted while a turn runs; sent when that turn ends. */
 	private readonly turnQueue = new TurnQueueManager();
 	/** Pending fork parent info, saved once the new forked ACP session gets an ID. */
@@ -745,6 +761,7 @@ export class AntidianView extends ItemView implements HoverParent {
 
 		await this.plugin.saveData(this.plugin.settings);
 		void deleteAgySessionData(sessionId);
+		void this.plugin.turnTimings.remove(sessionId);
 		for (const id of sides.dropped) void deleteAgySessionData(id, resolveAuxAppDataDir());
 
 		if (this.provider.getSessionId() === sessionId) {
@@ -791,11 +808,13 @@ export class AntidianView extends ItemView implements HoverParent {
 		}
 
 		try {
-			const [replayed, stored] = await Promise.all([
+			const [replayed, stored, timings] = await Promise.all([
 				this.agent.loadSession(session.sessionId),
 				loadAgyTranscriptTurns(session.sessionId).catch(() => []),
+				this.plugin.turnTimings.load(session.sessionId),
 			]);
 			if (myToken !== this.turnToken) return;
+			this.replayTimings = timings;
 			const childMessages = mergeStoredTraces(replayed, stored);
 			const prefixMessages = await this.resolveForkPrefixMessages(
 				session.sessionId,
@@ -939,6 +958,11 @@ export class AntidianView extends ItemView implements HoverParent {
 					const trace = this.renderReplayedTrace(agentMsg, message.events, message.durationMs);
 					if (lastTurn && !lastTurn.thinkingState) lastTurn.thinkingState = trace;
 				}
+				const timeline = message.timeline;
+				const userMessage = messages
+					.slice(0, i)
+					.reverse()
+					.find((m) => m.role === 'user');
 				const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
 				await MarkdownRenderer.render(this.app, message.text, answerEl, '', this);
 				linkifyCodeWikilinks(this.app, answerEl, '');
@@ -949,10 +973,39 @@ export class AntidianView extends ItemView implements HoverParent {
 					timestamp: message.timestamp,
 					usage: message.usage,
 					onFork: lastTurn ? () => void this.forkFromTurn(lastTurn) : undefined,
+					onInspect: timeline
+						? () =>
+								new TurnTraceModal(
+									this.app,
+									recordFromTimeline(
+										{
+											userText: userMessage?.text ?? lastTurn?.userText ?? '',
+											media: sentFilesFromMedia(userMessage?.media ?? []),
+										},
+										timeline,
+										{ timing: findTiming(this.replayTimings, timeline.startedAt) },
+									),
+								).open()
+						: undefined,
 				});
 			}
 		}
 		this.scrollToBottom({ force: true });
+	}
+
+	/**
+	 * Opens a finished turn's trace. agy's transcript adds the real model calls
+	 * and their tokens; without it (not written yet, or unreadable) the trace
+	 * estimates them from this run's record.
+	 */
+	private async openLiveTrace(live: TurnSentRecord, sessionId: string | null): Promise<void> {
+		let record = live;
+		if (sessionId) {
+			const turns = await loadAgyTranscriptTurns(sessionId).catch(() => []);
+			const turn = findTranscriptTurn(turns, live.startedAt, live.userText);
+			if (turn?.timeline) record = recordFromTimeline({ userText: live.userText }, turn.timeline, { live });
+		}
+		new TurnTraceModal(this.app, record).open();
 	}
 
 	/** Rebuilds a stored turn's reasoning and tool trace with the live trace view. */
@@ -1488,6 +1541,10 @@ export class AntidianView extends ItemView implements HoverParent {
 		turnRecord.agentEl = agentMsg;
 		this.renderedTurns.push(turnRecord);
 
+		const sentRecorder = new TurnSentRecorder(text, mediaToSend, {
+			// agy's wrapper around a vault tool call: the vault tool has its own row.
+			hideTool: (name, args) => name === 'call_mcp_tool' && isVaultMcpServer(args),
+		});
 		const thinkingState = new ThinkingStateView(agentMsg, this.app, this, {
 			hoverParent: this,
 			getShowRawToolData: () => this.plugin.settings.showRawToolData ?? false,
@@ -1629,6 +1686,9 @@ export class AntidianView extends ItemView implements HoverParent {
 				activeCtx,
 				this.history,
 				(step: AgentStepEvent) => {
+					sentRecorder.record(step);
+					// These two only feed the trace.
+					if (step.type === 'context_sent' || step.type === 'tool_result_sent') return;
 					if (step.type === 'answer_start') {
 						if (streamAnimationFrame !== null) {
 							window.cancelAnimationFrame(streamAnimationFrame);
@@ -1707,8 +1767,14 @@ export class AntidianView extends ItemView implements HoverParent {
 						return 'cancel';
 					}
 					this.scrollToBottom();
-					return await this.permissionCard.show(request);
+					const askedAt = Date.now();
+					try {
+						return await this.permissionCard.show(request);
+					} finally {
+						sentRecorder.addWaiting(`Permission: ${request.toolName}`, askedAt);
+					}
 				},
+				{ confirmRiskyInAuto: this.plugin.settings.confirmRiskyInAuto !== false },
 			);
 
 			if (myToken !== this.turnToken) {
@@ -1719,6 +1785,10 @@ export class AntidianView extends ItemView implements HoverParent {
 				return;
 			}
 
+			sentRecorder.finish();
+			const traceSessionId = this.provider.getSessionId();
+			const timing = timingFromRecord(sentRecorder.snapshot());
+			if (traceSessionId && timing) void this.plugin.turnTimings.append(traceSessionId, timing);
 			this.history = result.updatedHistory;
 			this.updateSessionTitle();
 			turnCompleted = !result.cancelled;
@@ -1796,6 +1866,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				timestamp: new Date().toISOString(),
 				usage: result.usage,
 				onFork: () => void this.forkFromTurn(turnRecord),
+				onInspect: () => void this.openLiveTrace(sentRecorder.snapshot(), traceSessionId),
 			});
 		} catch (err) {
 			turnCompleted = false;
@@ -2164,6 +2235,8 @@ export class AntidianView extends ItemView implements HoverParent {
 			promptText?: string;
 			timestamp?: string;
 			onFork?: () => void;
+			/** Opens the context inspector for this turn (live turns only). */
+			onInspect?: () => void;
 			usage?: {
 				promptTokens: number;
 				candidatesTokens: number;
@@ -2196,6 +2269,19 @@ export class AntidianView extends ItemView implements HoverParent {
 			forkBtn.addEventListener('click', (e) => {
 				e.stopPropagation();
 				onFork();
+			});
+		}
+		if (opts.onInspect) {
+			const onInspect = opts.onInspect;
+			const inspectBtn = left.createEl('button', {
+				cls: 'antidian-msg-action-btn',
+				attr: { type: 'button', 'aria-label': 'Trace: steps, timing, and what was sent to the model' },
+			});
+			setIcon(inspectBtn, 'scan-eye');
+			setTooltip(inspectBtn, 'Trace: steps, timing, and what was sent to the model');
+			inspectBtn.addEventListener('click', (e) => {
+				e.stopPropagation();
+				onInspect();
 			});
 		}
 		if (rel) {

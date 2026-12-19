@@ -6,6 +6,7 @@ export * from './validator';
 export * from './diff';
 export * from './applicator';
 export * from './gate';
+export * from './risk';
 export * from './history';
 export * from './pending-review';
 

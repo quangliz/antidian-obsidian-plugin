@@ -47,6 +47,8 @@ export interface AntidianSettings {
 	/** Thinking level to use with models that offer it. */
 	thoughtLevel?: string;
 	permissionMode?: PermissionMode;
+	/** Auto mode: still ask before deletes, link-rewriting moves, removed properties, and large removals. */
+	confirmRiskyInAuto?: boolean;
 	cliPath?: string;
 	/** Optional PEM-encoded CA certificate path for corporate TLS/VPN proxies. */
 	caCertificates?: string;
@@ -86,6 +88,7 @@ export interface AntidianSettings {
 export const DEFAULT_SETTINGS: AntidianSettings = {
 	model: '',
 	permissionMode: 'ask',
+	confirmRiskyInAuto: true,
 	cliPath: '',
 	caCertificates: '',
 	enableInlineDiff: true,
@@ -190,6 +193,11 @@ export class AntidianSettingTab extends PluginSettingTab {
 						name: 'Permission mode',
 						desc: 'Ask: free reads, writes require approval. Plan: read-only proposals. Auto: apply valid writes automatically.',
 						render: (setting) => this.renderPermissionMode(setting),
+					},
+					{
+						name: 'Confirm risky changes in auto mode',
+						desc: 'In Auto mode, still ask before deleting a note, moving a file other notes link to, removing properties, or removing 20 or more lines at once.',
+						render: (setting) => this.renderConfirmRiskyInAuto(setting),
 					},
 					{
 						name: 'Inline editor diff',
@@ -343,6 +351,15 @@ export class AntidianSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				});
 		});
+	}
+
+	private renderConfirmRiskyInAuto(setting: Setting): void {
+		setting.addToggle((toggle) =>
+			toggle.setValue(this.plugin.settings.confirmRiskyInAuto !== false).onChange(async (value) => {
+				this.plugin.settings.confirmRiskyInAuto = value;
+				await this.plugin.saveSettings();
+			}),
+		);
 	}
 
 	private renderInlineDiff(setting: Setting): void {

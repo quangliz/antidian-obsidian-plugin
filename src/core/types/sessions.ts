@@ -44,6 +44,67 @@ export interface ReplayedMessage {
 	/** Agent turns only, from Antidian's own trace when one was saved. */
 	durationMs?: number;
 	usage?: TurnUsage;
+	/** Agent turns only: the turn's model and tool calls from agy's transcript, for its trace. */
+	timeline?: TranscriptTimeline;
+}
+
+/** Tokens of one model call, as agy's transcript records them. */
+export interface ModelCallUsage {
+	input: number;
+	cacheRead: number;
+	output: number;
+	thought: number;
+}
+
+/** A tool call from agy's transcript (times to the second). */
+export interface TranscriptToolCall {
+	toolName: string;
+	/** For a call through agy's `call_mcp_tool`: the MCP server it went to. */
+	server?: string;
+	args?: Record<string, unknown>;
+	start?: number;
+	end?: number;
+	/** The result the model received, as agy logged it. */
+	output?: string;
+	failed?: boolean;
+}
+
+/** One model call (agy's `PLANNER_RESPONSE`) and the tool calls it made. */
+export interface TranscriptModelCall {
+	/** When agy logged the call (to the second); it has no end time. */
+	start?: number;
+	model?: string;
+	usage?: ModelCallUsage;
+	thought?: string;
+	answer?: string;
+	tools: TranscriptToolCall[];
+}
+
+/** A turn as agy's transcript records it, for the trace view. */
+export interface TranscriptTimeline {
+	/** When agy logged the user's message (to the second). */
+	startedAt?: number;
+	/** The Obsidian context sent with the message, when agy kept it. */
+	contextText?: string;
+	calls: TranscriptModelCall[];
+}
+
+/**
+ * Antidian's own timing of a finished turn, saved beside the plugin so a trace
+ * reopened later keeps millisecond times, waits, and the turn's end. No text.
+ */
+export interface TurnTiming {
+	startedAt: number;
+	endedAt: number;
+	tools: Array<{ toolName: string; start: number; end?: number; failed?: boolean }>;
+	waits: Array<{ label: string; start: number; end: number }>;
+}
+
+/** Where Antidian keeps each conversation's turn timings. */
+export interface TurnTimingStore {
+	load(sessionId: string): Promise<TurnTiming[]>;
+	append(sessionId: string, timing: TurnTiming): Promise<void>;
+	remove(sessionId: string): Promise<void>;
 }
 
 /** Antidian's record of one finished turn, saved alongside the CLI session. */
@@ -61,6 +122,8 @@ export interface StoredTurnTrace {
 	usage?: TurnUsage;
 	cancelled?: boolean;
 	savedAt: string;
+	/** Model and tool calls with their times, for the trace view. */
+	timeline?: TranscriptTimeline;
 }
 
 /** Persists per-turn traces by ACP session id. */

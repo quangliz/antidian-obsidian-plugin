@@ -47,6 +47,7 @@ Antidian brings Google's Antigravity agent into Obsidian and gives it careful, r
 - **Several conversations at once.** **New conversation tab** (the button right after the last tab, or the command) opens another conversation beside the current one. Each tab has its own answer, edits to review, and side questions, so one can work while you talk in another; the top bar lists every tab in place of the title and shows which ones are answering; middle-click a tab to close it. Tabs are ordinary Obsidian tabs: drag one into the editor area or out into its own window. Each extra tab runs its own copy of the Antigravity CLI, and the model choice applies to all of them.
 - **Side questions and forks.** Select part of a response and choose **Side question** to ask about that passage in a side card without adding to the conversation, or type `/btw` and a question to ask about the conversation as a whole. Follow-ups stay in that side thread until you close it. Side threads are kept with their conversation: type `/btw` alone or pick it in the conversation drawer to reopen an earlier one and carry on where it left off. Side answers work like the conversation's: select text to **Quote** it into chat, ask a **Side question** about it, or **Insert** it, and hover an answer to copy it or insert it into the active note. Deleting the conversation deletes its side threads. **Fork conversation from here** on any response starts a new conversation from that point and leaves the original as it was. In the conversation drawer, each conversation lists its forks and its side threads in two folders under it, **Forks** and **Side threads**; choosing a side thread opens its conversation with the thread reopened beside it, and a side thread can be deleted there on its own.
 - **Buttons in notes and an API for other plugins.** A code block such as ```` ```antidian ```` with `label:` and `prompt:` lines (and `new: true` for a fresh conversation) becomes a button that sends its prompt to the sidebar; the prompt is shown under it, and nothing runs until you click. Other plugins (QuickAdd, Templater, your own scripts) can send prompts and run commands through `app.plugins.plugins.antidian.api`.
+- **Trace each turn.** The eye icon under an answer opens its trace: a timeline of the model's work, each tool call, and any wait for you, with how long each took, which was slowest, and which failed. Select a step to see exactly what the model received from it; the turn's own row shows what was sent with your message (the Obsidian context with the active note, selection, and folder rules, and attachments). Search the steps with `Ctrl/Cmd+F`, and copy what was sent as Markdown to keep a record. Each model call is shown with its model and token counts, read from the Antigravity CLI's own conversation log. Traces work for conversations reopened from history too: Antidian keeps only each turn's timing (no note text) in its plugin folder, so reopened traces keep their exact times; turns from before this version are timed from the CLI's log, to the second.
 - **Keep the conversation.** Insert any response (or highlighted excerpt) into your active note, turn a response into a new note, save a full conversation as a note, browse conversations grouped by recency or search them, and undo a turn to try again.
 
 <p align="center">
@@ -86,7 +87,9 @@ Pick a mode from the lock icon in the prompt bar. You can switch at any time.
 | --- | --- | --- | --- |
 | **Ask** (default) | Automatic | Each edit waits for your **Accept** | Everyday work |
 | **Plan** | Automatic | Blocked | Auditing, comparing, outlining |
-| **Auto** | Automatic | Valid edits apply at once | Repetitive cleanup |
+| **Auto** | Automatic | Valid edits apply at once, except risky ones | Repetitive cleanup |
+
+Even in Auto mode, the agent still asks before a risky change: deleting a note, moving a file other notes link to (Obsidian rewrites those links), removing properties, or removing or replacing 20 or more lines at once. The approval card says why it asked. Turn this off with **Confirm risky changes in auto mode** in Settings.
 
 In every mode, an edit is only applied if it targets a path inside your vault, the note has not changed since the agent last read it in the conversation (to rewrite a whole note, the agent has to read it first), and the text it replaces matches exactly one place. The agent can never write the hook, plugin, and MCP files the Antigravity CLI runs (see [Vault instructions](#vault-instructions)).
 
@@ -137,7 +140,7 @@ Start a new conversation and the skill appears after `/` and in the command pale
 
 You can also manage the vault's skills in **Settings → Antidian → Skills**: add one, edit its name, description, and instructions, or delete it. Renaming moves the whole folder, other fields in the frontmatter are kept, and a deleted skill goes to the trash. A skill whose `SKILL.md` is broken shows the problem and, where it can, a **Repair** button.
 
-The [`examples/skills/`](examples/skills/) folder has ready-made skills for Canvas, Bases, and Dataview, which teach the agent those formats, and `inbox-triage`, which sorts an inbox folder into the vault after you approve the plan. Copy the ones you want into `.agents/skills/`.
+The [`examples/skills/`](examples/skills/) folder has ready-made skills for Canvas, Bases, and Dataview, which teach the agent those formats, and workflow skills that only propose changes: `inbox-triage` sorts an inbox folder, `vault-doctor` checks for broken links, orphans, duplicate titles, and empty notes, `link-mentions` turns plain mentions of a note into links, `daily-catch-up` creates missed daily notes from your template, and `vault-onboarding` drafts your `AGENTS.md`. Copy the ones you want into `.agents/skills/`.
 
 ### MCP servers and companion plugins
 
@@ -151,6 +154,7 @@ Add more tools in **Settings → Antidian → MCP servers**:
 In **Settings → Antidian** you can:
 
 - sign in with your Google account, and pick the default model and permission mode;
+- turn off **Confirm risky changes in auto mode** to let Auto mode apply deletes, link-rewriting moves, removed properties, and large removals without asking;
 - turn off **Inline editor diff** to review edits in the sidebar instead of inside the note;
 - turn on **Include open tabs** (see [Privacy](#privacy-and-network-use));
 - open or create your vault instructions;
@@ -167,7 +171,7 @@ Antidian runs Google's official Antigravity CLI (`agy`) in the background. The a
 
 ## Privacy and network use
 
-- **What is sent to Google**: Antidian signs in with your Google account and sends your prompts, attached media, and the notes and files read during a conversation to Google's Antigravity backend through `agy`. It never uploads your whole vault. With **Include open tabs** turned on (off by default), the names, headings, and tags of your other open notes are sent too, but not their text.
+- **What is sent to Google**: Antidian signs in with your Google account and sends your prompts, attached media, and the notes and files read during a conversation to Google's Antigravity backend through `agy`. It never uploads your whole vault. To see exactly what a turn sent, open its trace (the eye icon under its answer): your message, the attached Obsidian context, attachments, and every tool result the model received, with their sizes. The only conversation data Antidian writes itself is each turn's timing for its trace (times and tool names, no note text), in its plugin folder. With **Include open tabs** turned on (off by default), the names, headings, and tags of your other open notes are sent too, but not their text.
 - **Backend binary**: if `agy` is not installed, Antidian downloads the official Antigravity CLI from Google's release endpoint and verifies it before running it. You can point to your own binary in **Settings → Antidian → Advanced**.
 - **Undo history**: so changes can be undone after a restart, copies of notes as they were before each change are kept in the plugin folder (`change-history.json`, at most about 5 MB). They stay on your computer unless you sync your `.obsidian` folder. Clear them from the **Agent changes** window.
 - **Hooks and agent plugins in the vault**: these run commands on your computer outside Antidian's checks, so Antidian asks before a conversation starts whenever the vault has any you have not trusted as they are (see [Vault instructions](#vault-instructions)). Your choice is kept on this device, not in the vault.

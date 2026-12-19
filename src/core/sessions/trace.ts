@@ -139,6 +139,7 @@ export function storedTurnsToReplayedMessages(
 				events: turn.events.length > 0 ? turn.events : undefined,
 				durationMs: turn.durationMs,
 				usage: turn.usage,
+				...(turn.timeline ? { timeline: turn.timeline } : {}),
 			});
 		}
 	}
@@ -221,6 +222,7 @@ export function mergeStoredTraces(
 		if (trace.events.length > 0) agent.events = trace.events;
 		agent.durationMs = trace.durationMs;
 		agent.usage = trace.usage;
+		if (trace.timeline) agent.timeline = trace.timeline;
 		if (trace.savedAt) {
 			agent.timestamp = trace.savedAt;
 		}

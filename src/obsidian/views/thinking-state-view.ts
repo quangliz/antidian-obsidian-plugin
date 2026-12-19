@@ -74,6 +74,8 @@ interface StepApproval {
 	appliedChangeSetId?: string;
 	autoApproved?: boolean;
 	busy?: boolean;
+	/** Auto mode asked because the change is risky: what makes it so. */
+	riskSummary?: string;
 }
 
 export interface ThinkingStateOptions {
@@ -1471,6 +1473,7 @@ export class ThinkingStateView {
 			step.fileDiff = request.diff;
 			step.approval = {
 				state: 'pending',
+				...(request.risk ? { riskSummary: request.risk.summary } : {}),
 				resolve: (decision) => {
 					step.approval = { state: decision === 'approve' ? 'applied' : 'rejected' };
 					this.fallbackStatus = 'Thinking';
@@ -1659,7 +1662,15 @@ export class ThinkingStateView {
 
 		if (approval.state === 'pending') {
 			bar.addClass('is-pending');
-			bar.createSpan({ cls: 'antidian-approval-label', text: 'Apply this change?' });
+			if (approval.riskSummary) {
+				bar.addClass('is-risky');
+				const label = bar.createSpan({ cls: 'antidian-approval-label' });
+				const icon = label.createSpan({ cls: 'antidian-approval-risk-icon' });
+				setIcon(icon, 'shield-alert');
+				label.createSpan({ text: `Auto mode asks first: this ${approval.riskSummary}.` });
+			} else {
+				bar.createSpan({ cls: 'antidian-approval-label', text: 'Apply this change?' });
+			}
 			const actions = bar.createDiv({ cls: 'antidian-approval-actions' });
 			new ButtonComponent(actions)
 				.setButtonText('Reject')
