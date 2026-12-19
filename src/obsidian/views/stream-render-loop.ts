@@ -16,6 +16,8 @@ export interface StreamRenderLoopOptions<T> {
 	show: (result: T, text: string) => void;
 	/** Defers work to the next frame (requestAnimationFrame in the view). */
 	schedule: (fn: () => void) => void;
+	/** Releases a completed render that is never shown (superseded by `reset()`). */
+	discard?: (result: T) => void;
 }
 
 export class StreamRenderLoop<T> {
@@ -69,6 +71,8 @@ export class StreamRenderLoop<T> {
 				if (epoch === this.epoch) {
 					this.shownText = text;
 					this.options.show(result, text);
+				} else {
+					this.options.discard?.(result);
 				}
 				finish();
 			},

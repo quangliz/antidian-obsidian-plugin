@@ -1,4 +1,5 @@
 import {
+	Component,
 	HoverParent,
 	HoverPopover,
 	ItemView,
@@ -964,27 +965,30 @@ export class AntidianView extends ItemView implements HoverParent {
 			hoverParent: this,
 			getShowRawToolData: () => this.plugin.settings.showRawToolData ?? false,
 		});
-		for (const event of events) {
-			if (event.type === 'thought') {
-				trace.handleStep({ type: 'thought_delta', text: event.text });
-				continue;
-			}
-			trace.handleStep({
-				type: 'tool_start',
-				toolName: event.toolName,
-				toolArgs: event.toolArgs,
-				callId: event.callId,
-			});
-			if (event.status === 'completed' || event.status === 'failed') {
+		// One render for the whole turn instead of one per replayed event.
+		trace.batchUpdates(() => {
+			for (const event of events) {
+				if (event.type === 'thought') {
+					trace.handleStep({ type: 'thought_delta', text: event.text });
+					continue;
+				}
 				trace.handleStep({
-					type: 'tool_end',
+					type: 'tool_start',
 					toolName: event.toolName,
-					toolOutput: event.output,
+					toolArgs: event.toolArgs,
 					callId: event.callId,
 				});
+				if (event.status === 'completed' || event.status === 'failed') {
+					trace.handleStep({
+						type: 'tool_end',
+						toolName: event.toolName,
+						toolOutput: event.output,
+						callId: event.callId,
+					});
+				}
 			}
-		}
-		trace.settle({ replayed: true, durationMs });
+			trace.settle({ replayed: true, durationMs });
+		});
 		return trace;
 	}
 
@@ -1539,23 +1543,46 @@ export class AntidianView extends ItemView implements HoverParent {
 		};
 		// Shows the latest finished render even if the text has grown since, so slow
 		// renders (MathJax for `$…$`) don't freeze the stream until it ends.
-		const streamRenderLoop = new StreamRenderLoop<HTMLElement>({
+		// Each streamed render gets its own child component, unloaded once that
+		// render is replaced or dropped, so intermediate passes don't pile up
+		// Markdown children on the long-lived view.
+		let shownStreamComponent: Component | null = null;
+		const releaseStreamComponent = (component: Component | null) => {
+			if (component) this.removeChild(component);
+		};
+		const releaseShownStreamComponent = () => {
+			releaseStreamComponent(shownStreamComponent);
+			shownStreamComponent = null;
+		};
+		const streamRenderLoop = new StreamRenderLoop<{ el: HTMLElement; component: Component }>({
 			getText: () => streamedMarkdown,
 			schedule: (fn) => window.requestAnimationFrame(() => fn()),
 			render: async (markdown) => {
 				const rendered = answerEl.createDiv();
 				rendered.detach();
-				await MarkdownRenderer.render(this.app, markdown, rendered, renderSourcePath, this);
-				return rendered;
+				const component = this.addChild(new Component());
+				try {
+					await MarkdownRenderer.render(this.app, markdown, rendered, renderSourcePath, component);
+				} catch (err) {
+					releaseStreamComponent(component);
+					throw err;
+				}
+				return { el: rendered, component };
 			},
-			show: (rendered) => {
-				if (streamingFinished) return;
+			show: ({ el: rendered, component }) => {
+				if (streamingFinished) {
+					releaseStreamComponent(component);
+					return;
+				}
 				linkifyCodeWikilinks(this.app, rendered, renderSourcePath);
 				markTableWrappers(rendered);
 				answerEl.replaceChildren(...Array.from(rendered.childNodes));
+				releaseShownStreamComponent();
+				shownStreamComponent = component;
 				appendStreamCaret();
 				this.scrollToBottom();
 			},
+			discard: ({ component }) => releaseStreamComponent(component),
 		});
 		const renderStreamedMarkdown = () => streamRenderLoop.request();
 		const startTextStream = () => {
@@ -1613,6 +1640,7 @@ export class AntidianView extends ItemView implements HoverParent {
 						streamRenderLoop.reset();
 						streamingFinished = false;
 						answerEl.empty();
+						releaseShownStreamComponent();
 						appendStreamCaret();
 					} else if (step.type === 'answer_delta') {
 						receivedMarkdown += step.text;
@@ -1784,6 +1812,10 @@ export class AntidianView extends ItemView implements HoverParent {
 				cls: 'antidian-error-text',
 			});
 		} finally {
+			// The streamed preview is gone once the turn ends (final render, stop,
+			// error, or a newer turn); drop its Markdown children with it.
+			streamRenderLoop.reset();
+			releaseShownStreamComponent();
 			if (myToken === this.turnToken) {
 				// agy may end the turn while a permission question is still open.
 				this.permissionCard?.cancel();

@@ -489,3 +489,20 @@ test('createInspectLinksTool enforces vault boundaries, read-only flag, and cont
 
 	assert.equal(await tool.execute({ path: 'Missing.md' }), null);
 });
+
+test('findFirstUnlinkedMention prefilter keeps headings, fences, and multi-word terms', () => {
+	assert.equal(findFirstUnlinkedMention('nothing here\nat all', ['Quantum']), null);
+	const content = [
+		'# Intro',
+		'plain line',
+		'```',
+		'quantum in code',
+		'```',
+		'## Details',
+		'We use Quantum Computing here.',
+	].join('\n');
+	const hit = findFirstUnlinkedMention(content, ['quantum computing']);
+	assert.equal(hit?.line, 7);
+	assert.equal(hit?.heading, 'Details');
+	assert.equal(hit?.matchedTerm, 'quantum computing');
+});

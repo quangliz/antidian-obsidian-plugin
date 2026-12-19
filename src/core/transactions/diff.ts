@@ -11,6 +11,15 @@ import { extractSection, findHeadingSpan } from './markdown';
 
 export const DEFAULT_DIFF_CONTEXT_LINES = 3;
 
+/**
+ * Changed regions up to this many LCS table cells (old lines × new lines) use
+ * the exact LCS table; bigger ones (edits near both ends of a long note) use
+ * Myers, whose cost grows with the number of changed lines instead.
+ */
+const MAX_LCS_TABLE_CELLS = 250_000;
+/** Past this many changed lines Myers gives up: the region is shown replaced. */
+const MAX_MYERS_EDIT_DISTANCE = 1_000;
+
 export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
 	const oldLines = oldText ? oldText.split('\n') : [];
 	const newLines = newText ? newText.split('\n') : [];
@@ -46,7 +55,12 @@ export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
 	const midOldLen = n - prefix - suffix;
 	const midNewLen = m - prefix - suffix;
 
-	if (midOldLen > 0 || midNewLen > 0) {
+	if (
+		(midOldLen > 0 || midNewLen > 0) &&
+		midOldLen * midNewLen > MAX_LCS_TABLE_CELLS
+	) {
+		result.push(...myersMiddleDiff(oldLines, newLines, prefix, midOldLen, midNewLen));
+	} else if (midOldLen > 0 || midNewLen > 0) {
 		const dp: number[][] = Array.from({ length: midOldLen + 1 }, () =>
 			new Array<number>(midNewLen + 1).fill(0),
 		);
@@ -120,6 +134,110 @@ export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
 		});
 	}
 
+	return result;
+}
+
+/**
+ * Myers O((N + M) · D) diff of `oldLines[prefix, prefix + oldLen)` against
+ * `newLines[prefix, prefix + newLen)`. Within each run of changes removals come
+ * before additions. When more than `MAX_MYERS_EDIT_DISTANCE` lines differ, the
+ * whole region is returned as removed then added.
+ */
+function myersMiddleDiff(
+	oldLines: readonly string[],
+	newLines: readonly string[],
+	prefix: number,
+	oldLen: number,
+	newLen: number,
+): DiffLine[] {
+	const a = (i: number) => oldLines[prefix + i] ?? '';
+	const b = (j: number) => newLines[prefix + j] ?? '';
+	const dLimit = Math.min(oldLen + newLen, MAX_MYERS_EDIT_DISTANCE);
+	const offset = dLimit + 1;
+	const v = new Int32Array(2 * dLimit + 3);
+	// trace[d] holds V for k in [-d, d] (at index k + d) after step d.
+	const trace: Int32Array[] = [];
+	let found = false;
+	for (let d = 0; d <= dLimit && !found; d++) {
+		for (let k = -d; k <= d; k += 2) {
+			let x =
+				k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!)
+					? v[offset + k + 1]!
+					: v[offset + k - 1]! + 1;
+			let y = x - k;
+			while (x < oldLen && y < newLen && a(x) === b(y)) {
+				x++;
+				y++;
+			}
+			v[offset + k] = x;
+			if (x >= oldLen && y >= newLen) found = true;
+		}
+		trace.push(v.slice(offset - d, offset + d + 1));
+	}
+
+	// Ops from the end back to the start: 0 = same, 1 = removed, 2 = added.
+	const ops: number[] = [];
+	if (!found) {
+		for (let j = 0; j < newLen; j++) ops.push(2);
+		for (let i = 0; i < oldLen; i++) ops.push(1);
+	} else {
+		let x = oldLen;
+		let y = newLen;
+		for (let d = trace.length - 1; d > 0; d--) {
+			const prev = trace[d - 1]!;
+			const at = (k: number) => prev[k + d - 1]!;
+			const k = x - y;
+			const down = k === -d || (k !== d && at(k - 1) < at(k + 1));
+			const prevK = down ? k + 1 : k - 1;
+			const prevX = at(prevK);
+			const prevY = prevX - prevK;
+			while (x > prevX && y > prevY) {
+				ops.push(0);
+				x--;
+				y--;
+			}
+			ops.push(down ? 2 : 1);
+			x = prevX;
+			y = prevY;
+		}
+		while (x > 0 && y > 0) {
+			ops.push(0);
+			x--;
+			y--;
+		}
+	}
+	ops.reverse();
+
+	const result: DiffLine[] = [];
+	let removed: DiffLine[] = [];
+	let added: DiffLine[] = [];
+	const flush = () => {
+		result.push(...removed, ...added);
+		removed = [];
+		added = [];
+	};
+	let i = 0;
+	let j = 0;
+	for (const op of ops) {
+		if (op === 0) {
+			flush();
+			result.push({
+				type: 'context',
+				content: a(i),
+				oldLineNumber: prefix + i + 1,
+				newLineNumber: prefix + j + 1,
+			});
+			i++;
+			j++;
+		} else if (op === 1) {
+			removed.push({ type: 'removed', content: a(i), oldLineNumber: prefix + i + 1 });
+			i++;
+		} else {
+			added.push({ type: 'added', content: b(j), newLineNumber: prefix + j + 1 });
+			j++;
+		}
+	}
+	flush();
 	return result;
 }
 

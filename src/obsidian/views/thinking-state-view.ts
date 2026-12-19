@@ -167,6 +167,9 @@ export class ThinkingStateView {
 	private summaryParts: { text: string; file?: boolean; pending?: boolean }[] | null = null;
 	private settledDurationSec: number | null = null;
 	private settledReplayed = false;
+	/** While > 0, `renderSteps()` only marks the trace dirty (see `batchUpdates`). */
+	private renderBatchDepth = 0;
+	private renderDeferred = false;
 	/** Steps whose detail panel is open (errors open automatically). */
 	private openStepIds = new Set<string>();
 	private stepRowEls = new Map<string, HTMLElement>();
@@ -1130,7 +1133,29 @@ export class ThinkingStateView {
 		this.traceWrapperEl.toggleClass('is-open', this.isExpanded);
 	}
 
+	/**
+	 * Runs `fn` with step rendering deferred, then renders the trace once.
+	 * Replaying a stored turn feeds every event through `handleStep`; rendering
+	 * after each one would rebuild all earlier rows each time (quadratic).
+	 */
+	public batchUpdates(fn: () => void): void {
+		this.renderBatchDepth++;
+		try {
+			fn();
+		} finally {
+			this.renderBatchDepth--;
+			if (this.renderBatchDepth === 0 && this.renderDeferred) {
+				this.renderDeferred = false;
+				this.renderSteps();
+			}
+		}
+	}
+
 	private renderSteps(): void {
+		if (this.renderBatchDepth > 0) {
+			this.renderDeferred = true;
+			return;
+		}
 		this.rowsContainerEl.empty();
 		this.stepRowEls.clear();
 		this.renderAmbientRow();
