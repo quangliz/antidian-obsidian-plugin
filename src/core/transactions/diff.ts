@@ -498,6 +498,9 @@ export class ChangeSetDiffGenerator {
 				additions,
 				deletions,
 				...(oldStartLine !== undefined ? { oldStartLine } : {}),
+				...(applied.ok && (oldDiffText !== (beforeFull ?? '') || newDiffText !== afterFull)
+					? { fullOldContent: beforeFull ?? '', fullNewContent: afterFull }
+					: {}),
 				...(op.type === 'delete'
 					? { linkingNotes: await countLinkingNotes(op.path) }
 					: {}),

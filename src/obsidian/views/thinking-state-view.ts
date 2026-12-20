@@ -17,6 +17,7 @@ import {
 } from '../../core/transactions/pending-review';
 import { bindNoteLink, linkifyCodeWikilinks } from './note-link';
 import { buildToolDetail } from './tool-detail';
+import { renderFileDiff } from './diff-lines';
 import { confirmAction } from './confirm-action';
 import { createBadge, createButton, createIconButton, renderDiffStat } from './ui';
 import { originalTextSize } from '../../core/sessions/trace';
@@ -150,6 +151,7 @@ export class ThinkingStateView {
 	private rowsContainerEl!: HTMLElement;
 
 	private steps: ThinkingStep[] = [];
+	private diffCache = new Map<string, { fileDiff: FileDiff; el: HTMLElement; component: Component }>();
 	private planSteps: PlanStep[] = [];
 	private explicitFocus: string | null = null;
 	private fallbackStatus = 'Thinking';
@@ -1153,6 +1155,23 @@ export class ThinkingStateView {
 		}
 	}
 
+	/**
+	 * Rows are rebuilt on every update; a rendered diff (Markdown, Mermaid) is
+	 * kept per step and moved into the new panel instead of being drawn again.
+	 */
+	private renderCachedDiff(stepId: string, el: HTMLElement, fileDiff: FileDiff): void {
+		const cached = this.diffCache.get(stepId);
+		if (cached?.fileDiff === fileDiff) {
+			el.appendChild(cached.el);
+			return;
+		}
+		if (cached) this.component.removeChild(cached.component);
+		const component = this.component.addChild(new Component());
+		const host = el.createDiv();
+		renderFileDiff(host, fileDiff, { app: this.app, component });
+		this.diffCache.set(stepId, { fileDiff, el: host, component });
+	}
+
 	private renderSteps(): void {
 		if (this.renderBatchDepth > 0) {
 			this.renderDeferred = true;
@@ -1186,6 +1205,7 @@ export class ThinkingStateView {
 					app: this.app,
 					hoverParent: this.hoverParent,
 					showRaw: this.getShowRawToolData(),
+					renderDiff: (el, fileDiff) => this.renderCachedDiff(step.id, el, fileDiff),
 				},
 			);
 			const hasApprovalControls =

@@ -126,6 +126,13 @@ export interface FileDiff {
 	 * count from the snippet; omitted (= 1) for full-file diffs (including multi-hunk `replace-block`).
 	 */
 	oldStartLine?: number;
+	/**
+	 * Snippet diffs (`oldContent`/`newContent` are only the edited block or
+	 * section): the whole note before and after, for the rendered view, which
+	 * needs a block's surroundings (a table's header, a fence's opening).
+	 */
+	fullOldContent?: string;
+	fullNewContent?: string;
 	/** `move`: where the file goes. */
 	newPath?: string;
 	/** `move` / `delete`: how many notes link to the file. */

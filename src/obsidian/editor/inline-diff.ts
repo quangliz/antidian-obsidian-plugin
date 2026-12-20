@@ -1,4 +1,5 @@
 import {
+	Prec,
 	RangeSetBuilder,
 	StateEffect,
 	StateField,
@@ -10,10 +11,18 @@ import {
 	EditorView,
 	WidgetType,
 } from '@codemirror/view';
-import { App, MarkdownView, TFile, editorInfoField } from 'obsidian';
+import { App, Component, MarkdownView, TFile, editorInfoField } from 'obsidian';
 import type { ApprovalDecision, ApprovalRequest } from '../../core/transactions';
 import type { FileDiff } from '../../core/types/changes';
 import { computeInlineDiffBlocks } from '../../core/transactions/inline-blocks';
+import { type BlockChangeGroup, groupBlockChanges } from '../../core/transactions/markdown-blocks';
+import {
+	createViewToggle,
+	lineDiff,
+	renderBlockEntries,
+	switchablePanes,
+} from '../views/rendered-diff';
+import { createButton } from '../views/ui';
 import {
 	canRevealInlineInEditor,
 	getFirstPendingDiffLine,
@@ -65,37 +74,7 @@ class InlineDiffAddedWidget extends WidgetType {
 				cls: 'antidian-cm-diff-badge',
 				text: `Antidian proposed edit (+${this.additions} / -${this.deletions})`,
 			});
-			const actions = bar.createDiv({ cls: 'antidian-cm-diff-actions' });
-
-			const acceptBtn = actions.createEl('button', {
-				cls: 'antidian-cm-diff-btn is-accept',
-				text: 'Accept',
-				attr: { type: 'button' },
-			});
-			acceptBtn.addEventListener('mousedown', (e) => {
-				e.preventDefault();
-				e.stopPropagation();
-			});
-			acceptBtn.addEventListener('click', (e) => {
-				e.preventDefault();
-				e.stopPropagation();
-				this.onDecision('approve');
-			});
-
-			const rejectBtn = actions.createEl('button', {
-				cls: 'antidian-cm-diff-btn is-reject',
-				text: 'Reject',
-				attr: { type: 'button' },
-			});
-			rejectBtn.addEventListener('mousedown', (e) => {
-				e.preventDefault();
-				e.stopPropagation();
-			});
-			rejectBtn.addEventListener('click', (e) => {
-				e.preventDefault();
-				e.stopPropagation();
-				this.onDecision('reject');
-			});
+			decisionButtons(bar, this.onDecision);
 		}
 
 		if (this.addedLines.length > 0) {
@@ -111,6 +90,86 @@ class InlineDiffAddedWidget extends WidgetType {
 		}
 
 		return container;
+	}
+
+	override ignoreEvent(): boolean {
+		return true;
+	}
+}
+
+/**
+ * Reject / Accept, as the sidebar draws its approval buttons, without moving
+ * the editor's cursor when pressed.
+ */
+function decisionButtons(parent: HTMLElement, onDecision: (decision: ApprovalDecision) => void): void {
+	const actions = parent.createDiv({ cls: 'antidian-cm-diff-actions' });
+	const buttons = [
+		createButton(actions, { text: 'Reject', onClick: () => onDecision('reject') }),
+		createButton(actions, { text: 'Accept', icon: 'check', variant: 'primary', onClick: () => onDecision('approve') }),
+	];
+	for (const btn of buttons) {
+		btn.addEventListener('mousedown', (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+		});
+		btn.addEventListener('click', (e) => e.stopPropagation());
+	}
+}
+
+/**
+ * One run of changed blocks drawn in place of the lines it replaces, rendered
+ * as in the sidebar (with a Raw switch), so tables, callouts, and diagrams
+ * show what changes rather than their old rendering.
+ */
+class InlineBlockDiffWidget extends WidgetType {
+	private components = new WeakMap<HTMLElement, Component>();
+
+	constructor(
+		private readonly app: App,
+		private readonly group: BlockChangeGroup,
+		private readonly sourcePath: string,
+		private readonly stats: { additions: number; deletions: number } | null,
+		private readonly onDecision: (decision: ApprovalDecision) => void,
+	) {
+		super();
+	}
+
+	override eq(other: InlineBlockDiffWidget): boolean {
+		return (
+			this.sourcePath === other.sourcePath &&
+			this.group.beforeText === other.group.beforeText &&
+			this.group.afterText === other.group.afterText &&
+			this.stats?.additions === other.stats?.additions &&
+			this.stats?.deletions === other.stats?.deletions
+		);
+	}
+
+	override toDOM(): HTMLElement {
+		const container = createDiv({ cls: 'antidian-cm-diff-widget is-rendered' });
+		const component = new Component();
+		component.load();
+		this.components.set(container, component);
+
+		const bar = container.createDiv({ cls: 'antidian-cm-diff-bar' });
+		bar.createSpan({
+			cls: 'antidian-cm-diff-badge',
+			text: this.stats
+				? `Antidian proposed edit (+${this.stats.additions} / -${this.stats.deletions})`
+				: 'Antidian proposed edit',
+		});
+		const body = container.createDiv({ cls: 'antidian-cm-diff-body' });
+		const panes = switchablePanes(
+			body,
+			(el) => renderBlockEntries(el, this.group.entries, this.sourcePath, { app: this.app, component }),
+			(el) => lineDiff(el, this.group.beforeText, this.group.afterText),
+		);
+		createViewToggle(bar, panes);
+		if (this.stats) decisionButtons(bar, this.onDecision);
+		return container;
+	}
+
+	override destroy(dom: HTMLElement): void {
+		this.components.get(dom)?.unload();
 	}
 
 	override ignoreEvent(): boolean {
@@ -145,7 +204,9 @@ export class InlineDiffController {
 			provide: (f) => EditorView.decorations.from(f),
 		});
 
-		this.extension = field;
+		// Above live preview's own block widgets (callouts, tables, diagrams),
+		// which would otherwise cover the rendered diff that replaces them.
+		this.extension = Prec.highest(field);
 	}
 
 	getEditorExtension(): Extension {
@@ -300,6 +361,9 @@ export class InlineDiffController {
 		const review = this.pendingByPath.get(filePath);
 		if (!review) return Decoration.none;
 
+		const rendered = this.buildRenderedDecorations(state, filePath, review);
+		if (rendered) return rendered;
+
 		const blocks = computeInlineDiffBlocks(review.diff, state.doc.lines);
 		if (blocks.length === 0) return Decoration.none;
 
@@ -344,6 +408,46 @@ export class InlineDiffController {
 		for (const entry of entries) {
 			builder.add(entry.from, entry.from, entry.deco);
 		}
+		return builder.finish();
+	}
+
+	/**
+	 * Each run of changed blocks replaces its lines with a rendered widget.
+	 * Returns null (line decorations are used instead) when the note no longer
+	 * matches the text the change was computed from.
+	 */
+	private buildRenderedDecorations(
+		state: EditorView['state'],
+		filePath: string,
+		review: PendingInlineReview,
+	): DecorationSet | null {
+		const diff = review.diff;
+		const before = diff.fullOldContent ?? diff.oldContent;
+		const after = diff.fullNewContent ?? diff.newContent;
+		if (!filePath.toLowerCase().endsWith('.md') || state.doc.toString() !== before) return null;
+		const groups = groupBlockChanges(before, after);
+		if (groups.length === 0) return null;
+
+		const builder = new RangeSetBuilder<Decoration>();
+		groups.forEach((group, idx) => {
+			const widget = new InlineBlockDiffWidget(
+				this.app,
+				group,
+				filePath,
+				idx === 0 ? { additions: diff.additions, deletions: diff.deletions } : null,
+				review.onDecision,
+			);
+			if (group.fromLine !== null && group.toLine !== null) {
+				const from = state.doc.line(group.fromLine + 1).from;
+				const to = state.doc.line(group.toLine + 1).to;
+				builder.add(from, to, Decoration.replace({ widget, block: true }));
+			} else if (group.afterLine < 0) {
+				builder.add(0, 0, Decoration.widget({ widget, side: -1, block: true }));
+			} else {
+				const pos = state.doc.line(Math.min(group.afterLine + 1, state.doc.lines)).to;
+				builder.add(pos, pos, Decoration.widget({ widget, side: 1, block: true }));
+			}
+		});
 		return builder.finish();
 	}
 

@@ -1,7 +1,20 @@
 import { FileDiff } from '../../core/types/changes';
+import { canRenderDiff, RenderedDiffContext, renderSwitchableDiff } from './rendered-diff';
 
-/** Render one operation's diff hunks as +/- lines (shared by trace and review UI). */
-export function renderFileDiff(container: HTMLElement, file: FileDiff): void {
+/**
+ * Render one operation's diff. With a render context and before/after text,
+ * it is shown rendered as Markdown with a Raw switch; otherwise as +/- lines.
+ */
+export function renderFileDiff(container: HTMLElement, file: FileDiff, ctx?: RenderedDiffContext): void {
+	if (ctx && canRenderDiff(file)) {
+		renderSwitchableDiff(container, file, ctx, (el) => renderLineDiff(el, file));
+		return;
+	}
+	renderLineDiff(container, file);
+}
+
+/** One operation's diff hunks as +/- lines. */
+function renderLineDiff(container: HTMLElement, file: FileDiff): void {
 	const box = container.createDiv({ cls: 'antidian-diff-inline-box' });
 	const line = (type: 'context' | 'added' | 'removed' | 'hunk-header', text: string) =>
 		box.createDiv({ cls: `antidian-diff-line diff-${type}`, text });

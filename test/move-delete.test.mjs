@@ -437,3 +437,19 @@ test('delete_note detects recreated file on undo and modified file on redo', asy
 	assert.equal(forcedRedo.success, true);
 	assert.equal(files.has('Old.md'), false);
 });
+
+test('a snippet diff keeps the whole note for the rendered view', async () => {
+	const note = '# T\n\n| Task | Owner |\n| - | - |\n| Draft | Ana |\n';
+	const vault = createVault({ 'T.md': note });
+	const diff = await new ChangeSetDiffGenerator(vault).generate(
+		changeSet({ type: 'replace-block', path: 'T.md', oldText: '| Draft | Ana |', newText: '| Draft | Cy |' }),
+	);
+	const file = diff.files[0];
+	assert.equal(file.oldContent, '| Draft | Ana |');
+	assert.equal(file.fullOldContent, note);
+	assert.equal(file.fullNewContent, note.replace('Ana', 'Cy'));
+	const whole = await new ChangeSetDiffGenerator(createVault({ 'T.md': note })).generate(
+		changeSet({ type: 'append', path: 'T.md', content: 'more' }),
+	);
+	assert.equal(whole.files[0].fullOldContent, undefined);
+});

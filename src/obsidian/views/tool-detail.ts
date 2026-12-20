@@ -21,6 +21,8 @@ export interface ToolDetailOptions {
 	app: App;
 	hoverParent?: HoverParent;
 	showRaw: boolean;
+	/** Draws a staged change's diff; defaults to the +/- line view. */
+	renderDiff?: (el: HTMLElement, fileDiff: FileDiff) => void;
 }
 
 type Renderer = (el: HTMLElement) => void;
@@ -119,14 +121,14 @@ function rawData(el: HTMLElement, input: ToolDetailInput): void {
  * A staged edit shows its real diff (from the ChangeSet diff, attached when
  * the reply finishes); this is the one place changes are reviewed.
  */
-function mutationDetail(input: ToolDetailInput): Renderer | null {
+function mutationDetail(input: ToolDetailInput, opts: ToolDetailOptions): Renderer | null {
 	const output = isRecord(input.output) ? input.output : undefined;
 	if (output?.blockedByPlanMode) {
 		return (el) => meta(el, 'Not staged: Plan mode is read-only.');
 	}
 	const fileDiff = input.fileDiff;
 	if (!fileDiff) return null;
-	return (el) => renderFileDiff(el, fileDiff);
+	return (el) => (opts.renderDiff ? opts.renderDiff(el, fileDiff) : renderFileDiff(el, fileDiff));
 }
 
 /** Detail for read/list tools, from their output (only once finished). */
@@ -471,7 +473,7 @@ export function buildToolDetail(
 	const summary = input.error
 		? null
 		: isMutation
-			? mutationDetail(input)
+			? mutationDetail(input, opts)
 			: KNOWN_TOOLS.has(input.toolName)
 				? resultDetail(input, opts)
 				: fallbackDetail(input);
