@@ -1,7 +1,7 @@
 {
 	"name": "antidian",
 	"version": "1.5.0",
-	"description": "A general-purpose AI noting harness for Obsidian",
+	"description": "Free AI agent for Obsidian: chat with your notes using Gemini and Google Antigravity, and review every edit.",
 	"main": "main.js",
 	"type": "module",
 	"scripts": {
@@ -11,7 +11,20 @@
 		"version": "node version-bump.mjs && git add manifest.json versions.json",
 		"lint": "eslint ."
 	},
-	"keywords": [],
+	"keywords": [
+		"obsidian",
+		"obsidian-plugin",
+		"obsidian-md",
+		"ai",
+		"ai-agent",
+		"ai-assistant",
+		"gemini",
+		"google-antigravity",
+		"antigravity",
+		"chat-with-notes",
+		"note-taking",
+		"mcp"
+	],
 	"license": "0-BSD",
 	"devDependencies": {
 		"@codemirror/state": "6.7.6",

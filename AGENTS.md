@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Agent rules and guardrails for **Antidian** (a desktop-only Obsidian Community Plugin, `isDesktopOnly: true`).
-For system architecture, MCP tools, mutation pipeline, and session/backend internals, read [ARCHITECTURE.md](./ARCHITECTURE.md). For user-facing docs, see [README.md](./README.md).
+For system architecture, MCP tools, mutation pipeline, and session/backend internals, read [ARCHITECTURE.md](./ARCHITECTURE.md). For user-facing docs, see [README.md](./README.md) (a short overview) and [GUIDE.md](./GUIDE.md) (every feature in detail).
 
 ## Core Philosophy
 - **General runtime**: Antidian is a general-purpose AI noting harness (casual notes, research, journaling, writing, projects). Put domain-specific workflows in Skills (or future Extensions/Packs), not in core TypeScript.
@@ -47,4 +47,4 @@ src/main.ts → src/obsidian/ → src/core/
    npm run lint
    npm run build
    ```
-5. Update [README.md](./README.md) or [ARCHITECTURE.md](./ARCHITECTURE.md) when user-facing behavior or architecture changes. Any README change must update [README.zh-CN.md](./README.zh-CN.md) in the same commit, including its "synced with" version note.
+5. Document user-facing behavior in [GUIDE.md](./GUIDE.md) and architecture in [ARCHITECTURE.md](./ARCHITECTURE.md). Keep [README.md](./README.md) a short overview: change it only when what sets Antidian apart, installing, or privacy changes. Any README or GUIDE change must update its translation ([README.zh-CN.md](./README.zh-CN.md), [GUIDE.zh-CN.md](./GUIDE.zh-CN.md)) in the same commit, including its "synced with" version note.

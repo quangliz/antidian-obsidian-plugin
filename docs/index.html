@@ -3,14 +3,14 @@
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<title>Antidian: Antigravity AI agent plugin for Obsidian</title>
+		<title>Antidian: Free AI Agent for Obsidian, Powered by Gemini</title>
 		<meta
 			name="description"
-			content="Antidian is a free, open-source Obsidian plugin for Google Antigravity. Chat with your notes using the Antigravity agent and CLI, and review every edit."
+			content="Free, open-source AI plugin for Obsidian. Chat with your notes using Gemini and Google Antigravity, with no API key, and review every edit before it lands."
 		/>
 		<meta
 			name="keywords"
-			content="Antigravity, Google Antigravity, Antigravity CLI, Antigravity Obsidian, Antigravity agent, Obsidian plugin, Obsidian AI, AI agent for notes"
+			content="AI plugin for Obsidian, free AI plugin for Obsidian, Obsidian AI, AI in Obsidian, Gemini in Obsidian, Gemini for Obsidian, Obsidian Gemini plugin, AI agent for Obsidian, AI assistant for Obsidian, chat with your notes, Google Antigravity, Antigravity for Obsidian, Antigravity CLI"
 		/>
 		<link rel="canonical" href="https://quangliz.github.io/antidian-obsidian-plugin/" />
 		<meta name="robots" content="index, follow, max-image-preview:large" />
@@ -20,24 +20,24 @@
 		<meta property="og:type" content="website" />
 		<meta property="og:site_name" content="Antidian" />
 		<meta property="og:locale" content="en_US" />
-		<meta property="og:title" content="Antidian: Google Antigravity for Obsidian" />
+		<meta property="og:title" content="Antidian: Free AI Agent for Obsidian, Powered by Gemini" />
 		<meta property="og:url" content="https://quangliz.github.io/antidian-obsidian-plugin/" />
 		<meta
 			property="og:description"
-			content="Chat with your Obsidian notes using the Google Antigravity agent. Every edit shows up inline for you to accept, reject or undo."
+			content="Chat with your Obsidian notes using Gemini and Google Antigravity. Free and open source, no API key. Every edit shows up inline for you to accept, reject or undo."
 		/>
 		<meta property="og:image" content="https://quangliz.github.io/antidian-obsidian-plugin/assets/social-card.jpg" />
 		<meta property="og:image:width" content="1200" />
 		<meta property="og:image:height" content="630" />
-		<meta property="og:image:alt" content="Antidian in Obsidian: a chat sidebar next to a note, with a proposed edit waiting for Accept or Reject." />
+		<meta property="og:image:alt" content="Antidian, the free AI agent for Obsidian powered by Gemini and Google Antigravity: a note with a proposed edit waiting for Accept or Reject, next to the chat sidebar." />
 		<meta name="twitter:card" content="summary_large_image" />
-		<meta name="twitter:title" content="Antidian: Google Antigravity for Obsidian" />
+		<meta name="twitter:title" content="Antidian: Free AI Agent for Obsidian, Powered by Gemini" />
 		<meta
 			name="twitter:description"
-			content="Chat with your Obsidian notes using the Google Antigravity agent. Every edit shows up inline for you to accept, reject or undo."
+			content="Chat with your Obsidian notes using Gemini and Google Antigravity. Free and open source, no API key. Every edit shows up inline for you to accept, reject or undo."
 		/>
 		<meta name="twitter:image" content="https://quangliz.github.io/antidian-obsidian-plugin/assets/social-card.jpg" />
-		<meta name="twitter:image:alt" content="Antidian in Obsidian: a chat sidebar next to a note, with a proposed edit waiting for Accept or Reject." />
+		<meta name="twitter:image:alt" content="Antidian, the free AI agent for Obsidian powered by Gemini and Google Antigravity: a note with a proposed edit waiting for Accept or Reject, next to the chat sidebar." />
 
 		<meta name="color-scheme" content="light dark" />
 		<meta name="theme-color" content="#fbfafd" media="(prefers-color-scheme: light)" />
@@ -50,9 +50,18 @@
 				"@context": "https://schema.org",
 				"@type": "SoftwareApplication",
 				"name": "Antidian",
-				"alternateName": ["Antidian for Obsidian", "Antigravity for Obsidian"],
-				"keywords": "Antigravity, Google Antigravity, Antigravity CLI, Antigravity agent, Obsidian plugin, Obsidian AI",
-				"description": "Obsidian plugin that brings Google’s Antigravity AI agent into your vault, powered by the official Antigravity CLI. Chat with your notes and review every edit before it lands.",
+				"alternateName": ["Antidian for Obsidian", "Antigravity for Obsidian", "Gemini for Obsidian", "AI agent for Obsidian"],
+				"keywords": "AI plugin for Obsidian, free AI plugin for Obsidian, Obsidian AI, Gemini in Obsidian, Gemini for Obsidian, AI agent for Obsidian, AI assistant for Obsidian, chat with your notes, Google Antigravity, Antigravity CLI",
+				"description": "Free, open-source AI plugin for Obsidian. It brings Google’s Antigravity agent, running on Gemini models, into your vault through the official Antigravity CLI. Chat with your notes, sign in with Google instead of an API key, and review every edit before it lands.",
+				"featureList": [
+					"Chat with your notes in the Obsidian sidebar",
+					"Gemini models through Google Antigravity",
+					"Sign in with a Google account, no API key",
+					"Edits shown inline with Accept and Reject",
+					"Undo and redo, even after a restart",
+					"Inline edit of selected text",
+					"Slash commands, skills and MCP servers"
+				],
 				"url": "https://quangliz.github.io/antidian-obsidian-plugin/",
 				"applicationCategory": "ProductivityApplication",
 				"applicationSubCategory": "Obsidian plugin",
@@ -68,6 +77,70 @@
 				"sameAs": [
 					"https://github.com/quangliz/antidian-obsidian-plugin",
 					"https://community.obsidian.md/plugins/antidian"
+				]
+			}
+		</script>
+		<script type="application/ld+json">
+			{
+				"@context": "https://schema.org",
+				"@type": "FAQPage",
+				"mainEntity": [
+					{
+						"@type": "Question",
+						"name": "Is there a free AI plugin for Obsidian?",
+						"acceptedAnswer": {
+							"@type": "Answer",
+							"text": "Yes: Antidian is free and open source (0BSD). You sign in with your Google account instead of pasting an API key, and it works with Google Antigravity’s free plan, within that plan’s usage limits. A Google AI Pro or Ultra subscription raises them."
+						}
+					},
+					{
+						"@type": "Question",
+						"name": "Can I use Gemini in Obsidian?",
+						"acceptedAnswer": {
+							"@type": "Answer",
+							"text": "Yes. Antidian runs Google’s Antigravity agent, which answers with Gemini models, in Obsidian’s sidebar, and lets it search, read and edit your notes. Pick the model and thinking level per conversation; the list comes from your Antigravity account."
+						}
+					},
+					{
+						"@type": "Question",
+						"name": "What is the best AI plugin for Obsidian?",
+						"acceptedAnswer": {
+							"@type": "Answer",
+							"text": "It depends on how you work. Antidian is made for an AI that works on your notes, not only chats about them: it searches your vault, proposes edits you accept or reject inline, and keeps every change undoable. If you want Gemini without managing API keys, it’s a good place to start."
+						}
+					},
+					{
+						"@type": "Question",
+						"name": "Why not run Claude Code or Gemini CLI in my vault?",
+						"acceptedAnswer": {
+							"@type": "Answer",
+							"text": "You can, but a coding agent edits files behind Obsidian’s back: renames break links, deletions skip your trash, and edits land without a review inside the note. Antidian’s agent has no shell and reaches your notes only through Obsidian, and every edit is checked, reviewable and undoable."
+						}
+					},
+					{
+						"@type": "Question",
+						"name": "Does it send my whole vault to Google?",
+						"acceptedAnswer": {
+							"@type": "Answer",
+							"text": "No. Only your messages, what you attach, and the notes the agent reads in that conversation are sent."
+						}
+					},
+					{
+						"@type": "Question",
+						"name": "Do I have to reorganize my vault?",
+						"acceptedAnswer": {
+							"@type": "Answer",
+							"text": "No. Antidian works with the vault you already have: no folder migration, schema or note format. Describe your conventions in AGENTS.md and the agent follows them."
+						}
+					},
+					{
+						"@type": "Question",
+						"name": "Does it work on mobile?",
+						"acceptedAnswer": {
+							"@type": "Answer",
+							"text": "No. Antidian needs Obsidian Desktop 1.7.2 or newer, on Windows, macOS or Linux."
+						}
+					}
 				]
 			}
 		</script>
@@ -107,10 +180,12 @@
 				<p class="outline-title">Outline</p>
 				<ol>
 					<li><a href="#tour">In Obsidian</a></li>
-					<li><a href="#how">How it works</a></li>
+					<li><a href="#why">Why Antidian</a></li>
 					<li><a href="#edits">Edits</a></li>
+					<li><a href="#how">How it works</a></li>
 					<li><a href="#privacy">Privacy</a></li>
 					<li><a href="#install">Install</a></li>
+					<li><a href="#faq">FAQ</a></li>
 				</ol>
 			</nav>
 
@@ -131,16 +206,16 @@
 						</div>
 						<p class="hero-del" data-show="pending"><del>An AI for your vault</del></p>
 						<p class="hero-kept" data-show="rejected" hidden>An AI for your vault</p>
-						<h1 class="hero-add" data-show="pending accepted">Antigravity for Obsidian</h1>
+						<h1 class="hero-add" data-show="pending accepted">Free AI agent for Obsidian</h1>
 					</div>
 
 					<div class="hero-foot">
 						<div class="hero-lede">
 							<p>
-								Antidian brings Google’s Antigravity agent into your vault, powered by
-								the official Antigravity CLI. Chat with your notes and let the agent
-								read, write and edit them with you. Your folders, tags and naming stay
-								as they are.
+								Antidian is a free, open-source AI plugin that brings Google’s
+								Antigravity agent and its Gemini models into your vault. It works on
+								your notes through Obsidian itself, and every edit waits for you to
+								accept, reject or undo it. Sign in with Google, no API key needed.
 							</p>
 							<div class="hero-cta">
 								<a class="btn" href="obsidian://show-plugin?id=antidian">Install in Obsidian</a>
@@ -156,6 +231,7 @@
 							<div><dt>app</dt><dd>Obsidian Desktop 1.7.2+</dd></div>
 							<div><dt>backend</dt><dd>Antigravity CLI (<code>agy</code>)</dd></div>
 							<div><dt>sign-in</dt><dd>Google account</dd></div>
+							<div><dt>price</dt><dd>Free, no API key</dd></div>
 							<div><dt>license</dt><dd>0BSD</dd></div>
 						</dl>
 					</div>
@@ -164,7 +240,7 @@
 				<!-- ── Tour: real screenshots of the plugin ── -->
 				<section class="section" id="tour">
 					<div class="section-head">
-						<h2>Right next to your notes</h2>
+						<h2>AI chat right next to your notes</h2>
 						<p>
 							Ask in the sidebar. The agent reads what it needs, and any edit it
 							proposes shows up inside the note, waiting for you.
@@ -174,7 +250,7 @@
 						<picture>
 							<source media="(prefers-color-scheme: dark)" srcset="./assets/screenshot-dark.png" />
 							<img src="./assets/screenshot-light.png" width="2160" height="1350" loading="lazy"
-								alt="Antidian in Obsidian: the agent reads the Lease note, works out the renewal deadline, and proposes a new task in Weekly plan, shown inline with Accept and Reject buttons." />
+								alt="Antidian in Obsidian: the agent reads the Lease note, works out the renewal deadline, and proposes a new task under Friday in Weekly plan. The task shows in the note as it will look, with a Raw switch and Accept and Reject buttons, and the sidebar shows the same change waiting for approval." />
 						</picture>
 						<figcaption>A real conversation: the agent checks the lease, then proposes a task under Friday.</figcaption>
 					</figure>
@@ -185,7 +261,8 @@
 								<li><code>@</code> to mention notes, attach files or search the web</li>
 								<li><code>/</code> for slash commands and skills, also in the command palette</li>
 								<li>Pick the model and thinking level per conversation</li>
-								<li>Search past conversations, undo a turn, save one as a note</li>
+								<li>Select text and run <b>Inline edit</b> to rewrite it in place</li>
+								<li>Open conversations in tabs, ask side questions, fork from any answer</li>
 							</ul>
 						</div>
 						<figure class="shot shot-small">
@@ -198,35 +275,62 @@
 					</div>
 				</section>
 
-				<!-- ── How it works ── -->
-				<section class="section" id="how">
+				<!-- ── Why: what a coding agent in a vault does differently ── -->
+				<section class="section" id="why">
 					<div class="section-head">
-						<h2>How it works</h2>
+						<h2>Built for notes, not code</h2>
 						<p>
-							Antidian runs Google’s official Antigravity CLI (<code>agy</code>) in the
-							background, and is the only way it can reach your vault.
+							Coding agents such as Claude Code, Codex or Gemini CLI can work in a
+							vault folder, and several plugins bring them into Obsidian. They see
+							files. Antidian’s agent works through Obsidian itself.
 						</p>
 					</div>
-					<figure class="shot diagram">
-						<img src="./assets/how-it-works.svg" width="920" height="300" loading="lazy"
-							alt="Your vault is reached only through Antidian. Antidian runs the Antigravity CLI, which asks Antidian for vault tools and sends requests to Google's Antigravity backend." />
-					</figure>
-					<div class="two-col ledger">
+					<div class="table-scroll" tabindex="0" role="region" aria-label="Antidian compared with a coding agent in your vault">
+						<table class="modes compare">
+							<thead>
+								<tr><th scope="col">When the agent…</th><th scope="col">A coding agent in your vault</th><th scope="col">Antidian</th></tr>
+							</thead>
+							<tbody>
+								<tr><th scope="row">renames a note</th><td>Renames the file. Links to it break unless it fixes each one.</td><td>Moves it through Obsidian, which updates the links.</td></tr>
+								<tr><th scope="row">deletes a note</th><td>Removes it from disk.</td><td>Asks first, even in Auto mode, then follows your trash setting.</td></tr>
+								<tr><th scope="row">proposes an edit</th><td>Shows a Markdown diff in a chat panel or terminal.</td><td>Shows it inside the note, rendered, with Accept and Reject.</td></tr>
+								<tr><th scope="row">has to undo</th><td>Relies on Git or its own session checkpoints.</td><td>Keeps a snapshot of every change, across restarts.</td></tr>
+								<tr><th scope="row">wants a shell</th><td>Runs commands and reaches files outside the vault once you allow it.</td><td>Gets no shell, and reaches your vault only through Obsidian.</td></tr>
+							</tbody>
+						</table>
+					</div>
+					<div class="two-col">
 						<div>
-							<h3>From <code>agy</code></h3>
-							<ul>
-								<li>The Antigravity agent and its models</li>
-								<li>Conversations</li>
-								<li>Slash commands and skills</li>
-							</ul>
+							<h3>Knows your vault as it is</h3>
+							<p>
+								Folders, tags, properties, links, backlinks, daily notes and templates
+								come from Obsidian’s own index. No schema, folder migration or
+								embedding index. Write your conventions in <code>AGENTS.md</code>, for
+								the whole vault or one folder.
+							</p>
 						</div>
 						<div>
-							<h3>From Antidian</h3>
-							<ul>
-								<li>Tools to search, read and edit your vault through Obsidian</li>
-								<li>The chat sidebar</li>
-								<li>Edit review and undo</li>
-							</ul>
+							<h3>Shows what was sent</h3>
+							<p>
+								Every answer has a trace: each tool call, how long it took, and exactly
+								what the model received. Antidian never uploads your whole vault.
+							</p>
+						</div>
+						<div>
+							<h3>Free with your Google account</h3>
+							<p>
+								No API key and no extra subscription. Antidian works with Google
+								Antigravity’s free plan and its Gemini models, within the plan’s usage
+								limits.
+							</p>
+						</div>
+						<div>
+							<h3>Yours to extend</h3>
+							<p>
+								Skills teach the agent your workflows, every slash command can get a
+								hotkey, and MCP servers add more tools, such as the Excalidraw MCP
+								companion plugin.
+							</p>
 						</div>
 					</div>
 				</section>
@@ -363,6 +467,39 @@
 					</div>
 				</section>
 
+				<!-- ── How it works ── -->
+				<section class="section" id="how">
+					<div class="section-head">
+						<h2>How it works</h2>
+						<p>
+							Antidian runs Google’s official Antigravity CLI (<code>agy</code>) in the
+							background, and is the only way it can reach your vault.
+						</p>
+					</div>
+					<figure class="shot diagram">
+						<img src="./assets/how-it-works.svg" width="920" height="410" loading="lazy"
+							alt="Your vault is reached only through Antidian. Antidian runs the Antigravity CLI, which asks Antidian for vault tools and sends requests to Google's Antigravity backend. Every edit is staged, checked, and waits for your review before it is applied with an undo snapshot." />
+					</figure>
+					<div class="two-col ledger">
+						<div>
+							<h3>From <code>agy</code></h3>
+							<ul>
+								<li>The Antigravity agent and its models, such as Gemini</li>
+								<li>Conversations</li>
+								<li>Slash commands and skills</li>
+							</ul>
+						</div>
+						<div>
+							<h3>From Antidian</h3>
+							<ul>
+								<li>Tools to search, read and edit your vault through Obsidian</li>
+								<li>The chat sidebar</li>
+								<li>Edit review and undo</li>
+							</ul>
+						</div>
+					</div>
+				</section>
+
 				<!-- ── Privacy ── -->
 				<section class="section" id="privacy">
 					<div class="section-head">
@@ -380,6 +517,7 @@
 								<li>Images, video and audio you attach</li>
 								<li>The outline of your open note, unless you turn it off</li>
 								<li>Note names, search results and text read during that conversation</li>
+								<li>Open an answer’s trace to see exactly what it sent</li>
 							</ul>
 						</div>
 						<div>
@@ -434,6 +572,43 @@
 						and enable it before you uninstall Anti-dian, so it can import your
 						settings. Custom hotkeys have to be assigned again.
 					</p>
+				</section>
+				<!-- ── FAQ ── -->
+				<section class="section" id="faq">
+					<div class="section-head">
+						<h2>Questions</h2>
+						<p>About price, models and your notes.</p>
+					</div>
+					<div class="two-col faq">
+						<div>
+							<h3>Is there a free AI plugin for Obsidian?</h3>
+							<p>Yes: Antidian is free and open source (0BSD). You sign in with your Google account instead of pasting an API key, and it works with Google Antigravity’s free plan, within that plan’s usage limits. A Google AI Pro or Ultra subscription raises them.</p>
+						</div>
+						<div>
+							<h3>Can I use Gemini in Obsidian?</h3>
+							<p>Yes. Antidian runs Google’s Antigravity agent, which answers with Gemini models, in Obsidian’s sidebar, and lets it search, read and edit your notes. Pick the model and thinking level per conversation; the list comes from your Antigravity account.</p>
+						</div>
+						<div>
+							<h3>What is the best AI plugin for Obsidian?</h3>
+							<p>It depends on how you work. Antidian is made for an AI that works on your notes, not only chats about them: it searches your vault, proposes edits you accept or reject inline, and keeps every change undoable. If you want Gemini without managing API keys, it’s a good place to start.</p>
+						</div>
+						<div>
+							<h3>Why not run Claude Code or Gemini CLI in my vault?</h3>
+							<p>You can, but a coding agent edits files behind Obsidian’s back: renames break links, deletions skip your trash, and edits land without a review inside the note. Antidian’s agent has no shell and reaches your notes only through Obsidian, and every edit is checked, reviewable and undoable.</p>
+						</div>
+						<div>
+							<h3>Does it send my whole vault to Google?</h3>
+							<p>No. Only your messages, what you attach, and the notes the agent reads in that conversation are sent. See <a href="#privacy">what leaves your computer</a>.</p>
+						</div>
+						<div>
+							<h3>Do I have to reorganize my vault?</h3>
+							<p>No. Antidian works with the vault you already have: no folder migration, schema or note format. Describe your conventions in <code>AGENTS.md</code> and the agent follows them.</p>
+						</div>
+						<div>
+							<h3>Does it work on mobile?</h3>
+							<p>No. Antidian needs Obsidian Desktop 1.7.2 or newer, on Windows, macOS or Linux.</p>
+						</div>
+					</div>
 				</section>
 			</main>
 		</div>
