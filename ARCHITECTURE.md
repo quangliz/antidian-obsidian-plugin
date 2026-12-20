@@ -2,7 +2,7 @@
 
 This document covers the internal architecture, MCP tool surface, mutation pipeline, session storage, backend management, and development workflow for **Antidian**.
 
-For a user-facing overview, see [README.md](./README.md). For setup and pull requests, see [CONTRIBUTING.md](./CONTRIBUTING.md); for coding rules, see [AGENTS.md](./AGENTS.md).
+For a user-facing overview, see [README.md](./README.md); for every feature in detail, see [GUIDE.md](./GUIDE.md). For setup and pull requests, see [CONTRIBUTING.md](./CONTRIBUTING.md); for coding rules, see [AGENTS.md](./AGENTS.md).
 
 ## Runtime & Transport Architecture
 

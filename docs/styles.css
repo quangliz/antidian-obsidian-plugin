@@ -987,3 +987,27 @@ dd code {
 .tour-cols > .ledger {
 	max-width: none;
 }
+
+/* ── Comparison with a coding agent ─────────────────────────────────────── */
+
+.compare {
+	margin-bottom: 36px;
+}
+
+.compare tbody th {
+	white-space: normal;
+}
+
+.compare td {
+	width: 40%;
+	color: var(--ink-2);
+}
+
+.compare td:last-child {
+	color: var(--ink);
+}
+
+.compare thead th:last-child {
+	color: var(--violet);
+	font-weight: 600;
+}
