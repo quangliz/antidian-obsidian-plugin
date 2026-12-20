@@ -1,7 +1,7 @@
 {
 	"id": "antidian",
 	"name": "Antidian",
-	"version": "1.5.0",
+	"version": "1.6.0",
 	"minAppVersion": "1.7.2",
 	"description": "Chat with your notes using a free AI agent powered by Gemini and Google Antigravity. Review every edit inline before it lands, and undo it any time. Sign in with Google, no API key needed.",
 	"author": "Quang",

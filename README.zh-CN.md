@@ -28,7 +28,7 @@
   <a href="README.md">English</a> · <strong>简体中文</strong>
 </p>
 
-> 本文是 [README.md](README.md) 的中文译本，已同步至 1.5.0 版。如有出入，以英文版为准。插件界面目前只有英文，因此下文中的按钮、设置和命令名称保留英文原文。
+> 本文是 [README.md](README.md) 的中文译本，已同步至 1.6.0 版。如有出入，以英文版为准。插件界面目前只有英文，因此下文中的按钮、设置和命令名称保留英文原文。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
