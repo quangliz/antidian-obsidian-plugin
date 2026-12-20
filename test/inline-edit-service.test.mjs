@@ -105,3 +105,30 @@ test('CodeMirror changes preserve one cursor anchor and keep edited selections o
 	assert.deepEqual(mapInlineEditRange({ from: 3, to: 6 }, ChangeSet.of({ from: 0, insert: 'abc' }, 8)),
 		{ from: 6, to: 9 });
 });
+
+test('an unused inline edit process stops; a follow-up reloads its edit, a new edit does not', async () => {
+	const log = [];
+	let n = 0;
+	const service = new InlineEditService({ readOnlyTools: new ToolRegistry(), idleStopMs: 20 }, () => {
+		const id = `edit-${++n}`;
+		log.push(`start ${id}`);
+		return {
+			prompt: async () => ({ answer: '<replacement>Draft</replacement>' }),
+			resetSession: async () => { log.push('reset'); },
+			destroy: async () => { log.push(`stop ${id}`); },
+			getSessionId: () => id,
+			loadSession: async (sessionId) => { log.push(`load ${sessionId}`); return []; },
+		};
+	});
+	const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	await service.runEdit(request);
+	await wait(60);
+	assert.deepEqual(log, ['start edit-1', 'stop edit-1']);
+	assert.equal((await service.sendFollowUp('Shorter', 'selection')).success, true);
+	assert.deepEqual(log.slice(2), ['start edit-2', 'load edit-1']);
+	await wait(60);
+	await service.resetSession();
+	await service.runEdit(request);
+	assert.deepEqual(log.slice(4), ['stop edit-2', 'start edit-3'], 'a new edit starts clean');
+	await service.destroy();
+});

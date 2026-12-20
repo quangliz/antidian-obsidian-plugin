@@ -193,8 +193,9 @@ export default class AntidianPlugin extends Plugin {
 		);
 
 		this.addSettingTab(new AntidianSettingTab(this.app, this));
-
-		this.antigravityProvider.warmup();
+		// No backend starts here: a conversation tab connects once it is shown
+		// (see AntidianView.connectWhenShown), so a vault where Antidian goes
+		// unused never runs `agy`.
 	}
 
 	onunload(): void {

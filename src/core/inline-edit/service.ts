@@ -1,6 +1,7 @@
+import { clearTimeout as nodeClearTimeout, setTimeout as nodeSetTimeout } from 'timers';
 import { AntigravityAcpClient, type AntigravityAcpOptions } from '../models/antigravity-acp';
-import { resolveAuxAppDataDir } from '../models/app-data-dir';
 import { McpToolServer } from '../models/mcp-tool-server';
+import { AUX_IDLE_STOP_MS, resolveAuxAppDataDir } from '../models/app-data-dir';
 import type { ToolRegistry } from '../tools';
 import {
 	buildInlineEditFollowUp,
@@ -22,6 +23,8 @@ export interface InlineEditServiceOptions {
 	readOnlyTools?: ToolRegistry;
 	/** Same guard as the sidebar's client: confirms the vault's hooks and agent plugins. */
 	guardWorkspace?: () => Promise<void>;
+	/** Stops the `agy` process after this long without an edit (default 5 minutes; 0 keeps it). */
+	idleStopMs?: number;
 }
 
 export interface InlineEditRunCallbacks {
@@ -30,7 +33,8 @@ export interface InlineEditRunCallbacks {
 	onAnswerDelta?: (text: string) => void;
 }
 
-type InlineEditClient = Pick<AntigravityAcpClient, 'prompt' | 'resetSession' | 'destroy'>;
+type InlineEditClient = Pick<AntigravityAcpClient, 'prompt' | 'resetSession' | 'destroy'> &
+	Partial<Pick<AntigravityAcpClient, 'loadSession' | 'getSessionId'>>;
 
 /** Isolated, read-only ACP runner. Every operation on the auxiliary client is serialized. */
 export class InlineEditService {
@@ -42,6 +46,9 @@ export class InlineEditService {
 	private activeAbort: AbortController | null = null;
 	private operation: Promise<unknown> = Promise.resolve();
 	private destroyed = false;
+	private idleTimer: ReturnType<typeof nodeSetTimeout> | null = null;
+	/** The edit's session when the idle process was stopped: a follow-up reloads it. */
+	private idleSessionId: string | null = null;
 
 	constructor(
 		options: InlineEditServiceOptions,
@@ -72,6 +79,7 @@ export class InlineEditService {
 	resetSession(): Promise<void> {
 		if (this.destroyed) return Promise.resolve();
 		this.cancel();
+		this.idleSessionId = null;
 		return this.serialize(async () => { await this.client?.resetSession(); });
 	}
 
@@ -108,6 +116,10 @@ export class InlineEditService {
 				guardWorkspace,
 			});
 			this.settingsChanged = false;
+			// A follow-up after an idle stop continues the same edit.
+			const carry = this.idleSessionId;
+			this.idleSessionId = null;
+			if (carry) await this.client.loadSession?.(carry).catch(() => undefined);
 		}
 		return this.client;
 	}
@@ -123,6 +135,7 @@ export class InlineEditService {
 		}
 		const abort = new AbortController();
 		this.activeAbort = abort;
+		this.clearIdleStop();
 		const cancelled = { success: false, error: 'Cancelled' };
 		return this.serialize(async () => {
 			let server: McpToolServer | undefined;
@@ -151,6 +164,7 @@ export class InlineEditService {
 				// No later prompt can have started. Drop the turn signal, not the read-only policy.
 				server?.setTurnContext({ permissionMode: 'plan' });
 				if (this.activeAbort === abort) this.activeAbort = null;
+				this.scheduleIdleStop();
 			}
 		});
 	}
@@ -167,8 +181,33 @@ export class InlineEditService {
 		}
 	}
 
+	private clearIdleStop(): void {
+		if (this.idleTimer !== null) nodeClearTimeout(this.idleTimer);
+		this.idleTimer = null;
+	}
+
+	/** An unused process holds a few hundred MB, so it stops until the next edit. */
+	private scheduleIdleStop(): void {
+		this.clearIdleStop();
+		const delay = this.options.idleStopMs ?? AUX_IDLE_STOP_MS;
+		if (delay <= 0 || this.destroyed || !this.client) return;
+		const timer = nodeSetTimeout(() => {
+			this.idleTimer = null;
+			if (this.destroyed || (this.activeAbort && !this.activeAbort.signal.aborted)) return;
+			void this.serialize(async () => {
+				const busy = this.activeAbort && !this.activeAbort.signal.aborted;
+				if (this.destroyed || !this.client || this.idleTimer !== null || busy) return;
+				this.idleSessionId = this.client.getSessionId?.() ?? null;
+				await this.disposeClient();
+			}).catch(() => undefined);
+		}, delay);
+		timer.unref?.();
+		this.idleTimer = timer;
+	}
+
 	async destroy(): Promise<void> {
 		this.destroyed = true;
+		this.clearIdleStop();
 		this.cancel();
 		await this.serialize(() => this.disposeClient());
 	}

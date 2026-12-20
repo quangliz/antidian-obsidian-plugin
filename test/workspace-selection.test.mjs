@@ -109,8 +109,18 @@ test('workspace switches Canvas to Markdown without carrying old cards and clean
 		assert.equal(observed.at(-1).canvasSelection, undefined);
 		assert.equal(observed.at(-1).selection, 'note text');
 		assert.equal(main.win.timers.size, 0);
+		const seen = observed.length;
+		events.emit('file-open');
+		assert.equal(observed.length, seen, 'an unchanged context is not sent again');
 		textSelection = '';
 		events.emit('editor-change', markdown.editor);
+		events.emit('editor-change', markdown.editor);
+		assert.equal(observed.length, seen, 'typing waits for the next frame');
+		assert.equal(main.win.frames.size, 1, 'one frame for any number of keystrokes');
+		for (const [id, frame] of main.win.frames) {
+			main.win.frames.delete(id);
+			frame();
+		}
 		assert.equal(observed.at(-1).selection, undefined);
 		events.emit('window-close', popRoot, popout.win);
 		assert.equal(popout.doc.count(), 0);
@@ -210,4 +220,36 @@ test('workspace tracks Excalidraw element selections, enriches bound labels, and
 	}
 	assert.equal(main.doc.count(), 0);
 	assert.equal(events.count(), 0);
+});
+
+test('workspace does no work on editor events while no conversation tab listens', () => {
+	const main = makeDocument();
+	const events = eventTarget();
+	const root = {};
+	let reads = 0;
+	const markdown = new MarkdownView();
+	Object.assign(markdown, {
+		getMode: () => 'source',
+		getViewType: () => 'markdown',
+		containerEl: { ownerDocument: main.doc, isConnected: true },
+		file: { path: 'Note.md' },
+		editor: { getSelection: () => { reads++; return ''; }, getCursor: () => ({ line: 0, ch: 0 }) },
+	});
+	const leaf = { getRoot: () => root, view: markdown };
+	const workspace = {
+		containerEl: { ownerDocument: main.doc }, rootSplit: root,
+		on: events.on, offref: (ref) => events.off(...ref),
+		getMostRecentLeaf: () => leaf,
+		iterateAllLeaves: (cb) => [leaf].forEach(cb),
+	};
+	const adapter = new ObsidianWorkspaceAdapter({ workspace });
+	try {
+		events.emit('active-leaf-change', leaf);
+		events.emit('editor-change', markdown.editor);
+		for (const frame of main.win.frames.values()) frame();
+		assert.equal(reads, 0);
+		assert.equal(adapter.getActiveContext().activeFile, 'Note.md', 'still read on demand');
+	} finally {
+		adapter.destroy();
+	}
 });

@@ -1,6 +1,7 @@
+import { clearTimeout as nodeClearTimeout, setTimeout as nodeSetTimeout } from 'timers';
 import type { ForkedTurn } from '../context/compiler';
 import { AntigravityAcpClient, type AntigravityAcpOptions } from '../models/antigravity-acp';
-import { resolveAuxAppDataDir } from '../models/app-data-dir';
+import { AUX_IDLE_STOP_MS, resolveAuxAppDataDir } from '../models/app-data-dir';
 import { McpToolServer } from '../models/mcp-tool-server';
 import type { ToolRegistry } from '../tools';
 import { SIDE_CHAT_SYSTEM_PROMPT, buildFollowUpSideQuestion, buildSideQuestionPrompt } from './prompt';
@@ -14,6 +15,8 @@ export interface SideChatServiceOptions {
 	thoughtLevel?: string;
 	readOnlyTools?: ToolRegistry;
 	guardWorkspace?: () => Promise<void>;
+	/** Stops the `agy` process after this long without a question (default 5 minutes; 0 keeps it). */
+	idleStopMs?: number;
 }
 
 export interface SideChatCallbacks {
@@ -43,6 +46,9 @@ export class SideChatService {
 	private threadId: string | null = null;
 	private abort: AbortController | null = null;
 	private destroyed = false;
+	private idleTimer: ReturnType<typeof nodeSetTimeout> | null = null;
+	/** The open thread when the idle process was stopped: the next question reloads it. */
+	private idleThread: string | null = null;
 
 	constructor(
 		options: SideChatServiceOptions,
@@ -83,6 +89,7 @@ export class SideChatService {
 		if (this.abort) return { error: 'A side question is already being answered.' };
 		const abort = new AbortController();
 		this.abort = abort;
+		this.clearIdleStop();
 		try {
 			const client = await this.getClient();
 			this.server?.setTurnContext({ permissionMode: 'plan', signal: abort.signal });
@@ -111,6 +118,7 @@ export class SideChatService {
 		} finally {
 			this.server?.setTurnContext({ permissionMode: 'plan' });
 			if (this.abort === abort) this.abort = null;
+			this.scheduleIdleStop();
 		}
 	}
 
@@ -123,7 +131,9 @@ export class SideChatService {
 		this.cancel();
 		this.hasTurn = false;
 		this.threadId = null;
+		this.idleThread = null;
 		await this.client?.resetSession().catch(() => undefined);
+		this.scheduleIdleStop();
 	}
 
 	/**
@@ -134,6 +144,8 @@ export class SideChatService {
 		if (this.destroyed) return { error: 'Side questions are closed.' };
 		if (this.abort) return { error: 'A side question is being answered.' };
 		if (this.threadId === threadId && this.hasTurn) return { turns: [] };
+		this.clearIdleStop();
+		this.idleThread = null;
 		try {
 			const client = await this.getClient();
 			this.hasTurn = false;
@@ -144,12 +156,18 @@ export class SideChatService {
 			return { turns: sideThreadTurns(replayed) };
 		} catch (err) {
 			return { error: err instanceof Error ? err.message : String(err) };
+		} finally {
+			this.scheduleIdleStop();
 		}
 	}
 
 	private async getClient(): Promise<SideChatClient> {
-		// New settings need a new process; the open thread is loaded into it.
-		const carry = this.settingsChanged && this.client && this.hasTurn ? this.threadId : null;
+		// New settings need a new process; the open thread is loaded into it, as
+		// it is after the idle process was stopped.
+		const carry = this.client
+			? (this.settingsChanged && this.hasTurn ? this.threadId : null)
+			: this.idleThread;
+		this.idleThread = null;
 		if (this.settingsChanged && this.client) await this.disposeClient();
 		if (!this.client) {
 			const { cliPath, caCertificates, cwd, model, thoughtLevel, readOnlyTools, guardWorkspace } = this.options;
@@ -191,8 +209,29 @@ export class SideChatService {
 		}
 	}
 
+	private clearIdleStop(): void {
+		if (this.idleTimer !== null) nodeClearTimeout(this.idleTimer);
+		this.idleTimer = null;
+	}
+
+	/** An unused process holds a few hundred MB, so it stops until the next question. */
+	private scheduleIdleStop(): void {
+		this.clearIdleStop();
+		const delay = this.options.idleStopMs ?? AUX_IDLE_STOP_MS;
+		if (delay <= 0 || this.destroyed || !this.client) return;
+		const timer = nodeSetTimeout(() => {
+			this.idleTimer = null;
+			if (this.abort || this.destroyed || !this.client) return;
+			this.idleThread = this.hasTurn ? this.threadId : null;
+			void this.disposeClient().catch(() => undefined);
+		}, delay);
+		timer.unref?.();
+		this.idleTimer = timer;
+	}
+
 	async destroy(): Promise<void> {
 		this.destroyed = true;
+		this.clearIdleStop();
 		this.cancel();
 		await this.disposeClient();
 	}

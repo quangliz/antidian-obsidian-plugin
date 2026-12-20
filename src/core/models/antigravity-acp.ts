@@ -720,16 +720,6 @@ export class AntigravityAcpClient {
 		};
 	}
 
-	/**
-	 * Starts ACP initialization and background quota prefetch when the binary
-	 * is already present on disk, mirroring how the VS Code extension warms up
-	 * its backend on activation.
-	 */
-	warmup(): void {
-		// Best-effort; a failure shows in the connection state.
-		void this.checkStatus();
-	}
-
 	getConnection(): BackendConnection {
 		return this.connection;
 	}

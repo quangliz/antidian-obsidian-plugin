@@ -89,6 +89,8 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 	private handoffUntil = 0;
 	private canvasTimer: number | null = null;
 	private destroyed = false;
+	/** What listeners were last told, so unchanged context is not sent again. */
+	private notifiedKey: string | null = null;
 
 	constructor(app: App, options: WorkspaceAdapterOptions = {}) {
 		this.app = app;
@@ -98,12 +100,13 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 
 	getActiveContext(): ActiveContext {
 		if (this.destroyed) return {};
-		return this.refreshContext().context;
+		return this.refreshContext(true).context;
 	}
 
 	onContextChange(callback: (context: ActiveContext) => void): () => void {
 		if (this.destroyed) return () => {};
 		this.listeners.add(callback);
+		this.notifiedKey = null;
 		callback(this.getActiveContext());
 		return () => {
 			this.listeners.delete(callback);
@@ -130,7 +133,11 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 		return this.contentLeaf;
 	}
 
-	private refreshContext(): { context: ActiveContext; selectionChanged: boolean } {
+	/**
+	 * Reads the active note, selection and cursor. `withOpenFiles` also lists
+	 * the notes open in other tabs (only a turn's context needs them).
+	 */
+	private refreshContext(withOpenFiles: boolean): { context: ActiveContext; selectionChanged: boolean } {
 		const leaf = this.resolveContentLeaf();
 		const view = leaf?.view;
 		const markdown = view instanceof MarkdownView ? view : null;
@@ -153,7 +160,7 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 				activeFile: path,
 				selection: this.cachedEditorSelection?.text,
 				cursor: ObsidianEditorAdapter.getCursor(markdown?.editor),
-				openFiles: this.includeOpenTabs() ? this.getOpenNotePaths(path) : undefined,
+				openFiles: withOpenFiles && this.includeOpenTabs() ? this.getOpenNotePaths(path) : undefined,
 				canvasSelection: nextCanvas,
 				excalidrawSelection: nextExcalidraw,
 			},
@@ -161,11 +168,32 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 		};
 	}
 
+	/**
+	 * Tells listeners about a changed context. Runs on events as frequent as
+	 * keystrokes, so it does nothing while no conversation tab listens, and
+	 * listeners hear only of changes to what they show (the cursor is read when
+	 * a turn is sent, not here).
+	 */
 	private notify(onlyWhenSelectionChanges = false): void {
-		if (this.destroyed) return;
-		const { context, selectionChanged } = this.refreshContext();
+		if (this.destroyed || this.listeners.size === 0) return;
+		const { context, selectionChanged } = this.refreshContext(false);
 		if (onlyWhenSelectionChanges && !selectionChanged) return;
+		const key = JSON.stringify([
+			context.activeFile,
+			context.selection,
+			canvasSelectionKey(context.canvasSelection),
+			excalidrawSelectionKey(context.excalidrawSelection),
+		]);
+		if (key === this.notifiedKey) return;
+		this.notifiedKey = key;
 		for (const listener of this.listeners) listener(context);
+	}
+
+	/** Notifies on the next frame of `doc`, once however many events arrive before it. */
+	private scheduleNotify(doc: Document = this.app.workspace.containerEl.ownerDocument): void {
+		const binding = this.documents.get(doc);
+		if (binding) binding.schedule();
+		else this.notify();
 	}
 
 	private getOpenNotePaths(activePath?: string): string[] {
@@ -195,7 +223,9 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 			workspace.on('file-open', () => this.notify()),
 			workspace.on('editor-change', (editor) => {
 				if (editor === this.selectionView?.editor) this.clearEditorSelection();
-				this.notify();
+				// Fires on every keystroke: the input event's frame covers it.
+				const cm = (editor as unknown as { cm?: EditorView }).cm;
+				this.scheduleNotify(cm?.dom.ownerDocument);
 			}),
 			workspace.on('layout-change', () => { bindExistingDocuments(); this.notify(); }),
 			workspace.on('window-open', (_root, win) => this.bindDocument(win.document)),
@@ -442,5 +472,6 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 		for (const cleanup of this.cleanups) cleanup();
 		this.cleanups.length = 0;
 		this.listeners.clear();
+		this.notifiedKey = null;
 	}
 }

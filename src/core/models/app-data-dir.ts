@@ -19,6 +19,12 @@ export function resolveAppDataDir(homeDir: string = os.homedir()): string {
 }
 
 /**
+ * How long an auxiliary runner's `agy` process (side questions, inline edit)
+ * stays up unused: each one holds a few hundred MB.
+ */
+export const AUX_IDLE_STOP_MS = 5 * 60_000;
+
+/**
  * Data dir of the auxiliary runners (side questions, inline edit), so their
  * sessions stay out of the conversation list.
  */

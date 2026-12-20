@@ -75,10 +75,6 @@ export class AntigravityProvider {
 		return this.client.getCachedUserQuota();
 	}
 
-	warmup(): void {
-		this.client.warmup();
-	}
-
 	prefetchQuota(force = false): void {
 		this.client.prefetchQuota(force);
 	}

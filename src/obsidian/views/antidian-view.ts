@@ -54,6 +54,7 @@ import {
 import { ModelMenuController } from './model-menu-view';
 import { SessionMenuController } from './session-menu-view';
 import { StreamRenderLoop } from './stream-render-loop';
+import { TypewriterPacer, findStableMarkdownBoundary } from './stream-pacing';
 import { ScrollAnchor, type ScrollMetrics } from './scroll-anchor';
 import { nextPermissionMode } from './mode-cycle';
 import {
@@ -104,6 +105,10 @@ export const ANTIDIAN_VIEW_TYPE = 'antidian-sidebar';
 
 /** User messages taller than this many lines auto-collapse with a toggle. */
 const USER_MESSAGE_MAX_LINES = 5;
+/** Least time between two renders of a streamed answer. */
+const STREAM_RENDER_INTERVAL_MS = 33;
+/** Longest stretch of work when reopening a conversation before Obsidian gets a turn. */
+const REPLAY_SLICE_MS = 12;
 
 interface RenderedTurn {
 	userGroupEl: HTMLElement;
@@ -191,6 +196,14 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.plugin.notifyTabsChanged();
 	}
 	private turnToken = 0;
+	/** Set once this tab has asked the backend to start (see connectWhenShown). */
+	private connectRequested = false;
+	/**
+	 * Owns what the messages on screen render and register (Markdown children,
+	 * traces, their timers). Replaced when the messages are cleared, so a tab
+	 * kept open across many conversations does not keep the old ones alive.
+	 */
+	private conversationComponent: Component | null = null;
 
 	// Live session usage tracking
 	private sessionPromptTokens = 0;
@@ -403,6 +416,26 @@ export class AntidianView extends ItemView implements HoverParent {
 			}
 		});
 
+		// Obsidian restores tabs out of sight too; those connect once shown.
+		this.registerEvent(this.app.workspace.on('layout-change', () => this.connectWhenShown()));
+		this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.connectWhenShown()));
+		this.connectWhenShown();
+		window.requestAnimationFrame(() => this.connectWhenShown());
+	}
+
+	onResize(): void {
+		this.connectWhenShown();
+	}
+
+	/**
+	 * Starts the backend the first time this tab is on screen. The `agy` process
+	 * holds a few hundred MB, so it does not start for a tab nobody looks at.
+	 */
+	private connectWhenShown(): void {
+		if (this.connectRequested || !this.rootEl) return;
+		const el = this.containerEl;
+		if (!el.isConnected || !el.isShown() || el.clientWidth === 0 || el.clientHeight === 0) return;
+		this.connectRequested = true;
 		void this.connect();
 	}
 
@@ -923,7 +956,17 @@ export class AntidianView extends ItemView implements HoverParent {
 			return;
 		}
 		this.renderedTurns = [];
+		// A long conversation renders in slices, so opening it never freezes
+		// Obsidian; opening another one (or a new chat) meanwhile stops it.
+		const myToken = this.turnToken;
+		let sliceStart = performance.now();
 		for (let i = 0; i < messages.length; i++) {
+			if (performance.now() - sliceStart > REPLAY_SLICE_MS) {
+				this.scrollToBottom({ force: true });
+				await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+				if (myToken !== this.turnToken || !this.messagesEl) return;
+				sliceStart = performance.now();
+			}
 			if (options?.forkDividerAt !== undefined && i === options.forkDividerAt) {
 				const divider = this.messagesEl.createDiv({
 					cls: 'antidian-fork-divider',
@@ -977,7 +1020,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				const saved = findSavedTurn(this.replaySavedTurns, Number.isFinite(loggedAt) ? loggedAt : undefined);
 				const isLastAnswer = !messages.slice(i + 1).some((m) => m.role === 'agent');
 				const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
-				await MarkdownRenderer.render(this.app, message.text, answerEl, '', this);
+				await MarkdownRenderer.render(this.app, message.text, answerEl, '', this.messagesComponent());
 				linkifyCodeWikilinks(this.app, answerEl, '');
 				markTableWrappers(answerEl);
 				if (saved?.stopped) {
@@ -1033,7 +1076,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		events: ReplayedAgentEvent[],
 		durationMs?: number,
 	): ThinkingStateView {
-		const trace = new ThinkingStateView(agentMsg, this.app, this, {
+		const trace = new ThinkingStateView(agentMsg, this.app, this.messagesComponent(), {
 			hoverParent: this,
 			getShowRawToolData: () => this.plugin.settings.showRawToolData ?? false,
 		});
@@ -1064,7 +1107,17 @@ export class AntidianView extends ItemView implements HoverParent {
 		return trace;
 	}
 
+	/** The component for what the messages on screen render (see conversationComponent). */
+	private messagesComponent(): Component {
+		this.conversationComponent ??= this.addChild(new Component());
+		return this.conversationComponent;
+	}
+
 	private clearMessages(): void {
+		if (this.conversationComponent) {
+			this.removeChild(this.conversationComponent);
+			this.conversationComponent = null;
+		}
 		this.responseQuotePopover?.hide();
 		this.renderedTurns = [];
 		this.lastReviewedCallId = null;
@@ -1566,7 +1619,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			// agy's wrapper around a vault tool call: the vault tool has its own row.
 			hideTool: (name, args) => name === 'call_mcp_tool' && isVaultMcpServer(args),
 		});
-		const thinkingState = new ThinkingStateView(agentMsg, this.app, this, {
+		const thinkingState = new ThinkingStateView(agentMsg, this.app, this.messagesComponent(), {
 			hoverParent: this,
 			getShowRawToolData: () => this.plugin.settings.showRawToolData ?? false,
 			undoChange: async (changeSetId) => {
@@ -1603,78 +1656,103 @@ export class AntidianView extends ItemView implements HoverParent {
 		let receivedMarkdown = '';
 		let streamedMarkdown = '';
 		let streamAnimationFrame: number | null = null;
-		let streamLastFrame = 0;
 		let streamSourceEnded = false;
 		let resolveStreamComplete: (() => void) | null = null;
 		let answerWaitingForThought = false;
 		let streamingFinished = false;
 		let renderSourcePath = '';
-		const streamSpeed = 60;
-		const streamChunkSize = Math.max(1, Math.round((streamSpeed - 25) / 10));
-		const streamDelay = Math.max(1, Math.round(100 / Math.sqrt(streamSpeed)));
+		const pacer = new TypewriterPacer();
 
-		const appendStreamCaret = () => {
+		const moveStreamCaret = () => {
+			answerEl.querySelectorAll('.antidian-stream-caret').forEach((caret) => caret.remove());
 			const target = (answerEl.lastElementChild ?? answerEl) as HTMLElement;
 			target.createSpan({
 				cls: 'antidian-stream-caret',
 				attr: { 'aria-hidden': 'true' },
 			});
 		};
+		// The answer is rendered block by block: blocks that more text cannot
+		// change (see findStableMarkdownBoundary) once, and only the last block on
+		// every pass. Rendering the whole answer each pass made a long answer cost
+		// thousands of full renders. The finished answer is rendered whole again.
 		// Shows the latest finished render even if the text has grown since, so slow
 		// renders (MathJax for `$…$`) don't freeze the stream until it ends.
-		// Each streamed render gets its own child component, unloaded once that
-		// render is replaced or dropped, so intermediate passes don't pile up
-		// Markdown children on the long-lived view.
-		let shownStreamComponent: Component | null = null;
-		const releaseStreamComponent = (component: Component | null) => {
+		// Each rendered piece has its own child component, unloaded once the piece
+		// is replaced or the answer is done, so passes don't pile up Markdown
+		// children on the long-lived view.
+		interface StreamPiece { nodes: Node[]; component: Component }
+		let stableEnd = 0;
+		let stableComponents: Component[] = [];
+		let tail: StreamPiece | null = null;
+		const releaseStreamComponent = (component: Component | null | undefined) => {
 			if (component) this.removeChild(component);
 		};
-		const releaseShownStreamComponent = () => {
-			releaseStreamComponent(shownStreamComponent);
-			shownStreamComponent = null;
+		const releaseStreamPieces = () => {
+			for (const component of stableComponents) releaseStreamComponent(component);
+			stableComponents = [];
+			releaseStreamComponent(tail?.component);
+			tail = null;
+			stableEnd = 0;
 		};
-		const streamRenderLoop = new StreamRenderLoop<{ el: HTMLElement; component: Component }>({
+		const renderStreamPiece = async (markdown: string): Promise<StreamPiece> => {
+			const rendered = answerEl.createDiv();
+			rendered.detach();
+			const component = this.addChild(new Component());
+			try {
+				await MarkdownRenderer.render(this.app, markdown, rendered, renderSourcePath, component);
+			} catch (err) {
+				releaseStreamComponent(component);
+				throw err;
+			}
+			linkifyCodeWikilinks(this.app, rendered, renderSourcePath);
+			markTableWrappers(rendered);
+			return { nodes: Array.from(rendered.childNodes), component };
+		};
+		const streamRenderLoop = new StreamRenderLoop<{ stable?: StreamPiece & { end: number }; tail: StreamPiece }>({
 			getText: () => streamedMarkdown,
-			schedule: (fn) => window.requestAnimationFrame(() => fn()),
+			// About 30 renders a second is smooth for text and leaves the frames between free.
+			schedule: (fn) => window.setTimeout(() => window.requestAnimationFrame(() => fn()), STREAM_RENDER_INTERVAL_MS),
 			render: async (markdown) => {
-				const rendered = answerEl.createDiv();
-				rendered.detach();
-				const component = this.addChild(new Component());
+				const start = stableEnd;
+				const end = start + findStableMarkdownBoundary(markdown.slice(start));
+				const stable = end > start ? await renderStreamPiece(markdown.slice(start, end)) : undefined;
 				try {
-					await MarkdownRenderer.render(this.app, markdown, rendered, renderSourcePath, component);
+					return { stable: stable && { ...stable, end }, tail: await renderStreamPiece(markdown.slice(end)) };
 				} catch (err) {
-					releaseStreamComponent(component);
+					releaseStreamComponent(stable?.component);
 					throw err;
 				}
-				return { el: rendered, component };
 			},
-			show: ({ el: rendered, component }) => {
+			show: (result) => {
 				if (streamingFinished) {
-					releaseStreamComponent(component);
+					releaseStreamComponent(result.stable?.component);
+					releaseStreamComponent(result.tail.component);
 					return;
 				}
-				linkifyCodeWikilinks(this.app, rendered, renderSourcePath);
-				markTableWrappers(rendered);
-				answerEl.replaceChildren(...Array.from(rendered.childNodes));
-				releaseShownStreamComponent();
-				shownStreamComponent = component;
-				appendStreamCaret();
+				for (const node of tail?.nodes ?? []) node.parentNode?.removeChild(node);
+				releaseStreamComponent(tail?.component);
+				if (result.stable) {
+					answerEl.append(...result.stable.nodes);
+					stableComponents.push(result.stable.component);
+					stableEnd = result.stable.end;
+				}
+				answerEl.append(...result.tail.nodes);
+				tail = result.tail;
+				moveStreamCaret();
 				this.scrollToBottom();
 			},
-			discard: ({ component }) => releaseStreamComponent(component),
+			discard: (result) => {
+				releaseStreamComponent(result.stable?.component);
+				releaseStreamComponent(result.tail.component);
+			},
 		});
 		const renderStreamedMarkdown = () => streamRenderLoop.request();
 		const startTextStream = () => {
 			if (streamAnimationFrame !== null) return;
-			const advance = (timestamp: number) => {
-				if (timestamp - streamLastFrame < streamDelay) {
-					streamAnimationFrame = window.requestAnimationFrame(advance);
-					return;
-				}
-				streamLastFrame = timestamp;
+			const advance = () => {
 				streamedMarkdown = receivedMarkdown.slice(
 					0,
-					streamedMarkdown.length + streamChunkSize,
+					pacer.next(streamedMarkdown.length, receivedMarkdown.length, streamSourceEnded),
 				);
 				renderStreamedMarkdown();
 
@@ -1717,13 +1795,13 @@ export class AntidianView extends ItemView implements HoverParent {
 						}
 						receivedMarkdown = '';
 						streamedMarkdown = '';
-						streamLastFrame = 0;
 						streamSourceEnded = false;
+						pacer.reset();
 						streamRenderLoop.reset();
 						streamingFinished = false;
+						releaseStreamPieces();
 						answerEl.empty();
-						releaseShownStreamComponent();
-						appendStreamCaret();
+						moveStreamCaret();
 					} else if (step.type === 'answer_delta') {
 						receivedMarkdown += step.text;
 						if (thinkingState.isThoughtStreaming()) {
@@ -1835,7 +1913,7 @@ export class AntidianView extends ItemView implements HoverParent {
 						partialAnswer,
 						answerEl,
 						activeCtx.activeFile ?? '',
-						this,
+						this.messagesComponent(),
 					);
 					linkifyCodeWikilinks(this.app, answerEl, activeCtx.activeFile ?? '');
 					markTableWrappers(answerEl);
@@ -1858,7 +1936,7 @@ export class AntidianView extends ItemView implements HoverParent {
 					result.answer,
 					answerEl,
 					activeCtx.activeFile ?? '',
-					this,
+					this.messagesComponent(),
 				);
 				linkifyCodeWikilinks(this.app, answerEl, activeCtx.activeFile ?? '');
 				markTableWrappers(answerEl);
@@ -1916,7 +1994,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			// The streamed preview is gone once the turn ends (final render, stop,
 			// error, or a newer turn); drop its Markdown children with it.
 			streamRenderLoop.reset();
-			releaseShownStreamComponent();
+			releaseStreamPieces();
 			if (myToken === this.turnToken) {
 				// agy may end the turn while a permission question is still open.
 				this.permissionCard?.cancel();
@@ -1948,7 +2026,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		if (!text) return;
 		const { body } = createCallout(parent, { icon: 'shield-alert', tone: 'warning', cls: 'antidian-blocked-notice' });
 		const textEl = body.createDiv({ cls: 'antidian-blocked-notice-text' });
-		void MarkdownRenderer.render(this.app, text, textEl, '', this);
+		void MarkdownRenderer.render(this.app, text, textEl, '', this.messagesComponent());
 		// A reopened conversation offers Continue on its last answer only.
 		if (options.withContinue === false) return;
 		const continueBtn = createButton(body, {
