@@ -20,8 +20,8 @@ function fakePlugin({ running = false } = {}) {
 		plugin: {
 			activateView: async () => view,
 			findView: () => view,
-			antigravityProvider: {
-				getAvailableCommands: () => [{ name: 'weekly-review', description: 'Review', extra: 1 }],
+			skillCommands: {
+				commands: () => [{ name: 'weekly-review', description: 'Review', extra: 1 }],
 			},
 		},
 	};

@@ -101,7 +101,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 	constructor(app: App, plugin: AntidianPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
-		this.skills = new VaultSkillSettings(app, () => this.refresh());
+		this.skills = new VaultSkillSettings(app, () => this.refresh(), () => void plugin.skillCommands.refresh());
 	}
 
 	/** Obsidian 1.13+ renders the tab from these and lists them in settings search. */

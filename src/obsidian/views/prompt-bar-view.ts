@@ -278,9 +278,16 @@ export class PromptBarView {
 
 		this.render();
 		this.setupEventListeners();
+		// An open slash menu shows a skill as soon as it is added or changed.
+		this.offSkillCommands = plugin.skillCommands.onChange(() => {
+			if (this.menuContainerEl) this.checkAndRenderAutocomplete();
+		});
 	}
 
+	private readonly offSkillCommands: () => void;
+
 	public destroy(): void {
+		this.offSkillCommands();
 		if (this.animFrameId !== null) {
 			window.cancelAnimationFrame(this.animFrameId);
 			this.animFrameId = null;
@@ -1392,7 +1399,7 @@ export class PromptBarView {
 
 	/** Slash commands and skills the backend offers in this session. */
 	private getAgentCommands(): AutocompleteItem[] {
-		return this.plugin.antigravityProvider.getAvailableCommands().map((c) => ({
+		return this.plugin.skillCommands.commands().map((c) => ({
 			key: `command:${c.name}`,
 			name: `/${c.name}`,
 			desc: c.description,
@@ -2020,6 +2027,8 @@ export class PromptBarView {
 		const fuzzy = query ? prepareFuzzySearch(query) : null;
 
 		if (kind === 'slash') {
+			// A skill added or edited since shows up as the menu is redrawn.
+			this.plugin.skillCommands.refreshIfStale();
 			const commands = [
 				CLEAR_COMMAND,
 				...(this.callbacks.onSideQuestion ? [BTW_COMMAND] : []),

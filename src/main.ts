@@ -37,6 +37,7 @@ import { renderChartBlock } from './obsidian/chart-block';
 import { type Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
 import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
+import { SkillCommandCatalog } from './obsidian/skill-catalog';
 import { InlineDiffController } from './obsidian/editor/inline-diff';
 import { getSelectionHighlightExtension } from './obsidian/editor/selection-highlight';
 import { InlineEditController } from './obsidian/editor/inline-edit';
@@ -64,6 +65,8 @@ export default class AntidianPlugin extends Plugin {
 	inlineDiffController!: InlineDiffController;
 	inlineEditService!: InlineEditService;
 	inlineEditController!: InlineEditController;
+	/** Slash commands and skills to offer: `agy`'s list with the vault's skills as they are now. */
+	skillCommands!: SkillCommandCatalog;
 	/** For other plugins: `app.plugins.plugins.antidian.api` (see `src/obsidian/api.ts`). */
 	api!: AntidianApi;
 	/**
@@ -193,10 +196,11 @@ export default class AntidianPlugin extends Plugin {
 
 		// One "Run /name" command per slash command or skill, known from the cache before a session starts.
 		const slashCommands = new SlashCommandRegistry(this);
-		slashCommands.sync(this.antigravityProvider.getAvailableCommands());
-		this.register(
-			this.antigravityProvider.onCommandsChange((commands) => slashCommands.sync(commands)),
-		);
+		this.skillCommands = new SkillCommandCatalog(this.app, () => this.antigravityProvider.getAvailableCommands());
+		slashCommands.sync(this.skillCommands.commands());
+		this.register(this.skillCommands.onChange(() => slashCommands.sync(this.skillCommands.commands())));
+		this.register(this.antigravityProvider.onCommandsChange(() => this.skillCommands.notify()));
+		void this.skillCommands.refresh();
 
 		this.addSettingTab(new AntidianSettingTab(this.app, this));
 		// No backend starts here: a conversation tab connects once it is shown

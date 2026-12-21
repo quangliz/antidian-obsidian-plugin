@@ -53,9 +53,7 @@ export function createAntidianApi(plugin: AntidianPlugin): AntidianApi {
 			return (await open()).sendExternalPrompt(`/${bare}${rest}`, options);
 		},
 		listCommands() {
-			return plugin.antigravityProvider
-				.getAvailableCommands()
-				.map(({ name, description }) => ({ name, description }));
+			return plugin.skillCommands.commands().map(({ name, description }) => ({ name, description }));
 		},
 		isRunning() {
 			return plugin.findView()?.isAnswering() ?? false;

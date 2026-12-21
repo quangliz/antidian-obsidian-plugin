@@ -130,7 +130,7 @@ description: Summarize this week's daily notes into a weekly review.
 Read the daily notes from the last 7 days, then write a review with three sections: Done, Open, and Next.
 ```
 
-Start a new conversation and the skill appears after `/` and in the command palette as `Antidian: Run /weekly-review`. Skills in `~/.agents/skills/` work in every vault.
+The skill appears after `/` and in the command palette as `Antidian: Run /weekly-review` right away, and runs in conversations that are already open. A skill you add, edit, or delete outside the settings shows up the next time you type `/`. Skills in `~/.agents/skills/` work in every vault; they show up in new conversations.
 
 You can also manage the vault's skills in **Settings → Antidian → Skills**: add one, edit its name, description, and instructions, or delete it. Renaming moves the whole folder, other fields in the frontmatter are kept, and a deleted skill goes to the trash. A skill whose `SKILL.md` is broken shows the problem and, where it can, a **Repair** button.
 
