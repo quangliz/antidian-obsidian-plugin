@@ -55,7 +55,7 @@ import {
 import { ModelMenuController } from './model-menu-view';
 import { SessionMenuController } from './session-menu-view';
 import { StreamRenderLoop } from './stream-render-loop';
-import { TypewriterPacer, findStableMarkdownBoundary } from './stream-pacing';
+import { TypewriterPacer, findStableMarkdownBoundary, hideOpenChartBlock } from './stream-pacing';
 import { ScrollAnchor, type ScrollMetrics } from './scroll-anchor';
 import { nextPermissionMode } from './mode-cycle';
 import {
@@ -1750,7 +1750,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			return { nodes: Array.from(rendered.childNodes), component };
 		};
 		const streamRenderLoop = new StreamRenderLoop<{ stable?: StreamPiece & { end: number }; tail: StreamPiece }>({
-			getText: () => streamedMarkdown,
+			getText: () => hideOpenChartBlock(streamedMarkdown),
 			// About 30 renders a second is smooth for text and leaves the frames between free.
 			schedule: (fn) => window.setTimeout(() => window.requestAnimationFrame(() => fn()), STREAM_RENDER_INTERVAL_MS),
 			render: async (markdown) => {

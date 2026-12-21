@@ -17,6 +17,7 @@ import {
 	isUsageCommand,
 	stripCompiledContext,
 } from '../context/compiler';
+import { CHART_PROMPT } from '../charts/spec';
 import type { AntigravityProvider } from '../models/antigravity-provider';
 import type {
 	AcpSessionSummary,
@@ -130,7 +131,8 @@ Context from Obsidian (active note, selection, mode, and, if the user turned it 
 
 Formatting:
 - Cite vault notes as plain wikilinks, e.g. [[Note Name]] or [[Note Name#Heading]]. Never put wikilinks inside backticks or code formatting, or they won't be clickable.
-- Match the user's language in chat and the target note's language and style when editing. Keep responses helpful, accurate, and concise.`;
+- Match the user's language in chat and the target note's language and style when editing. Keep responses helpful, accurate, and concise.
+${CHART_PROMPT}`;
 
 export class Agent {
 	private provider: AntigravityProvider;

@@ -32,6 +32,8 @@ import { agySessionDataExists } from './core/sessions/transcript';
 import type { ToolRegistry } from './core/tools';
 import { createReadOnlyToolRegistry } from './core/tools/vault-registry';
 import { ConversationRuntime } from './core/conversation-runtime';
+import { CHART_FENCE } from './core/charts/spec';
+import { renderChartBlock } from './obsidian/chart-block';
 import { type Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
 import { SlashCommandRegistry } from './obsidian/commands/slash-commands';
@@ -183,6 +185,10 @@ export default class AntidianPlugin extends Plugin {
 		this.api = createAntidianApi(this);
 		this.registerMarkdownCodeBlockProcessor('antidian', (source, el) =>
 			renderPromptButton(source, el, this.api),
+		);
+		// Charts the agent writes, drawn in its answers and in notes.
+		this.registerMarkdownCodeBlockProcessor(CHART_FENCE, (source, el, ctx) =>
+			renderChartBlock(this.app, source, el, ctx),
 		);
 
 		// One "Run /name" command per slash command or skill, known from the cache before a session starts.

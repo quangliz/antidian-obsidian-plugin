@@ -102,3 +102,35 @@ export function findStableMarkdownBoundary(text: string): number {
 	}
 	return boundary;
 }
+
+/** Opening line of an `achart` block (see `CHART_FENCE`). */
+const CHART_FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})\s*achart\s*$/;
+
+/**
+ * Streamed Markdown with a chart block that is still arriving (no closing
+ * fence yet) cut off and replaced by a placeholder line: half its JSON
+ * cannot be drawn, and an error would flash on every frame until it ends.
+ */
+export function hideOpenChartBlock(text: string, placeholder = '*Drawing chart…*'): string {
+	let fence: { char: string; length: number; start: number; chart: boolean } | null = null;
+	let lineStart = 0;
+	while (lineStart <= text.length) {
+		const newline = text.indexOf('\n', lineStart);
+		const end = newline === -1 ? text.length : newline;
+		const line = text.slice(lineStart, end);
+		if (fence) {
+			// A closing line still arriving (no newline yet) does not close it.
+			if (newline !== -1 && isClosingFence(line, fence)) fence = null;
+		} else {
+			const open = FENCE_OPEN.exec(line);
+			if (open?.[1] && newline !== -1) {
+				fence = { char: open[1][0] ?? '`', length: open[1].length, start: lineStart, chart: CHART_FENCE_OPEN.test(line) };
+			} else if (newline === -1 && CHART_FENCE_OPEN.test(line)) {
+				fence = { char: '`', length: 3, start: lineStart, chart: true };
+			}
+		}
+		if (newline === -1) break;
+		lineStart = newline + 1;
+	}
+	return fence?.chart ? `${text.slice(0, fence.start)}${placeholder}\n` : text;
+}
