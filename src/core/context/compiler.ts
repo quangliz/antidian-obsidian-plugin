@@ -46,6 +46,15 @@ export function isCompactCommand(prompt: string): boolean {
 }
 
 /**
+ * Whether the prompt is the CLI's `/usage` command, which agy answers itself
+ * (no model call), and only when it is the whole prompt: with a context block
+ * beside it, the model gets it as an ordinary message.
+ */
+export function isUsageCommand(prompt: string): boolean {
+	return prompt.trim().toLowerCase() === '/usage';
+}
+
+/**
  * The turns as `User:` / `Assistant:` text, keeping the most recent ones that
  * fit in `maxChars`.
  */
@@ -116,6 +125,8 @@ export class ContextCompiler {
 		context?: ActiveContext,
 		permissionMode: HarnessPermissionMode = 'ask',
 	): Promise<CompiledTurnContext> {
+		// Nothing reaches the model: keep what is pending for the next prompt.
+		if (isUsageCommand(userMessage)) return { contextRefs: [] };
 		if (isCompactCommand(userMessage)) {
 			// Summarizing needs no context, and may drop what was sent: re-send it next turn.
 			this.lastActiveFile = undefined;

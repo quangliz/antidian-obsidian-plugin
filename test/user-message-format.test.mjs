@@ -2,6 +2,7 @@ import './ts-resolve.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+	isClearCommand,
 	parseUserMessage,
 	selectionChipLabel,
 } from '../src/obsidian/views/user-message-format.ts';
@@ -44,4 +45,9 @@ test('detectSentChips finds known sources, commands and notes at word boundaries
 	// Not at a boundary, not followed by whitespace, or unknown: plain text.
 	assert.deepEqual(detectSentChips('a/plan /planning mail@Quantum @Nope /x', known), []);
 	assert.deepEqual(detectSentChips('see @Quantum', known), [{ start: 4, end: 12, kind: 'file' }]);
+});
+
+test('isClearCommand matches only a bare /clear', () => {
+	for (const text of ['/clear', '  /clear \n', '/Clear']) assert.equal(isClearCommand(text), true, text);
+	for (const text of ['/clear the note', 'clear', '/clearer', 'please /clear']) assert.equal(isClearCommand(text), false, text);
 });
