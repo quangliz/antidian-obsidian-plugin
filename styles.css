@@ -6184,3 +6184,26 @@ button.antidian-btn:disabled {
 	color: var(--text-normal);
 	line-height: 1.5;
 }
+
+/* Charts (`antidian-chart` code blocks), in answers and notes */
+.antidian-chart {
+	margin: var(--size-4-3) 0;
+}
+
+.antidian-chart-frame {
+	position: relative;
+	width: 100%;
+	height: var(--antidian-chart-height, 280px);
+}
+
+.antidian-chart-error {
+	color: var(--text-error);
+	font-size: var(--font-ui-small);
+	margin-bottom: var(--size-4-2);
+}
+
+.antidian-chart-source {
+	max-height: 12em;
+	overflow: auto;
+	font-size: var(--font-ui-smaller);
+}

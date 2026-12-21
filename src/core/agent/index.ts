@@ -7,7 +7,7 @@ import type { PlanStep } from '../types/plan';
 import { builtinResultText, type SentToolResult } from '../sessions/sent-to-model';
 import { parseFocusText } from '../models/plan';
 import { blockedToolsReply, isVaultMcpServer } from '../models/tool-permissions';
-import { type HarnessPermissionMode, type Tool, ToolRegistry } from '../tools';
+import { type HarnessPermissionMode, type Tool, type ToolContext, ToolRegistry } from '../tools';
 import type { ApprovalHandler, ChangeStagingManager, MutationGate } from '../transactions';
 import {
 	COMPACTED_REPLY,
@@ -17,6 +17,7 @@ import {
 	isUsageCommand,
 	stripCompiledContext,
 } from '../context/compiler';
+import { CHART_PROMPT } from '../charts/spec';
 import type { AntigravityProvider } from '../models/antigravity-provider';
 import type {
 	AcpSessionSummary,
@@ -70,6 +71,10 @@ export interface AgentTurnOptions {
 export interface AgentRunResult {
 	answer: string;
 	cancelled?: boolean;
+	/** A newer message was sent into this turn, which carries it on (see `canSteer`). */
+	steered?: boolean;
+	/** agy's id of the turn's last message: `forkSession` can branch after this turn. */
+	messageId?: string;
 	/** Tool calls refused this turn: agy ends the turn on a refusal. */
 	blockedTools?: BlockedTool[];
 	updatedHistory: Message[];
@@ -126,7 +131,8 @@ Context from Obsidian (active note, selection, mode, and, if the user turned it 
 
 Formatting:
 - Cite vault notes as plain wikilinks, e.g. [[Note Name]] or [[Note Name#Heading]]. Never put wikilinks inside backticks or code formatting, or they won't be clickable.
-- Match the user's language in chat and the target note's language and style when editing. Keep responses helpful, accurate, and concise.`;
+- Match the user's language in chat and the target note's language and style when editing. Keep responses helpful, accurate, and concise.
+${CHART_PROMPT}`;
 
 export class Agent {
 	private provider: AntigravityProvider;
@@ -173,6 +179,15 @@ export class Agent {
 		this.provider.cancel();
 	}
 
+	/**
+	 * Whether a `run` started now joins the running turn instead of waiting for
+	 * it: the model reads the new message at its next step. Not while the turn
+	 * waits on the user (a permission or question).
+	 */
+	canSteer(): boolean {
+		return this.provider.canSteer();
+	}
+
 	async resetSession(): Promise<void> {
 		this.cancel();
 		this.contextCompiler.reset();
@@ -183,17 +198,29 @@ export class Agent {
 
 	/**
 	 * Continues in a new session that keeps `turns` from the parent conversation.
-	 * With `whole` (the turns are the entire open conversation), the CLI forks
-	 * the session itself, keeping its full history; otherwise, or when it cannot,
-	 * a fresh session is seeded with the turns' text. Returns whether the CLI
-	 * forked it.
+	 * The CLI forks the session itself, keeping the turns' full history (tool
+	 * results included), when `whole` (the turns are the entire open
+	 * conversation) or `afterMessageId` (the last kept turn's `messageId`) says
+	 * where; otherwise, or when it cannot, a fresh session is seeded with the
+	 * turns' text. Returns whether the CLI forked it.
 	 */
-	async forkSession(turns: ForkedTurn[], options: { whole?: boolean } = {}): Promise<boolean> {
+	async forkSession(
+		turns: ForkedTurn[],
+		options: { whole?: boolean; afterMessageId?: string } = {},
+	): Promise<boolean> {
 		this.cancel();
 		this.mutationGate?.forgetDecisions();
 		this.readMtimes.clear();
 		// The fork has the same history, so what the compiler already sent still holds.
 		if (options.whole && (await this.provider.forkCurrentSession())) return true;
+		if (
+			options.afterMessageId &&
+			(await this.provider.forkCurrentSession({ afterMessageId: options.afterMessageId }))
+		) {
+			// Context the dropped turns sent is gone from the history: send it again.
+			this.contextCompiler.reset();
+			return true;
+		}
 		await this.provider.resetSession();
 		this.contextCompiler.seedForkedHistory(turns);
 		return false;
@@ -300,34 +327,35 @@ export class Agent {
 		/** Arguments of agy's built-in tool calls by id, for the context inspector. */
 		const builtinArgs = new Map<string, Record<string, unknown>>();
 		const mcpServer = this.provider.getMcpToolServer();
-		mcpServer?.setTurnContext(
-			{
-				context,
-				permissionMode,
-				signal: turnController.signal,
-				recordContext: (ref: ContextReference) => {
-					rawContextUsed.push(ref);
-				},
-				recordReadMtime: (path: string, mtime: number) => {
-					readMtimes.set(path, mtime);
-				},
-				getReadMtime: (path: string) => readMtimes.get(path),
-				reviewMutation:
-					this.mutationGate && permissionMode !== 'plan'
-						? (call) =>
-								this.mutationGate!.review(call, {
-									mode: permissionMode === 'auto' ? 'auto' : 'ask',
-									requestApproval,
-									confirmRisky: turnOptions.confirmRiskyInAuto !== false,
-									recordReadMtime: (path, mtime) => readMtimes.set(path, mtime),
-									getReadMtime: (path) => readMtimes.get(path),
-									// The tool already returned a pending result; update its row.
-									onDecided: (callId, toolOutput) =>
-										onStep?.({ type: 'tool_end', toolName: call.toolName, toolOutput, callId }),
-								})
-						: undefined,
-				takeReviewNotes: () => this.mutationGate?.takeReviewNotes(),
+		const toolContext: ToolContext = {
+			context,
+			permissionMode,
+			signal: turnController.signal,
+			recordContext: (ref: ContextReference) => {
+				rawContextUsed.push(ref);
 			},
+			recordReadMtime: (path: string, mtime: number) => {
+				readMtimes.set(path, mtime);
+			},
+			getReadMtime: (path: string) => readMtimes.get(path),
+			reviewMutation:
+				this.mutationGate && permissionMode !== 'plan'
+					? (call) =>
+							this.mutationGate!.review(call, {
+								mode: permissionMode === 'auto' ? 'auto' : 'ask',
+								requestApproval,
+								confirmRisky: turnOptions.confirmRiskyInAuto !== false,
+								recordReadMtime: (path, mtime) => readMtimes.set(path, mtime),
+								getReadMtime: (path) => readMtimes.get(path),
+								// The tool already returned a pending result; update its row.
+								onDecided: (callId, toolOutput) =>
+									onStep?.({ type: 'tool_end', toolName: call.toolName, toolOutput, callId }),
+							})
+					: undefined,
+			takeReviewNotes: () => this.mutationGate?.takeReviewNotes(),
+		};
+		mcpServer?.setTurnContext(
+			toolContext,
 			{
 				onToolStart: ({ callId, toolName, toolArgs }) => {
 					if (toolName === 'update_focus') {
@@ -446,6 +474,22 @@ export class Agent {
 					contextUsed,
 					changeSet: finalChangeSet,
 					usage,
+					...(result.messageId ? { messageId: result.messageId } : {}),
+				};
+			}
+
+			if (result.stopReason === 'steered') {
+				// The turn goes on under the newer message; this one ends where it was.
+				onStep?.({ type: 'answer', text: result.answer, contextUsed, changeSet: finalChangeSet });
+				if (result.answer) currentMessages.push({ role: 'assistant', text: result.answer });
+				return {
+					answer: result.answer,
+					steered: true,
+					updatedHistory: currentMessages,
+					contextUsed,
+					changeSet: finalChangeSet,
+					usage,
+					...(result.messageId ? { messageId: result.messageId } : {}),
 				};
 			}
 
@@ -469,6 +513,7 @@ export class Agent {
 				changeSet: finalChangeSet,
 				usage,
 				...(result.blockedTools ? { blockedTools: result.blockedTools } : {}),
+				...(result.messageId ? { messageId: result.messageId } : {}),
 			};
 		} catch (err) {
 			if (turnController.signal.aborted) {
@@ -492,7 +537,7 @@ export class Agent {
 				this.activeTurnController = null;
 			}
 			signal?.removeEventListener('abort', onExternalAbort);
-			mcpServer?.clearTurnContext();
+			mcpServer?.clearTurnContext(toolContext);
 		}
 	}
 

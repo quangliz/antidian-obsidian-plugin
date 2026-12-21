@@ -5,6 +5,7 @@ import {
 	ItemView,
 	MarkdownRenderer,
 	Notice,
+	Scope,
 	TFile,
 	WorkspaceLeaf,
 	setIcon,
@@ -54,7 +55,7 @@ import {
 import { ModelMenuController } from './model-menu-view';
 import { SessionMenuController } from './session-menu-view';
 import { StreamRenderLoop } from './stream-render-loop';
-import { TypewriterPacer, findStableMarkdownBoundary } from './stream-pacing';
+import { TypewriterPacer, findStableMarkdownBoundary, hideOpenChartBlock } from './stream-pacing';
 import { ScrollAnchor, type ScrollMetrics } from './scroll-anchor';
 import { nextPermissionMode } from './mode-cycle';
 import {
@@ -68,6 +69,16 @@ import {
 import { segmentPrompt, type PromptChip } from './prompt-chips';
 import logoUrl from '../../../assets/logo-hero.png';
 import { formatForkedTitle, UNTITLED_SESSION } from './session-format';
+import { rewindConversationIndex } from '../../core/sessions/conversation-index';
+import { chooseRewind } from './rewind-modal';
+import { summarizeHistoryEntry } from './rewind-format';
+import {
+	historyEntriesForTurns,
+	toolNameOfCall,
+	writePathsOfCall,
+	type ChangeHistoryEntry,
+	type ReplayedTurnWrites,
+} from '../../core/transactions';
 import {
 	mergeStoredTraces,
 	sumReplayedUsage,
@@ -118,6 +129,12 @@ interface RenderedTurn {
 	agentText?: string;
 	historyStartIndex: number;
 	thinkingState?: ThinkingStateView;
+	/** agy's id of the turn's last message: the CLI can fork right after this turn. */
+	messageId?: string;
+	/** When the message was sent (ms), to match a reopened turn's changes in the history. */
+	startedAt?: number;
+	/** A reopened turn: the notes its write calls named (its rows hold no change IDs). */
+	replayedWrites?: string[];
 }
 
 /** A fork waiting to be recorded in `sessionForks` once its session has an ID. */
@@ -197,6 +214,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.plugin.notifyTabsChanged();
 	}
 	private turnToken = 0;
+	/** Counts sent messages: a message sent into a running turn (steer) takes the turn over. */
+	private turnSeq = 0;
 	/** Set once this tab has asked the backend to start (see connectWhenShown). */
 	private connectRequested = false;
 	/**
@@ -368,6 +387,13 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.renderTopNav();
 		this.renderMessagesContainer();
 		this.renderInputCard();
+
+		// Obsidian binds Mod+Enter (open link in new tab) app-wide, before the
+		// prompt bar's own key handler: claim it here while typing a message.
+		this.scope = new Scope(this.app.scope);
+		this.scope.register(['Mod'], 'Enter', (evt) =>
+			this.promptBar?.handleModEnter(evt) === true ? false : undefined,
+		);
 
 		this.unsubscribeSessionInfo =
 			this.provider.onSessionInfoChange(() => {
@@ -984,6 +1010,9 @@ export class AntidianView extends ItemView implements HoverParent {
 					}),
 					userText: message.text,
 					historyStartIndex: this.history.length,
+					...(message.timestamp && Number.isFinite(Date.parse(message.timestamp))
+						? { startedAt: Date.parse(message.timestamp) }
+						: {}),
 				};
 				const userMsg = turn.userGroupEl.createDiv({
 					cls: 'antidian-message antidian-message-user is-replayed',
@@ -1006,6 +1035,11 @@ export class AntidianView extends ItemView implements HoverParent {
 				if (lastTurn && !lastTurn.agentEl) {
 					lastTurn.agentEl = agentMsg;
 					lastTurn.agentText = message.text;
+				}
+				if (lastTurn && message.messageId) lastTurn.messageId = message.messageId;
+				if (lastTurn) {
+					const writes = this.writePathsOfReplayedEvents(message.events ?? []);
+					if (writes.length > 0) lastTurn.replayedWrites = [...(lastTurn.replayedWrites ?? []), ...writes];
 				}
 				if (message.events && message.events.length > 0) {
 					const trace = this.renderReplayedTrace(agentMsg, message.events, message.durationMs);
@@ -1329,6 +1363,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				onSend: (text, media, chips) => this.handleSend(text, media, chips),
 				onSideQuestion: (question) => this.sideChatCard?.ask(question),
 				onQueue: (item) => this.queuePrompt(item),
+				onSteerQueued: () => this.steerQueuedPrompt(),
 				onWithdrawQueued: () => this.restoreQueuedToComposer(),
 				onClearQueued: () => this.clearQueuedPrompt(),
 				onCancel: () => this.handleCancel(),
@@ -1484,6 +1519,25 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.promptBar?.setQueuedPrompt(null);
 	}
 
+	/**
+	 * Sends the queued message into the running turn: the agent reads it at its
+	 * next step instead of after its answer. The running answer ends there, and
+	 * the turn goes on under the new message.
+	 */
+	private steerQueuedPrompt(): void {
+		if (!this.turnQueue.hasPending()) return;
+		if (!this.isRunning) return;
+		if (!this.agent.canSteer()) {
+			new Notice('The message cannot join the response right now: answer the agent\'s question or permission request first. Otherwise it is sent when the response finishes.');
+			return;
+		}
+		const next = this.turnQueue.take();
+		this.promptBar?.setQueuedPrompt(null);
+		if (next) {
+			void this.handleSend(next.text, next.media, next.chips, next.visibleSelections ?? {}, { steer: true });
+		}
+	}
+
 	private restoreQueuedToComposer(): void {
 		const queued = this.turnQueue.take();
 		this.promptBar?.setQueuedPrompt(null);
@@ -1563,8 +1617,11 @@ export class AntidianView extends ItemView implements HoverParent {
 		mediaToSend: MediaInput[],
 		chips: PromptChip[] = [],
 		queuedSelections?: VisibleSelectionContext,
+		options: { steer?: boolean } = {},
 	): Promise<void> {
-		if (!this.messagesEl || this.isRunning) {
+		// A steer joins the running turn (see steerQueuedPrompt); otherwise one turn at a time.
+		const steer = options.steer === true && this.isRunning;
+		if (!this.messagesEl || (this.isRunning && !steer)) {
 			return;
 		}
 		if (!text && mediaToSend.length === 0) {
@@ -1576,7 +1633,9 @@ export class AntidianView extends ItemView implements HoverParent {
 			return;
 		}
 
-		const myToken = ++this.turnToken;
+		// A steer keeps the token: the turn it joins still finishes rendering.
+		const myToken = steer ? this.turnToken : ++this.turnToken;
+		const mySeq = ++this.turnSeq;
 		this.isRunning = true;
 		this.promptBar.setRunning(true);
 		/** Whether the turn ended normally, so a queued message may follow it. */
@@ -1594,6 +1653,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			}),
 			userText: text,
 			historyStartIndex: this.history.length,
+			startedAt: Date.parse(sentAtIso),
 		};
 		const userMsg = turnRecord.userGroupEl.createDiv({
 			cls: 'antidian-message antidian-message-user',
@@ -1628,32 +1688,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		const thinkingState = new ThinkingStateView(agentMsg, this.app, this.messagesComponent(), {
 			hoverParent: this,
 			getShowRawToolData: () => this.plugin.settings.showRawToolData ?? false,
-			undoChange: async (changeSetId) => {
-				const check = await this.plugin.applicator.inspectRollback(changeSetId);
-				let force = false;
-				if (check.conflicts.length > 0) {
-					const count = check.conflicts.length;
-					const confirmed = await confirmAction(this.app, {
-						title: 'Undo with newer edits?',
-						message:
-							count === 1
-								? 'This file changed after the agent edited it. Undoing will overwrite those newer changes.'
-								: `${count} files changed after the agent edited them. Undoing will overwrite those newer changes.`,
-						details: check.conflicts.map((c) => c.message),
-						cta: 'Undo anyway',
-					});
-					if (!confirmed) {
-						throw new Error('Undo cancelled.');
-					}
-					force = true;
-				}
-				const result = await this.plugin.applicator.rollback(changeSetId, {
-					force,
-				});
-				if (!result.success) {
-					throw new Error(result.errors.join('; ') || 'unknown error');
-				}
-			},
+			undoChange: (changeSetId) => this.rollbackChangeSet(changeSetId),
 			onPendingApprovalsChange: () => this.refreshPendingChangesBar(),
 		});
 		turnRecord.thinkingState = thinkingState;
@@ -1715,7 +1750,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			return { nodes: Array.from(rendered.childNodes), component };
 		};
 		const streamRenderLoop = new StreamRenderLoop<{ stable?: StreamPiece & { end: number }; tail: StreamPiece }>({
-			getText: () => streamedMarkdown,
+			getText: () => hideOpenChartBlock(streamedMarkdown),
 			// About 30 renders a second is smooth for text and leaves the frames between free.
 			schedule: (fn) => window.setTimeout(() => window.requestAnimationFrame(() => fn()), STREAM_RENDER_INTERVAL_MS),
 			render: async (markdown) => {
@@ -1786,10 +1821,11 @@ export class AntidianView extends ItemView implements HoverParent {
 		try {
 			const activeCtx = this.buildTurnActiveContext(queuedSelections);
 			renderSourcePath = activeCtx.activeFile ?? '';
+			const historyAtStart = this.history;
 			const result = await this.agent.run(
 				text,
 				activeCtx,
-				this.history,
+				historyAtStart,
 				(step: AgentStepEvent) => {
 					sentRecorder.record(step);
 					// These two only feed the trace.
@@ -1898,7 +1934,10 @@ export class AntidianView extends ItemView implements HoverParent {
 				blocked: result.cancelled ? undefined : result.blockedTools,
 			});
 			if (traceSessionId && savedTurn) void this.plugin.savedTurns.append(traceSessionId, savedTurn);
-			this.history = result.updatedHistory;
+			if (result.messageId) turnRecord.messageId = result.messageId;
+			// Appended, not replaced: a turn steered into this one may have ended meanwhile.
+			turnRecord.historyStartIndex = this.history.length;
+			this.history = [...this.history, ...result.updatedHistory.slice(historyAtStart.length)];
 			this.updateSessionTitle();
 			turnCompleted = !result.cancelled;
 
@@ -1948,6 +1987,12 @@ export class AntidianView extends ItemView implements HoverParent {
 				markTableWrappers(answerEl);
 				if (result.blockedTools?.length) {
 					this.renderBlockedNotice(agentMsg, result.blockedTools);
+				}
+				if (result.steered) {
+					answerEl.createEl('p', {
+						text: 'Redirected by your next message',
+						cls: 'antidian-stopped-text',
+					});
 				}
 			}
 
@@ -2001,7 +2046,8 @@ export class AntidianView extends ItemView implements HoverParent {
 			// error, or a newer turn); drop its Markdown children with it.
 			streamRenderLoop.reset();
 			releaseStreamPieces();
-			if (myToken === this.turnToken) {
+			// A turn steered into by a newer message leaves the running state to that one.
+			if (myToken === this.turnToken && mySeq === this.turnSeq) {
 				// agy may end the turn while a permission question is still open.
 				this.permissionCard?.cancel();
 				this.isRunning = false;
@@ -2292,10 +2338,10 @@ export class AntidianView extends ItemView implements HoverParent {
 
 		const undoBtn = row.createEl('button', {
 			cls: 'antidian-msg-action-btn',
-			attr: { type: 'button', 'aria-label': 'Undo to before this message' },
+			attr: { type: 'button', 'aria-label': 'Rewind to before this message' },
 		});
 		setIcon(undoBtn, 'undo-2');
-		setTooltip(undoBtn, 'Undo to before this message');
+		setTooltip(undoBtn, 'Rewind to before this message');
 		undoBtn.addEventListener('click', (e) => {
 			e.stopPropagation();
 			opts.onUndo();
@@ -2419,9 +2465,17 @@ export class AntidianView extends ItemView implements HoverParent {
 	 * current one, so the agent still knows the turns left on screen.
 	 */
 	/** With `whole`, `keptTurns` are the entire conversation and the CLI may fork it as is. */
+	/**
+	 * Continues the conversation in a new session that keeps `keptTurns`. The
+	 * CLI forks it with their full history when it can (the whole conversation,
+	 * or up to the last kept turn's `messageId`); otherwise a fresh session is
+	 * seeded with their text. With `rewind`, a CLI fork replaces this
+	 * conversation in place (see replaceRewoundSession); a seeded session is a
+	 * fork either way, so the original stays.
+	 */
 	private async continueInForkedSession(
 		keptTurns: RenderedTurn[],
-		options: { whole?: boolean } = {},
+		options: { whole?: boolean; rewind?: boolean } = {},
 	): Promise<void> {
 		const forkedHistory = keptTurns.map((t) => ({
 			userText: t.userText,
@@ -2437,6 +2491,7 @@ export class AntidianView extends ItemView implements HoverParent {
 
 		const parentSessionId = this.provider.getSessionId();
 		const parentTitle = this.provider.getSessionTitle() ?? this.resumedTitle;
+		const displayedTitle = parentSessionId ? this.currentTitle() : undefined;
 		const forkTitle = parentTitle
 			? /\(fork\)$/i.test(parentTitle)
 				? parentTitle
@@ -2454,16 +2509,46 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.resetSessionStats();
 		this.resumedTitle = forkTitle ?? null;
 
+		const afterMessageId = options.whole ? undefined : keptTurns[keptTurns.length - 1]?.messageId;
 		let native = false;
 		try {
-			native = await this.agent.forkSession(forkedHistory, options);
+			native = await this.agent.forkSession(forkedHistory, { whole: options.whole, afterMessageId });
 		} finally {
 			if (pending) pending.forking = false;
+		}
+		if (native && options.rewind && parentSessionId && this.pendingForkParent === pending) {
+			this.pendingForkParent = null;
+			await this.replaceRewoundSession(parentSessionId, displayedTitle);
+			return;
 		}
 		if (native && pending && this.pendingForkParent === pending) {
 			pending.native = true;
 			// The CLI named the fork already: record it now, not after the next prompt.
 			this.recordPendingForkIfReady();
+		}
+	}
+
+	/**
+	 * After a rewind forked this conversation up to an earlier turn, the fork
+	 * takes its place: its title, pin, fork record, side threads, and saved
+	 * turn timings move over, and the original is hidden and its `agy` data
+	 * deleted (kept on disk while a seeded fork still reads its turns).
+	 */
+	private async replaceRewoundSession(oldId: string, title: string | undefined): Promise<void> {
+		const newId = this.provider.getSessionId();
+		if (!newId || newId === oldId) return;
+		const keepTitle = title && title !== UNTITLED_SESSION && title !== 'New chat' ? title : undefined;
+		const { index, keepOldData } = rewindConversationIndex(this.plugin.conversations.data, oldId, newId, keepTitle);
+		this.plugin.conversations.data = index;
+		this.resumedTitle = keepTitle ?? null;
+		await this.plugin.conversations.save();
+
+		// Timings of the kept turns are matched by time, so all of them can move.
+		const saved = await this.plugin.savedTurns.load(oldId).catch(() => []);
+		for (const turn of saved) await this.plugin.savedTurns.append(newId, turn);
+		if (!keepOldData) {
+			void deleteAgySessionData(oldId);
+			void this.plugin.savedTurns.remove(oldId);
 		}
 	}
 
@@ -2517,9 +2602,84 @@ export class AntidianView extends ItemView implements HoverParent {
 	}
 
 	/**
-	 * Rewinds the conversation to just before `target`, rolling back any vault
-	 * edits made in `target` and later turns, and puts its prompt back in the
-	 * input box for editing.
+	 * Undoes one applied change set, asking first when a file changed after the
+	 * agent edited it. Throws when that is declined or the undo fails.
+	 */
+	private async rollbackChangeSet(changeSetId: string): Promise<void> {
+		const check = await this.plugin.applicator.inspectRollback(changeSetId);
+		let force = false;
+		if (check.conflicts.length > 0) {
+			const count = check.conflicts.length;
+			const confirmed = await confirmAction(this.app, {
+				title: 'Undo with newer edits?',
+				message:
+					count === 1
+						? 'This file changed after the agent edited it. Undoing will overwrite those newer changes.'
+						: `${count} files changed after the agent edited them. Undoing will overwrite those newer changes.`,
+				details: check.conflicts.map((c) => c.message),
+				cta: 'Undo anyway',
+			});
+			if (!confirmed) {
+				throw new Error('Undo cancelled.');
+			}
+			force = true;
+		}
+		const result = await this.plugin.applicator.rollback(changeSetId, {
+			force,
+		});
+		if (!result.success) {
+			throw new Error(result.errors.join('; ') || 'unknown error');
+		}
+	}
+
+	/**
+	 * The applied changes the given turns made, oldest first: from their tool
+	 * rows, and for turns of a reopened conversation from the change history
+	 * (matched by time and the notes their write calls named).
+	 */
+	private appliedChangesOfTurns(turns: RenderedTurn[]): ChangeHistoryEntry[] {
+		const history = this.plugin.applicator.history;
+		const ids = new Set(turns.flatMap((turn) => turn.thinkingState?.appliedChangeSetIds() ?? []));
+		const replayed: ReplayedTurnWrites[] = [];
+		for (const turn of turns) {
+			if (!turn.replayedWrites?.length || turn.startedAt === undefined) continue;
+			const next = this.renderedTurns[this.renderedTurns.indexOf(turn) + 1];
+			replayed.push({ startedAt: turn.startedAt, endsBefore: next?.startedAt, paths: turn.replayedWrites });
+		}
+		for (const entry of historyEntriesForTurns(history.list(), replayed)) ids.add(entry.changeSetId);
+		return [...ids]
+			.map((id) => history.get(id))
+			.filter((entry): entry is ChangeHistoryEntry => entry?.status === 'applied' && entry.snapshot !== undefined)
+			.sort((a, b) => a.appliedAt - b.appliedAt);
+	}
+
+	/** Notes a reopened turn's vault write calls named. */
+	private writePathsOfReplayedEvents(events: ReplayedAgentEvent[]): string[] {
+		const registry = this.agent.getRegistry();
+		const paths: string[] = [];
+		for (const event of events) {
+			if (event.type !== 'tool') continue;
+			const args = event.toolArgs ?? {};
+			if (event.toolName === 'call_mcp_tool' && !isVaultMcpServer(args)) continue;
+			if (!registry.get(toolNameOfCall(event.toolName, args))?.mutates) continue;
+			paths.push(...writePathsOfCall(args));
+		}
+		return paths;
+	}
+
+	/** Waits (briefly) for a stopped response to finish ending. */
+	private async waitUntilIdle(timeoutMs = 5000): Promise<void> {
+		const end = Date.now() + timeoutMs;
+		while (this.isRunning && Date.now() < end) {
+			await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
+		}
+	}
+
+	/**
+	 * Rewinds the conversation to just before `target` and puts its prompt back
+	 * in the input box. When the rewound turns changed notes, the user chooses
+	 * whether those changes are undone too. The CLI forks the conversation up to
+	 * the previous turn, and the fork replaces it (see continueInForkedSession).
 	 */
 	private async undoFromTurn(target: RenderedTurn): Promise<void> {
 		const idx = this.renderedTurns.indexOf(target);
@@ -2527,18 +2687,48 @@ export class AntidianView extends ItemView implements HoverParent {
 
 		if (this.isRunning) {
 			this.handleCancel();
+			// Its last changes are in before the list below is made.
+			await this.waitUntilIdle();
 		}
 
 		const affected = this.renderedTurns.slice(idx);
+		if (!affected.every((turn) => this.renderedTurns.includes(turn))) return;
+		// The notes go back only if the user says so: they may want to keep the edits.
+		const changes = this.appliedChangesOfTurns(affected);
+		let revertFiles = false;
+		if (changes.length > 0) {
+			const pendingCount = affected.reduce(
+				(sum, turn) => sum + (turn.thinkingState?.pendingApprovalCount() ?? 0),
+				0,
+			);
+			const choice = await chooseRewind(this.app, { changes: changes.map(summarizeHistoryEntry), pendingCount });
+			if (!choice) return;
+			revertFiles = choice === 'all';
+		}
+
 		let revertedCount = 0;
-		for (const turn of [...affected].reverse()) {
-			if (turn.thinkingState?.hasUndoableChanges()) {
-				const reverted = await turn.thinkingState.undoAllApplied();
-				if (reverted === 0 && turn.thinkingState.hasUndoableChanges()) {
-					// User cancelled confirmation dialog
-					return;
+		if (revertFiles) {
+			const reverted = new Set<string>();
+			let failure: string | null = null;
+			for (const entry of [...changes].reverse()) {
+				try {
+					await this.rollbackChangeSet(entry.changeSetId);
+					reverted.add(entry.changeSetId);
+				} catch (err) {
+					failure = err instanceof Error ? err.message : String(err);
+					break;
 				}
-				revertedCount += reverted;
+			}
+			revertedCount = reverted.size;
+			for (const turn of affected) turn.thinkingState?.markUndone(reverted);
+			// A failed or declined undo (the note changed since) stops the rewind.
+			if (failure !== null) {
+				new Notice(
+					revertedCount > 0
+						? `Reverted ${revertedCount} change${revertedCount === 1 ? '' : 's'}, then stopped: ${failure} The conversation was not rewound.`
+						: `The conversation was not rewound: ${failure}`,
+				);
+				return;
 			}
 		}
 
@@ -2558,7 +2748,9 @@ export class AntidianView extends ItemView implements HoverParent {
 
 		if (this.renderedTurns.length > 0) {
 			// Earlier turns stay on screen: the new session must know them too.
-			await this.continueInForkedSession(this.renderedTurns);
+			// The CLI can fork only once the stopped turn has ended.
+			await this.waitUntilIdle();
+			await this.continueInForkedSession(this.renderedTurns, { rewind: true });
 			this.updateSessionTitle();
 		} else {
 			void this.agent.resetSession();
@@ -2569,8 +2761,10 @@ export class AntidianView extends ItemView implements HoverParent {
 		}
 		if (revertedCount > 0) {
 			new Notice(
-				`Undid turn and reverted ${revertedCount} change${revertedCount === 1 ? '' : 's'}.`,
+				`Rewound the conversation and reverted ${revertedCount} change${revertedCount === 1 ? '' : 's'}.`,
 			);
+		} else if (changes.length > 0) {
+			new Notice('Rewound the conversation. Your notes are unchanged.');
 		}
 	}
 

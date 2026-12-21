@@ -128,9 +128,12 @@ export class AntigravityProvider {
 		return this.client.resetSession();
 	}
 
-	/** Continues in a fork of the open conversation; false when the CLI cannot fork it. */
-	async forkCurrentSession(): Promise<boolean> {
-		return this.client.forkCurrentSession();
+	/**
+	 * Continues in a fork of the open conversation, the whole of it or up to the
+	 * turn of `afterMessageId`; false when the CLI cannot fork it.
+	 */
+	async forkCurrentSession(options: { afterMessageId?: string } = {}): Promise<boolean> {
+		return this.client.forkCurrentSession(options);
 	}
 
 	async listSessions(): Promise<AcpSessionSummary[]> {
@@ -155,6 +158,11 @@ export class AntigravityProvider {
 
 	cancel(): void {
 		this.client.cancel();
+	}
+
+	/** Whether a turn started now joins the running one (see steer.ts). */
+	canSteer(): boolean {
+		return this.client.canSteer();
 	}
 
 	async runTurn(

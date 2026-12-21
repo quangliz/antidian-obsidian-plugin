@@ -1,0 +1,202 @@
+import './ts-resolve.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import {
+	AntigravityAcpClient,
+	applyReplayUpdate,
+	forkAfterMeta,
+} from '../src/core/models/antigravity-acp.ts';
+import { rewindConversationIndex } from '../src/core/sessions/conversation-index.ts';
+
+/**
+ * A fake `agy` that tags answers with step-keyed `messageId`s and forks a
+ * session after the turn of `_meta.jetbrains.air.fork.messageId`, as agy does.
+ */
+async function withClient(run, { systemPrompt } = {}) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'antidian-rewind-'));
+	const bin = path.join(dir, 'fake-agy.mjs');
+	const log = path.join(dir, 'log.jsonl');
+	fs.writeFileSync(log, '');
+	fs.writeFileSync(
+		bin,
+		`#!/usr/bin/env node
+import * as fs from 'node:fs';
+import * as readline from 'node:readline';
+const send = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\\n');
+let step = 0;
+let forks = 0;
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+	const { id, method, params } = JSON.parse(line);
+	if (method?.startsWith('session/')) fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ method, params }) + '\\n');
+	if (method === 'initialize') return send({ id, result: { agentCapabilities: { sessionCapabilities: { fork: {} } } } });
+	if (method === 'session/new') return send({ id, result: { sessionId: 'parent' } });
+	if (method === 'session/fork') {
+		const at = params?._meta?.jetbrains?.air?.fork?.messageId;
+		if (at && !/^step-\\d+$/.test(at)) return send({ id, error: { code: -32602, message: 'unknown messageId' } });
+		return send({ id, result: { sessionId: 'child-' + ++forks } });
+	}
+	if (method === 'session/prompt') {
+		step += 2;
+		const text = params.prompt.find((b) => b.type === 'text')?.text ?? '';
+		if (text !== 'tools only') {
+			send({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: 'step-' + step, content: { type: 'text', text: 'ok' } } } });
+		}
+		return send({ id, result: { stopReason: 'end_turn' } });
+	}
+	if (id !== undefined) send({ id, result: {} });
+});
+`,
+		{ mode: 0o755 },
+	);
+	const client = new AntigravityAcpClient({ cliPath: bin, cwd: dir, quotaFetcher: async () => null, systemPrompt });
+	const requests = () =>
+		fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+	try {
+		await run(client, requests);
+	} finally {
+		await client.destroy();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+test('a turn reports the messageId it can be forked after', async () => {
+	await withClient(async (client) => {
+		assert.equal((await client.prompt('one')).messageId, 'step-2');
+		assert.equal((await client.prompt('two')).messageId, 'step-4');
+		// A turn that streamed no message has nothing to fork after.
+		assert.equal((await client.prompt('tools only')).messageId, undefined);
+	});
+});
+
+test('forks after a given turn, keeping the system prompt metadata', async () => {
+	await withClient(
+		async (client, requests) => {
+			const first = await client.prompt('one');
+			await client.prompt('two');
+			assert.equal(await client.forkCurrentSession({ afterMessageId: first.messageId }), true);
+			assert.equal(client.getSessionId(), 'child-1');
+			const fork = requests().find((r) => r.method === 'session/fork');
+			assert.equal(fork.params.sessionId, 'parent');
+			assert.deepEqual(fork.params._meta.jetbrains, { air: { fork: { messageId: 'step-2' } } });
+			assert.deepEqual(fork.params._meta.antigravity, { systemPrompt: { append: 'Be brief.' } });
+		},
+		{ systemPrompt: 'Be brief.' },
+	);
+});
+
+test('a fork the CLI refuses leaves the conversation as it was', async () => {
+	await withClient(async (client) => {
+		await client.prompt('one');
+		assert.equal(await client.forkCurrentSession({ afterMessageId: 'nope' }), false);
+		assert.equal(client.getSessionId(), 'parent');
+	});
+});
+
+test('fork metadata keeps other keys', () => {
+	assert.deepEqual(forkAfterMeta(undefined, 'step-3'), { jetbrains: { air: { fork: { messageId: 'step-3' } } } });
+	assert.deepEqual(forkAfterMeta({ antigravity: { x: 1 } }, 'step-3'), {
+		antigravity: { x: 1 },
+		jetbrains: { air: { fork: { messageId: 'step-3' } } },
+	});
+});
+
+test('a replayed answer keeps the id of its last message', () => {
+	const buffer = [];
+	applyReplayUpdate(buffer, { sessionUpdate: 'user_message_chunk', content: { text: 'hi' } });
+	applyReplayUpdate(buffer, { sessionUpdate: 'agent_thought_chunk', messageId: 'step-1', content: { text: 'hm' } });
+	applyReplayUpdate(buffer, { sessionUpdate: 'agent_message_chunk', messageId: 'step-3', content: { text: 'hello' } });
+	applyReplayUpdate(buffer, { sessionUpdate: 'user_message_chunk', content: { text: 'next' } });
+	assert.equal(buffer[1].messageId, 'step-3');
+	assert.equal(buffer[1].text, 'hello');
+	assert.equal(buffer[2].messageId, undefined);
+});
+
+test('a rewound conversation takes the place of the original', () => {
+	const { index, keepOldData } = rewindConversationIndex(
+		{
+			sessionTitles: { old: 'Custom', other: 'Other' },
+			pinnedSessions: ['a', 'old', 'b'],
+			sessionForks: { old: { parentId: 'root', native: true, parentTurnCount: 1 } },
+			sideThreads: { old: [{ id: 'side', title: 'Q', updatedAt: '2026-01-01T00:00:00.000Z' }] },
+			deletedSessions: ['gone'],
+		},
+		'old',
+		'new',
+		'Custom',
+	);
+	assert.deepEqual(index.sessionTitles, { other: 'Other', new: 'Custom' });
+	assert.deepEqual(index.pinnedSessions, ['a', 'new', 'b']);
+	assert.deepEqual(index.sessionForks, { new: { parentId: 'root', native: true, parentTurnCount: 1 } });
+	assert.deepEqual(Object.keys(index.sideThreads), ['new']);
+	assert.deepEqual(index.deletedSessions, ['gone', 'old']);
+	assert.equal(keepOldData, false);
+});
+
+test('the original keeps its data while a seeded fork reads its turns', () => {
+	const seeded = rewindConversationIndex(
+		{ sessionForks: { kid: { parentId: 'old', parentTurnCount: 3 } } },
+		'old',
+		'new',
+	);
+	assert.equal(seeded.keepOldData, true);
+	assert.deepEqual(seeded.index.sessionForks, { kid: { parentId: 'old', parentTurnCount: 3 } });
+	assert.equal(seeded.index.sessionTitles, undefined);
+
+	const native = rewindConversationIndex(
+		{ sessionForks: { kid: { parentId: 'old', native: true } } },
+		'old',
+		'new',
+	);
+	assert.equal(native.keepOldData, false);
+});
+
+test('describes each change the rewind dialog lists', async () => {
+	const { describeAppliedChange } = await import('../src/obsidian/views/rewind-format.ts');
+	assert.equal(describeAppliedChange({ action: 'Edit', target: 'Notes/A.md', add: 3, del: 1 }), 'Edit Notes/A.md (+3 −1)');
+	assert.equal(describeAppliedChange({ action: 'Create', target: 'B.md' }), 'Create B.md');
+});
+
+test('summarizes history entries for the rewind dialog', async () => {
+	const { summarizeHistoryEntry, describeAppliedChange } = await import('../src/obsidian/views/rewind-format.ts');
+	const entry = (type, extra = {}) => ({
+		changeSetId: 'c',
+		appliedAt: 0,
+		status: 'applied',
+		operations: [{ type, path: 'A.md', ...extra }],
+	});
+	assert.equal(describeAppliedChange(summarizeHistoryEntry({ ...entry('append'), diffSummary: { added: 2, removed: 0 } })), 'Append to A.md (+2)');
+	assert.equal(describeAppliedChange(summarizeHistoryEntry(entry('move', { newPath: 'B/A.md' }))), 'Move A.md → B/A.md');
+	assert.equal(describeAppliedChange(summarizeHistoryEntry(entry('update-frontmatter'))), 'Update properties of A.md');
+});
+
+test('finds the changes of reopened turns by time and note', async () => {
+	const { historyEntriesForTurns, writePathsOfCall, toolNameOfCall } = await import('../src/core/transactions/rewind.ts');
+	const e = (id, appliedAt, path, status = 'applied') => ({
+		changeSetId: id,
+		appliedAt,
+		status,
+		operations: [{ type: 'append', path }],
+		snapshot: { files: [] },
+	});
+	const entries = [
+		e('before', 8_900, 'A.md'),
+		e('same-second', 9_500, 'A.md'),
+		e('in-turn', 12_000, 'A.md'),
+		e('other-note', 12_500, 'Z.md'),
+		e('undone', 13_000, 'A.md', 'undone'),
+		e('next-turn', 21_000, 'A.md'),
+		{ ...e('no-snapshot', 14_000, 'A.md'), snapshot: undefined },
+	];
+	const ids = historyEntriesForTurns(entries, [{ startedAt: 10_000, endsBefore: 20_000, paths: ['A.md'] }]).map((x) => x.changeSetId);
+	assert.deepEqual(ids, ['same-second', 'in-turn']);
+	assert.deepEqual(historyEntriesForTurns(entries, [{ startedAt: 10_000, paths: [] }]), []);
+
+	const call = { ServerName: 'antidian-vault', ToolName: 'move_note', Arguments: { path: 'A.md', newPath: 'B.md' } };
+	assert.equal(toolNameOfCall('call_mcp_tool', call), 'move_note');
+	assert.deepEqual(writePathsOfCall(call), ['A.md', 'B.md']);
+	assert.deepEqual(writePathsOfCall({ path: 'C.md' }), ['C.md']);
+	assert.equal(toolNameOfCall('append_note', {}), 'append_note');
+});
