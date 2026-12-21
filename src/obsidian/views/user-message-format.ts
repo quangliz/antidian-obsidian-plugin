@@ -57,6 +57,14 @@ export function formatSelectionBlock(snippet: SelectionBlockInput): string {
 }
 
 /**
+ * Whether a message is Antidian's own `/clear`, which starts a new
+ * conversation instead of being sent, however it was typed or sent.
+ */
+export function isClearCommand(text: string): boolean {
+	return text.trim().toLowerCase() === '/clear';
+}
+
+/**
  * A prompt that runs a slash command or skill: the CLI only runs one that
  * starts the prompt, so a selection goes after it, as its input.
  */

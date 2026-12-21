@@ -14,6 +14,7 @@ import {
 	ContextCompiler,
 	type ForkedTurn,
 	isCompactCommand,
+	isUsageCommand,
 	stripCompiledContext,
 } from '../context/compiler';
 import type { AntigravityProvider } from '../models/antigravity-provider';
@@ -262,9 +263,10 @@ export class Agent {
 		);
 		rawContextUsed.push(...compiled.contextRefs);
 		// Ask-mode decisions made after the last turn ended reach the model here.
-		const reviewNotes = isCompactCommand(userMessage)
-			? undefined
-			: this.mutationGate?.takeReviewNotes({ includeAwaiting: true });
+		const reviewNotes =
+			isCompactCommand(userMessage) || isUsageCommand(userMessage)
+				? undefined
+				: this.mutationGate?.takeReviewNotes({ includeAwaiting: true });
 		const turnContextText =
 			[compiled.context, reviewNotes].filter(Boolean).join('\n\n') || undefined;
 

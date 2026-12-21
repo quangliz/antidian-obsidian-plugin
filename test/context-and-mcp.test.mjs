@@ -2,7 +2,7 @@ import './ts-resolve.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as http from 'node:http';
-import { ContextCompiler } from '../src/core/context/compiler.ts';
+import { ContextCompiler, isUsageCommand } from '../src/core/context/compiler.ts';
 import { parseAvailableCommands } from '../src/core/models/antigravity-acp.ts';
 import { loadedSkillName } from '../src/core/skills/index.ts';
 import {
@@ -73,6 +73,21 @@ test('ContextCompiler sends no context with /compact, then re-sends the active n
 	assert.deepEqual(compact, { contextRefs: [] });
 	const next = await compiler.compile('next', { activeFile: 'A.md' });
 	assert.match(next.context, /Current Active Note: \[\[A\]\]/);
+});
+
+test('ContextCompiler sends nothing with /usage and keeps the context for the next prompt', async () => {
+	const compiler = new ContextCompiler();
+	const usage = await compiler.compile('/usage', { activeFile: 'A.md', selection: 'pick' }, 'plan');
+	assert.deepEqual(usage, { contextRefs: [] });
+	const next = await compiler.compile('next', { activeFile: 'A.md', selection: 'pick' }, 'plan');
+	assert.match(next.context, /Current Active Note: \[\[A\]\]/);
+	assert.match(next.context, /Selected Text in Editor:\npick/);
+	assert.match(next.context, /Mode: Plan/);
+});
+
+test('isUsageCommand matches only the bare /usage the CLI answers itself', () => {
+	for (const text of ['/usage', ' /usage\n', '/USAGE']) assert.equal(isUsageCommand(text), true, text);
+	for (const text of ['/usage now', 'usage', '/usages', 'show /usage']) assert.equal(isUsageCommand(text), false, text);
 });
 
 test('parseAvailableCommands validates entries and hides commands Antidian cannot run', () => {

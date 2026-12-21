@@ -59,6 +59,7 @@ import { ScrollAnchor, type ScrollMetrics } from './scroll-anchor';
 import { nextPermissionMode } from './mode-cycle';
 import {
 	detectSentChips,
+	isClearCommand,
 	parseUserMessage,
 	selectionChipLabel,
 	slashCommandPrompt,
@@ -1567,6 +1568,11 @@ export class AntidianView extends ItemView implements HoverParent {
 			return;
 		}
 		if (!text && mediaToSend.length === 0) {
+			return;
+		}
+		// `/clear` from the API or a prompt button: never a message to the model.
+		if (isClearCommand(text) && mediaToSend.length === 0) {
+			this.startNewSession();
 			return;
 		}
 

@@ -49,7 +49,7 @@ import {
 	rebaseChips,
 	segmentPrompt,
 } from './prompt-chips';
-import { formatSelectionBlock } from './user-message-format';
+import { formatSelectionBlock, isClearCommand } from './user-message-format';
 import { nextPermissionMode, PERMISSION_MODE_ICON, permissionModeLabel } from './mode-cycle';
 
 export interface SelectionSnippet {
@@ -1272,8 +1272,17 @@ export class PromptBarView {
 		if (this.isSending) return;
 		const payload = this.takeComposerPayload();
 		if (!payload) return;
-		if (this.routeSideQuestion(payload)) return;
+		if (this.routeLocalCommand(payload)) return;
 		await this.callbacks.onSend(payload.text, payload.media, payload.chips);
+	}
+
+	/** Runs `/clear` and `/btw` here, so they never reach the model. */
+	private routeLocalCommand(payload: QueuedTurnPayload): boolean {
+		if (isClearCommand(payload.rawDraft) && payload.media.length === 0) {
+			this.callbacks.onStartNewSession?.();
+			return true;
+		}
+		return this.routeSideQuestion(payload);
 	}
 
 	/** Hands a `/btw` message (without attachments) to the side question card. */
@@ -1288,7 +1297,7 @@ export class PromptBarView {
 	private triggerQueue(): void {
 		if (!this.isSending) return;
 		const payload = this.takeComposerPayload();
-		if (payload && !this.routeSideQuestion(payload)) this.callbacks.onQueue?.(payload);
+		if (payload && !this.routeLocalCommand(payload)) this.callbacks.onQueue?.(payload);
 	}
 
 	/** Reads the composer into a message and clears it; null when there is nothing to send. */
