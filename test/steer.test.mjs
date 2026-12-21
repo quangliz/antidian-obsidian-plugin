@@ -65,6 +65,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 			active.tool = 't1';
 			return update({ sessionUpdate: 'tool_call', toolCallId: 't1', name: 'search_web', args: {}, status: 'in_progress' });
 		}
+		if (text === 'wrapped') {
+			// agy calls an MCP tool it has no schema for through call_mcp_tool.
+			for (const [tid, server] of [['w1', 'antidian-vault'], ['w2', 'excalidraw']]) {
+				update({ sessionUpdate: 'tool_call', toolCallId: tid, name: 'call_mcp_tool', rawInput: { ServerName: server, ToolName: 'x', Arguments: {} }, status: 'in_progress' });
+				update({ sessionUpdate: 'tool_call_update', toolCallId: tid, status: 'completed', rawOutput: { ok: tid } });
+			}
+			chunk('done');
+			return finish(id);
+		}
 		if (text === 'ask') {
 			active.waitingOnUser = true;
 			return send({ id: 'q1', method: 'elicitation/create', params: { sessionId: 's1', toolCallId: 'call_q', mode: 'form', message: 'Q?', requestedSchema: { type: 'object', properties: { q1: { type: 'string', title: 'Color?' } } } } });
@@ -249,4 +258,16 @@ test('a vault tool call ends in the turn it started in', async () => {
 	assert.equal(server['activeTurnContext'], ctxB);
 	server.clearTurnContext(ctxB);
 	assert.equal(server['activeTurnContext'], undefined);
+});
+
+test("agy's call_mcp_tool wrapper around a vault tool is not shown twice", async () => {
+	await withClient(async (client) => {
+		const seen = [];
+		await client.prompt('wrapped', undefined, {
+			onToolStart: (name, _args, callId) => seen.push(`start:${name}:${callId}`),
+			onToolEnd: (name, _out, callId) => seen.push(`end:${name}:${callId}`),
+		});
+		// The vault server reports its own call; another server's call is shown here.
+		assert.deepEqual(seen, ['start:call_mcp_tool:w2', 'end:call_mcp_tool:w2']);
+	});
 });

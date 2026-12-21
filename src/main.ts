@@ -31,6 +31,8 @@ import {
 import { agySessionDataExists } from './core/sessions/transcript';
 import type { ToolRegistry } from './core/tools';
 import { createReadOnlyToolRegistry } from './core/tools/vault-registry';
+import { AgyConversationReader } from './core/sessions/conversation-reader';
+import type { ConversationReader } from './core/types/sessions';
 import { ConversationRuntime } from './core/conversation-runtime';
 import { CHART_FENCE } from './core/charts/spec';
 import { renderChartBlock } from './obsidian/chart-block';
@@ -81,6 +83,7 @@ export default class AntidianPlugin extends Plugin {
 	/** The conversation tab used last, which commands and the API act on. */
 	private lastActiveView: AntidianView | null = null;
 	private readOnlyTools!: ToolRegistry;
+	private conversationReader!: ConversationReader;
 	private noteTemplates!: ObsidianNoteTemplateService;
 	private trustGuard!: () => Promise<void>;
 
@@ -122,6 +125,7 @@ export default class AntidianPlugin extends Plugin {
 		);
 
 		this.noteTemplates = new ObsidianNoteTemplateService(this.app);
+		this.conversationReader = new AgyConversationReader(() => this.conversations.data);
 		this.readOnlyTools = createReadOnlyToolRegistry({
 			vault: this.vaultAdapter,
 			templates: this.noteTemplates,
@@ -234,6 +238,7 @@ export default class AntidianPlugin extends Plugin {
 		return new ConversationRuntime({
 			vault: this.vaultAdapter,
 			templates: this.noteTemplates,
+			conversations: this.conversationReader,
 			validator: this.validator,
 			diffGenerator: this.diffGenerator,
 			applicator: this.applicator,

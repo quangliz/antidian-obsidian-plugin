@@ -91,7 +91,8 @@ import {
 	loadAgyTranscriptTurns,
 } from '../../core/sessions/transcript';
 import type { StoredTurnTrace } from '../../core/types/sessions';
-import { PromptBarView, type SelectionSnippet } from './prompt-bar-view';
+import { PromptBarView, type MentionableConversation, type SelectionSnippet } from './prompt-bar-view';
+import { parseMentionedConversations } from '../../core/context/compiler';
 import { TurnQueueManager, type QueuedTurnPayload } from '../../core/context/turn-queue';
 import { resolveVisibleSelections, type VisibleSelectionContext } from '../../core/context/selection';
 import { ResponseQuotePopover } from './response-quote-popover';
@@ -186,6 +187,11 @@ export class AntidianView extends ItemView implements HoverParent {
 	private renderedTurns: RenderedTurn[] = [];
 	/** Saved turn timings of the conversation opened from history. */
 	private replaySavedTurns: SavedTurn[] = [];
+	/** This vault's conversations for `@`, most recent first (refreshed as the menu opens). */
+	private mentionableConversations: MentionableConversation[] = [];
+	private conversationsLoading: Promise<boolean> | null = null;
+	/** Conversations a reopened conversation mentioned, to show its `@` chips again. */
+	private replayedMentions: Array<{ title: string; id: string }> = [];
 	/** A message submitted while a turn runs; sent when that turn ends. */
 	private readonly turnQueue = new TurnQueueManager();
 	/** Pending fork parent info, saved once the new forked ACP session gets an ID. */
@@ -877,6 +883,8 @@ export class AntidianView extends ItemView implements HoverParent {
 			]);
 			if (myToken !== this.turnToken) return;
 			this.replaySavedTurns = timings;
+			this.replayedMentions = stored.flatMap((t) => parseMentionedConversations(t.timeline?.contextText));
+			this.agent.rememberMentionedConversations(this.replayedMentions);
 			const childMessages = mergeStoredTraces(replayed, stored);
 			const prefixMessages = await this.resolveForkPrefixMessages(
 				session.sessionId,
@@ -1376,6 +1384,11 @@ export class AntidianView extends ItemView implements HoverParent {
 				getCurrentModelLabel: () =>
 					this.modelMenuController.formatModelLabel(),
 				getActiveContext: () => this.contextService.getActiveContext(),
+				getConversations: () => {
+					const current = this.provider.getSessionId();
+					return this.mentionableConversations.filter((c) => c.id !== current);
+				},
+				refreshConversations: () => this.refreshMentionableConversations(),
 				getPromptHistory: () =>
 					this.renderedTurns.map((t) => t.userText).filter((t) => t.trim().length > 0),
 				onStartNewSession: () => this.startNewSession(),
@@ -1571,6 +1584,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.loadingSession = null;
 		this.resumedTitle = null;
 		this.pendingForkParent = null;
+		this.replayedMentions = [];
 		this.resetSessionStats();
 		void this.agent.resetSession();
 		this.updateSessionTitle();
@@ -1592,6 +1606,51 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.plugin.antigravityProvider.getConnection().status === 'ready';
 		this.rootEl?.toggleClass('needs-sign-in', !ready);
 		this.signInView?.render();
+	}
+
+	/** Reloads the conversations `@` offers; resolves whether the list changed. */
+	private refreshMentionableConversations(): Promise<boolean> {
+		if (this.conversationsLoading) return this.conversationsLoading;
+		const load = (async () => {
+			const data = this.plugin.conversations.data;
+			const deleted = new Set(data.deletedSessions ?? []);
+			const titles = data.sessionTitles ?? {};
+			const forks = data.sessionForks ?? {};
+			const sessions = await this.agent.listSessions();
+			const next = sessions
+				.filter((s) => !deleted.has(s.sessionId))
+				.map((s) => {
+					const fork = forks[s.sessionId];
+					const title =
+						titles[s.sessionId]?.trim() ||
+						(fork ? formatForkedTitle(s, fork) : s.title?.trim()) ||
+						UNTITLED_SESSION;
+					return { id: s.sessionId, title: title.replace(/\s+/g, ' '), ...(s.updatedAt ? { updatedAt: s.updatedAt } : {}) };
+				})
+				.sort((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0));
+			const changed = JSON.stringify(next) !== JSON.stringify(this.mentionableConversations);
+			this.mentionableConversations = next;
+			return changed;
+		})();
+		this.conversationsLoading = load;
+		return load.catch(() => false).finally(() => {
+			this.conversationsLoading = null;
+		});
+	}
+
+	/** Opens a conversation a message mentioned, if it still exists. */
+	private async openMentionedConversation(id: string, title: string): Promise<void> {
+		if (id === this.provider.getSessionId()) return;
+		if ((this.plugin.conversations.data.deletedSessions ?? []).includes(id)) {
+			new Notice('That conversation was deleted.');
+			return;
+		}
+		const session = (await this.agent.listSessions().catch(() => [])).find((s) => s.sessionId === id);
+		if (!session) {
+			new Notice(`"${title}" no longer exists.`);
+			return;
+		}
+		await this.switchSession(session);
 	}
 
 	private buildTurnActiveContext(queuedSelections?: VisibleSelectionContext): ActiveContext {
@@ -1820,6 +1879,8 @@ export class AntidianView extends ItemView implements HoverParent {
 
 		try {
 			const activeCtx = this.buildTurnActiveContext(queuedSelections);
+			const mentioned = conversationMentionsOf(text, chips);
+			if (mentioned.length > 0) activeCtx.mentionedConversations = mentioned;
 			renderSourcePath = activeCtx.activeFile ?? '';
 			const historyAtStart = this.history;
 			const result = await this.agent.run(
@@ -2176,6 +2237,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			: detectSentChips(body, {
 					...this.promptBar.getKnownChipLabels(),
 					isNote: (name) => this.app.metadataCache.getFirstLinkpathDest(name, '') !== null,
+					conversations: this.replayedMentions,
 				});
 		const p = userMsg.createEl('p', { cls: 'antidian-message-user-text' });
 		for (const segment of segmentPrompt(body, bodyChips)) {
@@ -2193,6 +2255,12 @@ export class AntidianView extends ItemView implements HoverParent {
 				chipEl.addEventListener('click', () => {
 					void this.app.workspace.openLinkText(name, '', false);
 				});
+			} else if (segment.chip.kind === 'conversation' && segment.chip.ref) {
+				const id = segment.chip.ref;
+				const title = segment.text.slice(1);
+				chipEl.addClass('is-link');
+				setTooltip(chipEl, 'Open this conversation');
+				chipEl.addEventListener('click', () => void this.openMentionedConversation(id, title));
 			}
 		}
 		const toggleBtn = userMsg.createEl('button', {
@@ -2871,4 +2939,16 @@ export class AntidianView extends ItemView implements HoverParent {
 		);
 		this.updateJumpToLatestVisibility();
 	}
+}
+
+/** The conversations a message's `@` chips name, each once. */
+function conversationMentionsOf(text: string, chips: readonly PromptChip[]): Array<{ id: string; title: string }> {
+	const seen = new Set<string>();
+	const out: Array<{ id: string; title: string }> = [];
+	for (const chip of chips) {
+		if (chip.kind !== 'conversation' || !chip.ref || seen.has(chip.ref)) continue;
+		seen.add(chip.ref);
+		out.push({ id: chip.ref, title: text.slice(chip.start, chip.end).replace(/^@/, '') });
+	}
+	return out;
 }

@@ -141,3 +141,30 @@ export interface SessionTraceStore {
 	loadTurns(sessionId: string): Promise<StoredTurnTrace[]>;
 	appendTurn(sessionId: string, turn: StoredTurnTrace): Promise<void>;
 }
+
+/** A conversation of this vault the user mentioned with `@` in a message. */
+export interface ConversationMention {
+	/** The ACP session ID. */
+	id: string;
+	/** Its title when mentioned, as the user saw it. */
+	title: string;
+}
+
+/** An earlier conversation's prompts and answers, for `read_conversation`. */
+export interface ConversationTranscript {
+	id: string;
+	/** The title the user gave it, if any (agy's own title is not stored on disk). */
+	title?: string;
+	/** ISO time of its last activity, when known. */
+	updatedAt?: string;
+	/** Turns in order: the user's text and the agent's answer. */
+	turns: Array<{ userText: string; agentText: string }>;
+	/** Turns at the start that came from the conversation it was forked from. */
+	forkedTurnCount?: number;
+}
+
+/** Reads this vault's stored conversations (implemented over `agy`'s transcripts). */
+export interface ConversationReader {
+	/** The conversation, or null when it does not exist (or was deleted). */
+	read(id: string): Promise<ConversationTranscript | null>;
+}

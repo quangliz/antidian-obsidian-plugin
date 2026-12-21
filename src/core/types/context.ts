@@ -25,6 +25,8 @@ export interface ActiveContext {
 	openFiles?: string[];
 	canvasSelection?: CanvasSelectionContext;
 	excalidrawSelection?: ExcalidrawSelectionContext;
+	/** Earlier conversations the user mentioned with `@` in this message. */
+	mentionedConversations?: Array<{ id: string; title: string }>;
 }
 
 export interface ContextReference {

@@ -48,6 +48,7 @@ import { cleanSessionTitle } from '../sessions/title';
 import type { McpToolServer } from './mcp-tool-server';
 import {
 	classifyToolPermission,
+	isVaultMcpServer,
 	readFileRoots,
 	type ToolPermissionAnnotations,
 	type ToolPermissionVerdict,
@@ -628,6 +629,8 @@ export class AntigravityAcpClient {
 	private openAgentQuestions = new Set<number | string>();
 	/** Raw tool names (as agy names them) of this turn's tool calls, by call id. */
 	private activeToolNames = new Map<string, string>();
+	/** `call_mcp_tool` calls to the vault server, which McpToolServer reports itself. */
+	private hiddenToolCalls = new Set<string>();
 	/** Optional ACP tool call metadata (kind/annotations) cached by call id for permission checks. */
 	private activeToolMeta = new Map<
 		string,
@@ -1314,6 +1317,7 @@ export class AntigravityAcpClient {
 			this.turnCancelled = false;
 			this.toolOwners.clear();
 			this.activeToolNames.clear();
+			this.hiddenToolCalls.clear();
 			this.activeToolMeta.clear();
 			this.elicitationOutcomes.clear();
 		}
@@ -2335,6 +2339,11 @@ export class AntigravityAcpClient {
 			}
 			// MCP tools already emit precise start/end events from McpToolServer;
 			// emit for non-MCP built-in tools (like search_web) here.
+			// agy's `call_mcp_tool` to the vault server: McpToolServer shows the call it makes.
+			if (rawName === 'call_mcp_tool' && isVaultMcpServer(asRecord(toolArgs))) {
+				if (update.toolCallId) this.hiddenToolCalls.add(update.toolCallId);
+				return;
+			}
 			if (!rawName.startsWith(MCP_TOOL_PREFIX)) {
 				this.activeTurn?.callbacks?.onToolStart?.(
 					displayName,
@@ -2357,6 +2366,7 @@ export class AntigravityAcpClient {
 			if (PROGRESS_BUILTIN_TOOLS.has(displayName)) {
 				return;
 			}
+			if (this.hiddenToolCalls.delete(toolCallId)) return;
 			if (!rawName.startsWith(MCP_TOOL_PREFIX) && displayName) {
 				const elicitationOutcome = toolCallId
 					? this.elicitationOutcomes.get(toolCallId)

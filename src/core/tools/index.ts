@@ -45,6 +45,11 @@ export interface ToolContext {
 	reviewMutation?: (call: MutationCall) => Promise<unknown>;
 	/** Decisions on earlier changes the model has not been told about yet. */
 	takeReviewNotes?: () => string | undefined;
+	/**
+	 * The title of a conversation the user mentioned with `@` (so `read_conversation`
+	 * may read it), or undefined when they did not mention it.
+	 */
+	canReadConversation?: (conversationId: string) => string | undefined;
 	[key: string]: unknown;
 }
 

@@ -147,6 +147,8 @@ export class Agent {
 	 * is still checked against changes the user made since.
 	 */
 	private readMtimes = new Map<string, number>();
+	/** Conversations the user mentioned with `@` in this session: `read_conversation` may read only these. */
+	private mentionedConversations = new Map<string, string>();
 
 	constructor(options: AgentOptions) {
 		this.provider = options.provider;
@@ -188,10 +190,16 @@ export class Agent {
 		return this.provider.canSteer();
 	}
 
+	/** Conversations a reopened conversation mentioned earlier, so the model may still read them. */
+	rememberMentionedConversations(mentions: Iterable<{ id: string; title: string }>): void {
+		for (const m of mentions) if (m.id) this.mentionedConversations.set(m.id, m.title);
+	}
+
 	async resetSession(): Promise<void> {
 		this.cancel();
 		this.contextCompiler.reset();
 		this.readMtimes.clear();
+		this.mentionedConversations.clear();
 		await this.provider.resetSession();
 		this.mutationGate?.forgetDecisions();
 	}
@@ -239,6 +247,7 @@ export class Agent {
 		const replayed = await this.provider.loadSession(sessionId);
 		this.mutationGate?.forgetDecisions();
 		this.readMtimes.clear();
+		this.mentionedConversations.clear();
 		this.contextCompiler.reset();
 		const messages = replayed
 			.map((m) =>
@@ -270,6 +279,10 @@ export class Agent {
 	): Promise<AgentRunResult> {
 		const rawContextUsed: ContextReference[] = [];
 		const readMtimes = this.readMtimes;
+		for (const mention of context?.mentionedConversations ?? []) {
+			if (mention.id) this.mentionedConversations.set(mention.id, mention.title);
+		}
+		const mentionedConversations = this.mentionedConversations;
 		const activeTurnChangeSet = this.stagingManager?.startTurn();
 
 		const turnController = new AbortController();
@@ -338,6 +351,7 @@ export class Agent {
 				readMtimes.set(path, mtime);
 			},
 			getReadMtime: (path: string) => readMtimes.get(path),
+			canReadConversation: (id: string) => mentionedConversations.get(id),
 			reviewMutation:
 				this.mutationGate && permissionMode !== 'plan'
 					? (call) =>
