@@ -20,10 +20,14 @@ import {
 	createUpdateFrontmatterTool,
 } from './index';
 import { createGetDailyNoteTool, createGetTemplateTool } from './templates';
+import { createReadConversationTool } from './conversations';
+import type { ConversationReader } from '../types/sessions';
 
 export interface VaultToolDeps {
 	vault: VaultService;
 	templates: NoteTemplateService;
+	/** Earlier conversations, for `read_conversation`; without it the tool is not offered. */
+	conversations?: ConversationReader;
 }
 
 /** The tools that only read the vault. */
@@ -65,6 +69,7 @@ export function createVaultToolRegistry(
 	registry.register(createDeleteNoteTool(staging));
 	registry.register(createGetDailyNoteTool(deps.templates));
 	registry.register(createGetTemplateTool(deps.templates));
+	if (deps.conversations) registry.register(createReadConversationTool(deps.conversations));
 	registry.register(createUpdateFocusTool());
 	return registry;
 }

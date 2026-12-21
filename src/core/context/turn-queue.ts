@@ -11,7 +11,9 @@ export interface QueuedSelectionSnippet {
 export interface QueuedPromptChip {
 	start: number;
 	end: number;
-	kind: 'file' | 'source' | 'command' | 'quote';
+	kind: 'file' | 'source' | 'command' | 'quote' | 'conversation';
+	/** A conversation chip's ID. */
+	ref?: string;
 }
 
 export interface QueuedTurnPayload {

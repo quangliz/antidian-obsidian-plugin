@@ -131,6 +131,8 @@ export interface KnownChipLabels {
 	commands: string[];
 	/** Whether a note with this basename exists (for `@note`). */
 	isNote: (name: string) => boolean;
+	/** Conversations mentioned in this conversation: `@title` and their ID. */
+	conversations?: Array<{ title: string; id: string }>;
 }
 
 /** Longest note name tried after `@` (names may contain spaces). */
@@ -162,8 +164,16 @@ export function detectSentChips(text: string, known: KnownChipLabels): PromptChi
 			const source = known.sources.find(
 				(s) => text.startsWith(s, i + 1) && endsWord(i + 1 + s.length),
 			);
+			// Longest title first, so one that starts another wins.
+			const conversation = source
+				? undefined
+				: [...(known.conversations ?? [])]
+						.sort((a, b) => b.title.length - a.title.length)
+						.find((c) => c.title && text.startsWith(c.title, i + 1) && endsWord(i + 1 + c.title.length));
 			if (source) {
 				chip = { start: i, end: i + 1 + source.length, kind: 'source' };
+			} else if (conversation) {
+				chip = { start: i, end: i + 1 + conversation.title.length, kind: 'conversation', ref: conversation.id };
 			} else {
 				// Longest note name first: try every whitespace boundary on this line.
 				const lineEnd = text.indexOf('\n', i);

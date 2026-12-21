@@ -50,6 +50,7 @@ import {
 	rebaseChips,
 	segmentPrompt,
 } from './prompt-chips';
+import { formatRelativeTime } from './session-format';
 import { formatSelectionBlock, isClearCommand } from './user-message-format';
 import { nextPermissionMode, PERMISSION_MODE_ICON, permissionModeLabel } from './mode-cycle';
 
@@ -85,6 +86,18 @@ export interface PromptBarCallbacks {
 	onStartNewSession?: () => void;
 	/** A `/btw` message: a side question kept out of the conversation, even while a turn runs. */
 	onSideQuestion?: (question: string) => void;
+	/** This vault's other conversations, most recent first, for `@` (cached; may be empty). */
+	getConversations?: () => readonly MentionableConversation[];
+	/** Reloads that list; resolves when it changed, so an open menu can redraw. */
+	refreshConversations?: () => Promise<boolean>;
+}
+
+/** A conversation `@` can mention. */
+export interface MentionableConversation {
+	id: string;
+	title: string;
+	/** ISO time of its last activity, when known. */
+	updatedAt?: string;
 }
 
 interface AutocompleteItem {
@@ -92,13 +105,17 @@ interface AutocompleteItem {
 	name: string;
 	desc: string;
 	icon?: string;
-	type: 'source' | 'file' | 'command';
+	type: 'source' | 'file' | 'command' | 'conversation';
+	/** A conversation's ID. */
+	ref?: string;
 	action?: () => void;
 	/** Fuzzy match against `name`, used to highlight matched characters. */
 	match?: SearchResult;
 }
 
 const MAX_AT_ITEMS = 8;
+/** Conversations among the `@` rows: the latest with no query, the best matches with one. */
+const MAX_AT_CONVERSATIONS = 3;
 
 /** The bit of Electron's clipboard API used here (Obsidian is Electron; electron is external). */
 interface ElectronClipboard {
@@ -2020,7 +2037,14 @@ export class PromptBarView {
 			return;
 		}
 
+		const opening = !this.menuContainerEl;
 		this.renderAutocomplete(token.kind, token.query);
+		// Conversations change between messages: reload them as the `@` menu opens.
+		if (opening && token.kind === 'at' && this.callbacks.refreshConversations) {
+			void this.callbacks.refreshConversations().then((changed) => {
+				if (changed && this.menuContainerEl) this.checkAndRenderAutocomplete();
+			}).catch(() => undefined);
+		}
 	}
 
 	private getItems(kind: 'at' | 'slash', query: string): AutocompleteItem[] {
@@ -2090,10 +2114,43 @@ export class PromptBarView {
 			});
 			if (!fuzzy && items.length + matches.length >= MAX_AT_ITEMS) break;
 		}
-		matches.sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0));
-		items.push(...matches.slice(0, Math.max(0, MAX_AT_ITEMS - items.length)));
+		// Other conversations: the latest few, or the best matches. Notes come first on a tie.
+		const conversations = this.conversationItems(fuzzy);
+		const ranked = [...matches, ...conversations].sort(
+			(a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0),
+		);
+		const room = Math.max(0, MAX_AT_ITEMS - items.length);
+		if (fuzzy) {
+			items.push(...ranked.slice(0, room));
+		} else {
+			// No query: notes, then the latest conversations in the rows left for them.
+			const shown = Math.min(conversations.length, MAX_AT_CONVERSATIONS, room);
+			items.push(...matches.slice(0, room - shown), ...conversations.slice(0, shown));
+		}
 
 		return items;
+	}
+
+	/** `@` rows for this vault's other conversations, most recent first. */
+	private conversationItems(fuzzy: ((text: string) => SearchResult | null) | null): AutocompleteItem[] {
+		const list = this.callbacks.getConversations?.() ?? [];
+		const out: AutocompleteItem[] = [];
+		for (const conversation of list) {
+			const match = fuzzy ? fuzzy(conversation.title) : null;
+			if (fuzzy && !match) continue;
+			const when = formatRelativeTime(conversation.updatedAt);
+			out.push({
+				key: `conversation:${conversation.id}`,
+				name: conversation.title,
+				desc: when ? `Conversation · ${when}` : 'Conversation',
+				icon: 'messages-square',
+				type: 'conversation',
+				ref: conversation.id,
+				...(match ? { match } : {}),
+			});
+			if (fuzzy && out.length >= MAX_AT_CONVERSATIONS) break;
+		}
+		return out;
 	}
 
 	private renderAutocomplete(kind: 'at' | 'slash', query: string): void {
@@ -2181,7 +2238,7 @@ export class PromptBarView {
 		});
 		footer.setText(
 			kind === 'at'
-				? 'Type to search notes & sources'
+				? 'Type to search notes, sources & conversations'
 				: 'Type to search commands',
 		);
 
@@ -2231,7 +2288,9 @@ export class PromptBarView {
 		}
 
 		const prefix = token ? currentVal.slice(0, token.start) : currentVal;
-		if (kind === 'at') {
+		if (kind === 'at' && item.type === 'conversation') {
+			this.insertChip(prefix, `@${item.name}`, 'conversation', item.ref);
+		} else if (kind === 'at') {
 			this.insertChip(prefix, `@${item.name}`, item.type === 'source' ? 'source' : 'file');
 		} else {
 			this.insertChip(prefix, item.name, 'command');
@@ -2248,10 +2307,10 @@ export class PromptBarView {
 	/* ------------------------------------------------------------- */
 
 	/** Sets the value to `prefix + label + ' '` and marks `label` as a chip. */
-	private insertChip(prefix: string, label: string, kind: PromptChipKind): void {
+	private insertChip(prefix: string, label: string, kind: PromptChipKind, ref?: string): void {
 		this.inputEl.value = `${prefix}${label} `;
 		this.syncChips();
-		this.chips.push({ start: prefix.length, end: prefix.length + label.length, kind });
+		this.chips.push({ start: prefix.length, end: prefix.length + label.length, kind, ...(ref ? { ref } : {}) });
 		this.renderHighlight();
 		const caret = this.inputEl.value.length;
 		this.inputEl.setSelectionRange(caret, caret);

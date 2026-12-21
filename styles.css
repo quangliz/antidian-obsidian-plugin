@@ -1210,6 +1210,11 @@ button.antidian-promptbar-media-tile-remove:hover {
 	box-shadow: 0 0 0 2px rgba(var(--color-blue-rgb), 0.18);
 }
 
+.antidian-prompt-chip.is-conversation {
+	background: rgba(var(--color-purple-rgb), 0.18);
+	box-shadow: 0 0 0 2px rgba(var(--color-purple-rgb), 0.18);
+}
+
 .antidian-prompt-chip.is-quote {
 	background: rgba(var(--color-blue-rgb), 0.16);
 	box-shadow: 0 0 0 2px rgba(var(--color-blue-rgb), 0.16);

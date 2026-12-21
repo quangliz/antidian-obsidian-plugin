@@ -6,7 +6,7 @@
  * by hand is never a chip, even if it looks like `/plan` or `@note`.
  */
 
-export type PromptChipKind = 'file' | 'source' | 'command' | 'quote';
+export type PromptChipKind = 'file' | 'source' | 'command' | 'quote' | 'conversation';
 
 export const QUOTE_CHIP_PREFIX = '❝ ';
 
@@ -21,6 +21,8 @@ export interface PromptChip {
 	start: number;
 	end: number;
 	kind: PromptChipKind;
+	/** What the chip names, when its label is not enough: a conversation's ID. */
+	ref?: string;
 }
 
 export interface PromptSegment {

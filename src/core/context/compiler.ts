@@ -81,6 +81,40 @@ export function formatConversationTurns(
 	return segments.join('\n\n').slice(-maxChars);
 }
 
+/** Mentions with an ID, each conversation once, in order. */
+function uniqueMentions(
+	mentions: ActiveContext['mentionedConversations'],
+): Array<{ id: string; title: string }> {
+	const seen = new Set<string>();
+	const out: Array<{ id: string; title: string }> = [];
+	for (const m of mentions ?? []) {
+		const id = m.id.trim();
+		if (!id || seen.has(id)) continue;
+		seen.add(id);
+		out.push({ id, title: m.title.replace(/\s+/g, ' ').trim() || 'Untitled' });
+	}
+	return out;
+}
+
+/** The context block naming the conversations the user mentioned with `@`. */
+export function formatMentionedConversations(mentions: Array<{ id: string; title: string }>): string {
+	const lines = mentions.map((m) => `- @${m.title} (conversation ID: ${m.id})`);
+	return `[Conversations the user mentioned (earlier Antidian conversations in this vault; their content is not included). When the request needs what was said there, read one with read_conversation:\n${lines.join('\n')}\n]`;
+}
+
+/**
+ * Conversations a context block (see `formatMentionedConversations`) named,
+ * for a reopened conversation: what it mentioned stays readable.
+ */
+export function parseMentionedConversations(contextText: string | undefined): Array<{ id: string; title: string }> {
+	if (!contextText || !contextText.includes('[Conversations the user mentioned')) return [];
+	const out: Array<{ id: string; title: string }> = [];
+	for (const m of contextText.matchAll(/^- @(.+) \(conversation ID: ([A-Za-z0-9_-]+)\)$/gm)) {
+		out.push({ title: m[1]!, id: m[2]! });
+	}
+	return out;
+}
+
 export class ContextCompiler {
 	private vaultService?: ContextVaultService;
 	private lastActiveFile: string | undefined;
@@ -148,6 +182,12 @@ export class ContextCompiler {
 			if (formatted) {
 				blocks.push(`${FORK_BLOCK_START}${formatted}${FORK_BLOCK_END}`);
 			}
+		}
+
+		// 1b. Conversations the user mentioned: references only; the model reads one if it needs to.
+		const mentioned = uniqueMentions(context?.mentionedConversations);
+		if (mentioned.length > 0) {
+			blocks.push(formatMentionedConversations(mentioned));
 		}
 
 		// 2. Mode notice for Plan (read-only) mode
