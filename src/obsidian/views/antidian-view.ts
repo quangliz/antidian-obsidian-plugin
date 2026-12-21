@@ -5,6 +5,7 @@ import {
 	ItemView,
 	MarkdownRenderer,
 	Notice,
+	Scope,
 	TFile,
 	WorkspaceLeaf,
 	setIcon,
@@ -197,6 +198,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.plugin.notifyTabsChanged();
 	}
 	private turnToken = 0;
+	/** Counts sent messages: a message sent into a running turn (steer) takes the turn over. */
+	private turnSeq = 0;
 	/** Set once this tab has asked the backend to start (see connectWhenShown). */
 	private connectRequested = false;
 	/**
@@ -368,6 +371,13 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.renderTopNav();
 		this.renderMessagesContainer();
 		this.renderInputCard();
+
+		// Obsidian binds Mod+Enter (open link in new tab) app-wide, before the
+		// prompt bar's own key handler: claim it here while typing a message.
+		this.scope = new Scope(this.app.scope);
+		this.scope.register(['Mod'], 'Enter', (evt) =>
+			this.promptBar?.handleModEnter(evt) === true ? false : undefined,
+		);
 
 		this.unsubscribeSessionInfo =
 			this.provider.onSessionInfoChange(() => {
@@ -1329,6 +1339,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				onSend: (text, media, chips) => this.handleSend(text, media, chips),
 				onSideQuestion: (question) => this.sideChatCard?.ask(question),
 				onQueue: (item) => this.queuePrompt(item),
+				onSteerQueued: () => this.steerQueuedPrompt(),
 				onWithdrawQueued: () => this.restoreQueuedToComposer(),
 				onClearQueued: () => this.clearQueuedPrompt(),
 				onCancel: () => this.handleCancel(),
@@ -1484,6 +1495,25 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.promptBar?.setQueuedPrompt(null);
 	}
 
+	/**
+	 * Sends the queued message into the running turn: the agent reads it at its
+	 * next step instead of after its answer. The running answer ends there, and
+	 * the turn goes on under the new message.
+	 */
+	private steerQueuedPrompt(): void {
+		if (!this.turnQueue.hasPending()) return;
+		if (!this.isRunning) return;
+		if (!this.agent.canSteer()) {
+			new Notice('The message cannot join the response right now: answer the agent\'s question or permission request first. Otherwise it is sent when the response finishes.');
+			return;
+		}
+		const next = this.turnQueue.take();
+		this.promptBar?.setQueuedPrompt(null);
+		if (next) {
+			void this.handleSend(next.text, next.media, next.chips, next.visibleSelections ?? {}, { steer: true });
+		}
+	}
+
 	private restoreQueuedToComposer(): void {
 		const queued = this.turnQueue.take();
 		this.promptBar?.setQueuedPrompt(null);
@@ -1563,8 +1593,11 @@ export class AntidianView extends ItemView implements HoverParent {
 		mediaToSend: MediaInput[],
 		chips: PromptChip[] = [],
 		queuedSelections?: VisibleSelectionContext,
+		options: { steer?: boolean } = {},
 	): Promise<void> {
-		if (!this.messagesEl || this.isRunning) {
+		// A steer joins the running turn (see steerQueuedPrompt); otherwise one turn at a time.
+		const steer = options.steer === true && this.isRunning;
+		if (!this.messagesEl || (this.isRunning && !steer)) {
 			return;
 		}
 		if (!text && mediaToSend.length === 0) {
@@ -1576,7 +1609,9 @@ export class AntidianView extends ItemView implements HoverParent {
 			return;
 		}
 
-		const myToken = ++this.turnToken;
+		// A steer keeps the token: the turn it joins still finishes rendering.
+		const myToken = steer ? this.turnToken : ++this.turnToken;
+		const mySeq = ++this.turnSeq;
 		this.isRunning = true;
 		this.promptBar.setRunning(true);
 		/** Whether the turn ended normally, so a queued message may follow it. */
@@ -1786,10 +1821,11 @@ export class AntidianView extends ItemView implements HoverParent {
 		try {
 			const activeCtx = this.buildTurnActiveContext(queuedSelections);
 			renderSourcePath = activeCtx.activeFile ?? '';
+			const historyAtStart = this.history;
 			const result = await this.agent.run(
 				text,
 				activeCtx,
-				this.history,
+				historyAtStart,
 				(step: AgentStepEvent) => {
 					sentRecorder.record(step);
 					// These two only feed the trace.
@@ -1898,7 +1934,9 @@ export class AntidianView extends ItemView implements HoverParent {
 				blocked: result.cancelled ? undefined : result.blockedTools,
 			});
 			if (traceSessionId && savedTurn) void this.plugin.savedTurns.append(traceSessionId, savedTurn);
-			this.history = result.updatedHistory;
+			// Appended, not replaced: a turn steered into this one may have ended meanwhile.
+			turnRecord.historyStartIndex = this.history.length;
+			this.history = [...this.history, ...result.updatedHistory.slice(historyAtStart.length)];
 			this.updateSessionTitle();
 			turnCompleted = !result.cancelled;
 
@@ -1948,6 +1986,12 @@ export class AntidianView extends ItemView implements HoverParent {
 				markTableWrappers(answerEl);
 				if (result.blockedTools?.length) {
 					this.renderBlockedNotice(agentMsg, result.blockedTools);
+				}
+				if (result.steered) {
+					answerEl.createEl('p', {
+						text: 'Redirected by your next message',
+						cls: 'antidian-stopped-text',
+					});
 				}
 			}
 
@@ -2001,7 +2045,8 @@ export class AntidianView extends ItemView implements HoverParent {
 			// error, or a newer turn); drop its Markdown children with it.
 			streamRenderLoop.reset();
 			releaseStreamPieces();
-			if (myToken === this.turnToken) {
+			// A turn steered into by a newer message leaves the running state to that one.
+			if (myToken === this.turnToken && mySeq === this.turnSeq) {
 				// agy may end the turn while a permission question is still open.
 				this.permissionCard?.cancel();
 				this.isRunning = false;

@@ -43,6 +43,7 @@ import {
 	wasSuspendedSince,
 } from './agy-diagnostics';
 import { resolveAppDataDir } from './app-data-dir';
+import { isSteerRefusal, settledSignal } from './steer';
 import { cleanSessionTitle } from '../sessions/title';
 import type { McpToolServer } from './mcp-tool-server';
 import {
@@ -152,6 +153,7 @@ export interface AcpStreamCallbacks {
 
 export interface AcpPromptResult {
 	answer: string;
+	/** `steered`: a newer prompt joined this turn and carries it on (see steer.ts). */
 	stopReason?: string;
 	usage?: TokenUsage;
 	/** Tool calls refused this turn (agy ends the turn on a refusal); absent when the user stopped it. */
@@ -505,6 +507,57 @@ interface AcpPromptResponse {
 }
 
 /** Untrusted JSON from the CLI: keep only finite, non-negative numbers. */
+/** One `session/prompt` request and what its part of the turn produced. */
+interface PromptTurn {
+	callbacks: AcpStreamCallbacks | null;
+	answerChunks: string[];
+	/** Tools its permission requests were refused for, by name. */
+	rejectedTools: Map<string, BlockedTool>;
+	rpcId: number | null;
+	/** A newer prompt was sent into its turn (see steer.ts). */
+	steered: boolean;
+	/** Resolves once the request is over. */
+	done: { promise: Promise<void>; resolve: () => void };
+}
+
+/** The `session/prompt` content: Obsidian context, the text, then images. */
+export function buildPromptBlocks(
+	text: string,
+	media?: MediaInput[],
+	context?: string,
+): Record<string, unknown>[] {
+	const promptBlocks: Record<string, unknown>[] = [];
+	if (context) {
+		promptBlocks.push({
+			type: 'resource',
+			resource: {
+				uri: CONTEXT_RESOURCE_URI,
+				mimeType: 'text/markdown',
+				text: context,
+			},
+		});
+	}
+	if (text) {
+		promptBlocks.push({ type: 'text', text });
+	}
+	for (const m of media ?? []) {
+		if (m.type === 'image' && m.data) {
+			const mimeType =
+				m.mimeType ??
+				(m.data.startsWith('data:')
+					? m.data.split(';')[0]?.slice(5) || 'image/png'
+					: 'image/png');
+			const base64Data = m.data.includes(',') ? m.data.split(',')[1] || '' : m.data;
+			promptBlocks.push({
+				type: 'image',
+				mimeType,
+				data: base64Data,
+			});
+		}
+	}
+	return promptBlocks;
+}
+
 const tokenCount = (v: unknown): number | undefined =>
 	typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
 
@@ -553,8 +606,12 @@ export class AntigravityAcpClient {
 	private guardWorkspace?: () => Promise<void>;
 	private contextUsage: ContextWindowUsage | null = null;
 	private availableCommands: AvailableCommand[] = [];
-	private activeCallbacks: AcpStreamCallbacks | null = null;
-	private activeAnswerChunks: string[] = [];
+	/** The prompt whose turn is running: it gets the session's updates. */
+	private activeTurn: PromptTurn | null = null;
+	/** The prompt each tool call started under, so a steered turn's call still ends in it. */
+	private toolOwners = new Map<string, PromptTurn>();
+	/** agy's permission and question requests not yet answered: agy takes no steer then. */
+	private openAgentQuestions = new Set<number | string>();
 	/** Raw tool names (as agy names them) of this turn's tool calls, by call id. */
 	private activeToolNames = new Map<string, string>();
 	/** Optional ACP tool call metadata (kind/annotations) cached by call id for permission checks. */
@@ -562,8 +619,6 @@ export class AntigravityAcpClient {
 		string,
 		{ kind?: string; annotations?: ToolPermissionAnnotations }
 	>();
-	/** Tools this turn's permission requests were refused for, by name. */
-	private rejectedTools = new Map<string, BlockedTool>();
 	/** Permission scopes the user allowed for the rest of this session. */
 	private sessionAllowedTools = new Set<string>();
 	/** Permission questions are put to the user one at a time. */
@@ -579,10 +634,12 @@ export class AntigravityAcpClient {
 	private connectionListeners = new Set<() => void>();
 	/** Collects `session/load` history replay; null outside a load. */
 	private replayBuffer: ReplayedMessage[] | null = null;
-	private promptInFlight = false;
 	private turnCancelled = false;
-	private activePromptRpcId: number | null = null;
 	private cancelFallbackTimer: ReturnType<typeof nodeSetTimeout> | null = null;
+
+	private get promptInFlight(): boolean {
+		return this.activeTurn !== null;
+	}
 
 	constructor(options: AntigravityAcpOptions = {}) {
 		this.cliPath = options.cliPath;
@@ -1161,7 +1218,7 @@ export class AntigravityAcpClient {
 		// Safety net: if the CLI does not settle the cancelled prompt promptly,
 		// tear down the wedged process so the UI unblocks and the next turn starts fresh.
 		if (!this.cancelFallbackTimer) {
-			const promptId = this.activePromptRpcId;
+			const promptId = this.activeTurn?.rpcId ?? null;
 			this.cancelFallbackTimer = nodeSetTimeout(() => {
 				this.cancelFallbackTimer = null;
 				if (!this.turnCancelled) return;
@@ -1177,6 +1234,25 @@ export class AntigravityAcpClient {
 		}
 	}
 
+	/**
+	 * Whether a prompt sent now joins the running turn (see steer.ts). Not while
+	 * agy waits on the user: it refuses the prompt then.
+	 */
+	canSteer(): boolean {
+		return (
+			this.activeTurn !== null &&
+			this.activeTurn.rpcId !== null &&
+			!this.turnCancelled &&
+			!this.startPromise &&
+			this.sessionId !== null &&
+			this.openAgentQuestions.size === 0
+		);
+	}
+
+	/**
+	 * Sends a prompt. While another runs, it joins that turn when it can (the
+	 * running prompt then returns `steered`), and waits for it otherwise.
+	 */
 	async prompt(
 		text: string,
 		media?: MediaInput[],
@@ -1184,82 +1260,89 @@ export class AntigravityAcpClient {
 		signal?: AbortSignal,
 		context?: string,
 	): Promise<AcpPromptResult> {
-		if (signal?.aborted) {
-			return { answer: '', stopReason: 'cancelled' };
+		for (;;) {
+			if (signal?.aborted) {
+				return { answer: '', stopReason: 'cancelled' };
+			}
+			while (this.activeTurn && !this.canSteer()) {
+				await this.activeTurn.done.promise;
+			}
+			const outcome = await this.runPrompt(text, media, callbacks, signal, context);
+			if (!('retryAfter' in outcome)) return outcome;
+			// agy refused to join the running turn: send it once that turn is over.
+			await outcome.retryAfter.done.promise;
 		}
+	}
 
-		this.promptInFlight = true;
-		this.turnCancelled = false;
-		this.activePromptRpcId = null;
-		this.activeCallbacks = callbacks ?? null;
-		this.activeAnswerChunks = [];
-		this.activeToolNames.clear();
-		this.activeToolMeta.clear();
-		this.rejectedTools.clear();
-		this.elicitationOutcomes.clear();
+	private async runPrompt(
+		text: string,
+		media: MediaInput[] | undefined,
+		callbacks: AcpStreamCallbacks | undefined,
+		signal: AbortSignal | undefined,
+		context: string | undefined,
+	): Promise<AcpPromptResult | { retryAfter: PromptTurn }> {
+		const turn: PromptTurn = {
+			callbacks: callbacks ?? null,
+			answerChunks: [],
+			rejectedTools: new Map(),
+			rpcId: null,
+			steered: false,
+			done: settledSignal(),
+		};
+		const replaced = this.activeTurn;
+		if (!replaced) {
+			this.turnCancelled = false;
+			this.toolOwners.clear();
+			this.activeToolNames.clear();
+			this.activeToolMeta.clear();
+			this.elicitationOutcomes.clear();
+		}
+		this.activeTurn = turn;
 
 		const onAbort = () => this.cancel();
 		signal?.addEventListener('abort', onAbort, { once: true });
 
 		try {
-			await this.ensureSession();
+			// A steer joins the live session as it is: no model change mid-turn.
+			if (!replaced) {
+				await this.ensureSession();
 
-			if (this.turnCancelled || signal?.aborted) {
-				return { answer: '', stopReason: 'cancelled' };
-			}
+				if (this.turnCancelled || signal?.aborted) {
+					return { answer: '', stopReason: 'cancelled' };
+				}
 
-			await this.applyModelConfig();
+				await this.applyModelConfig();
 
-			if (this.turnCancelled || signal?.aborted) {
-				return { answer: '', stopReason: 'cancelled' };
-			}
-
-			const promptBlocks: Record<string, unknown>[] = [];
-			if (context) {
-				promptBlocks.push({
-					type: 'resource',
-					resource: {
-						uri: CONTEXT_RESOURCE_URI,
-						mimeType: 'text/markdown',
-						text: context,
-					},
-				});
-			}
-			if (text) {
-				promptBlocks.push({ type: 'text', text });
-			}
-			if (media) {
-				for (const m of media) {
-					if (m.type === 'image' && m.data) {
-						const mimeType =
-							m.mimeType ??
-							(m.data.startsWith('data:')
-								? m.data.split(';')[0]?.slice(5) || 'image/png'
-								: 'image/png');
-						const base64Data = m.data.includes(',')
-							? m.data.split(',')[1] || ''
-							: m.data;
-						promptBlocks.push({
-							type: 'image',
-							mimeType,
-							data: base64Data,
-						});
-					}
+				if (this.turnCancelled || signal?.aborted) {
+					return { answer: '', stopReason: 'cancelled' };
 				}
 			}
 
+			const promptBlocks = buildPromptBlocks(text, media, context);
+
 			await this.guardWorkspace?.();
 			this.conversationId = this.sessionId;
-			const result = (await this.sendRequest(
-				'session/prompt',
-				{
-					sessionId: this.sessionId,
-					prompt: promptBlocks,
-				},
-				(id) => {
-					this.activePromptRpcId = id;
-				},
-			)) as AcpPromptResponse;
+			if (replaced) replaced.steered = true;
+			let result: AcpPromptResponse;
+			try {
+				result = (await this.sendRequest(
+					'session/prompt',
+					{
+						sessionId: this.sessionId,
+						prompt: promptBlocks,
+					},
+					(id) => {
+						turn.rpcId = id;
+					},
+				)) as AcpPromptResponse;
+			} catch (err) {
+				if (replaced && isSteerRefusal(err) && !this.turnCancelled && !signal?.aborted) {
+					replaced.steered = false;
+					if (this.activeTurn === turn) this.activeTurn = replaced;
+					return { retryAfter: replaced };
+				}
+				throw err;
+			}
 
 			const usage: TokenUsage | undefined = result?.usage
 				? {
@@ -1272,13 +1355,17 @@ export class AntigravityAcpClient {
 					}
 				: undefined;
 
-			const partial = this.activeAnswerChunks.join('').trim();
+			const partial = turn.answerChunks.join('').trim();
 			const stoppedByUser = this.turnCancelled || signal?.aborted === true;
+			if (turn.steered && !stoppedByUser && result?.stopReason !== 'cancelled') {
+				// The newer prompt carries the turn on; this one ends where it was.
+				return { answer: partial, stopReason: 'steered', usage };
+			}
 			// agy ends the turn when a tool is refused, possibly as `cancelled`:
 			// that is not the user's Stop, and the UI says what was refused.
 			const blockedTools =
-				!stoppedByUser && this.rejectedTools.size > 0
-					? [...this.rejectedTools.values()]
+				!stoppedByUser && turn.rejectedTools.size > 0
+					? [...turn.rejectedTools.values()]
 					: undefined;
 			const cancelled =
 				stoppedByUser || (!blockedTools && result?.stopReason === 'cancelled');
@@ -1306,27 +1393,28 @@ export class AntigravityAcpClient {
 		} catch (err) {
 			if (this.turnCancelled || signal?.aborted) {
 				return {
-					answer: this.activeAnswerChunks.join('').trim(),
+					answer: turn.answerChunks.join('').trim(),
 					stopReason: 'cancelled',
 				};
 			}
 			throw err;
 		} finally {
 			signal?.removeEventListener('abort', onAbort);
-			if (this.cancelFallbackTimer) {
-				nodeClearTimeout(this.cancelFallbackTimer);
-				this.cancelFallbackTimer = null;
+			turn.done.resolve();
+			// A steered prompt hands the turn on; only the last one closes it.
+			if (this.activeTurn === turn) {
+				if (this.cancelFallbackTimer) {
+					nodeClearTimeout(this.cancelFallbackTimer);
+					this.cancelFallbackTimer = null;
+				}
+				this.activeTurn = null;
+				this.turnCancelled = false;
+				this.toolOwners.clear();
+				this.activeToolNames.clear();
+				this.activeToolMeta.clear();
+				this.elicitationOutcomes.clear();
+				this.cancelActiveUserPrompts();
 			}
-			this.promptInFlight = false;
-			this.turnCancelled = false;
-			this.activePromptRpcId = null;
-			this.activeCallbacks = null;
-			this.activeAnswerChunks = [];
-			this.activeToolNames.clear();
-			this.activeToolMeta.clear();
-			this.rejectedTools.clear();
-			this.elicitationOutcomes.clear();
-			this.cancelActiveUserPrompts();
 		}
 	}
 
@@ -1731,6 +1819,7 @@ export class AntigravityAcpClient {
 		this.initialized = false;
 		this.sessionId = null;
 		this.appliedModel = null;
+		this.openAgentQuestions.clear();
 		this.rejectAllPending(new Error('Antigravity ACP client closed'));
 	}
 
@@ -1783,6 +1872,7 @@ export class AntigravityAcpClient {
 	}
 
 	private sendResponse(id: number | string, result: unknown): void {
+		this.openAgentQuestions.delete(id);
 		if (!this.proc?.stdin || this.proc.killed) return;
 		this.proc.stdin.write(
 			`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`,
@@ -1790,6 +1880,7 @@ export class AntigravityAcpClient {
 	}
 
 	private sendError(id: number | string, code: number, message: string): void {
+		this.openAgentQuestions.delete(id);
 		if (!this.proc?.stdin || this.proc.killed) return;
 		this.proc.stdin.write(
 			`${JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } })}\n`,
@@ -1852,12 +1943,14 @@ export class AntigravityAcpClient {
 
 		// Agent->client permission request
 		if (msg.method === 'session/request_permission' && msg.id !== undefined) {
+			this.openAgentQuestions.add(msg.id);
 			this.handlePermissionRequest(msg.id, msg.params ?? {});
 			return;
 		}
 
 		// Agent->client interactive form elicitation (e.g. ask_question)
 		if (msg.method === 'elicitation/create' && msg.id !== undefined) {
+			this.openAgentQuestions.add(msg.id);
 			void this.handleElicitationRequest(msg.id, msg.params ?? {});
 			return;
 		}
@@ -1888,7 +1981,7 @@ export class AntigravityAcpClient {
 		}
 
 		const request = parsed.request;
-		const handler = this.activeCallbacks?.onElicitation;
+		const handler = this.activeTurn?.callbacks?.onElicitation;
 		if (!request || !handler) {
 			this.sendResponse(id, { action: 'decline' });
 			return;
@@ -2002,11 +2095,11 @@ export class AntigravityAcpClient {
 			return;
 		}
 		// agy ends the turn on the refusal already made: asking more would be in vain.
-		if (this.rejectedTools.size > 0) {
+		if ((this.activeTurn?.rejectedTools.size ?? 0) > 0) {
 			this.refusePermission(id, options);
 			return;
 		}
-		const handler = this.activeCallbacks?.onPermissionRequest;
+		const handler = this.activeTurn?.callbacks?.onPermissionRequest;
 		if (!handler) {
 			this.refusePermission(id, options, { name: toolName, reason: 'unanswered' });
 			return;
@@ -2061,8 +2154,9 @@ export class AntigravityAcpClient {
 		options: PermissionOption[],
 		blocked?: BlockedTool,
 	): void {
-		if (blocked && !this.rejectedTools.has(blocked.name)) {
-			this.rejectedTools.set(blocked.name, blocked);
+		const rejected = this.activeTurn?.rejectedTools;
+		if (blocked && rejected && !rejected.has(blocked.name)) {
+			rejected.set(blocked.name, blocked);
 		}
 		const rejectOpt =
 			options.find((o) => o.kind === 'reject_once') ??
@@ -2144,7 +2238,7 @@ export class AntigravityAcpClient {
 			if (this.turnCancelled) return;
 			const steps = parsePlanSteps(update.entries);
 			if (steps.length > 0) {
-				this.activeCallbacks?.onPlanUpdate?.(steps);
+				this.activeTurn?.callbacks?.onPlanUpdate?.(steps);
 			}
 			return;
 		}
@@ -2153,7 +2247,7 @@ export class AntigravityAcpClient {
 			if (this.turnCancelled) return;
 			const text = update.content?.text;
 			if (text) {
-				this.activeCallbacks?.onThoughtDelta?.(text);
+				this.activeTurn?.callbacks?.onThoughtDelta?.(text);
 			}
 			return;
 		}
@@ -2162,8 +2256,8 @@ export class AntigravityAcpClient {
 			if (this.turnCancelled) return;
 			const text = update.content?.text;
 			if (text) {
-				this.activeAnswerChunks.push(text);
-				this.activeCallbacks?.onAnswerDelta?.(text);
+				this.activeTurn?.answerChunks.push(text);
+				this.activeTurn?.callbacks?.onAnswerDelta?.(text);
 			}
 			return;
 		}
@@ -2175,6 +2269,9 @@ export class AntigravityAcpClient {
 			if (update.toolCallId && rawName) {
 				// The raw name: permission requests may name the tool only by this id.
 				this.activeToolNames.set(update.toolCallId, rawName);
+			}
+			if (update.toolCallId && this.activeTurn) {
+				this.toolOwners.set(update.toolCallId, this.activeTurn);
 			}
 			if (update.toolCallId) {
 				const extra = update as unknown as {
@@ -2192,21 +2289,21 @@ export class AntigravityAcpClient {
 			if (displayName === 'update_steps') {
 				const steps = parsePlanSteps(toolArgs);
 				if (steps.length > 0) {
-					this.activeCallbacks?.onPlanUpdate?.(steps);
+					this.activeTurn?.callbacks?.onPlanUpdate?.(steps);
 				}
 				return;
 			}
 			if (displayName === 'update_focus') {
 				const focus = parseFocusText(toolArgs);
 				if (focus) {
-					this.activeCallbacks?.onFocusUpdate?.(focus);
+					this.activeTurn?.callbacks?.onFocusUpdate?.(focus);
 				}
 				return;
 			}
 			// MCP tools already emit precise start/end events from McpToolServer;
 			// emit for non-MCP built-in tools (like search_web) here.
 			if (!rawName.startsWith(MCP_TOOL_PREFIX)) {
-				this.activeCallbacks?.onToolStart?.(
+				this.activeTurn?.callbacks?.onToolStart?.(
 					displayName,
 					toolArgs,
 					update.toolCallId,
@@ -2234,7 +2331,9 @@ export class AntigravityAcpClient {
 				if (toolCallId && elicitationOutcome) {
 					this.elicitationOutcomes.delete(toolCallId);
 				}
-				this.activeCallbacks?.onToolEnd?.(
+				// A call started before a steer ends in the turn that showed it start.
+				const owner = (toolCallId && this.toolOwners.get(toolCallId)) || this.activeTurn;
+				owner?.callbacks?.onToolEnd?.(
 					displayName,
 					update.rawOutput ?? elicitationOutcome ?? { status: update.status },
 					toolCallId || undefined,

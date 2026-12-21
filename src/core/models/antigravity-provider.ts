@@ -157,6 +157,11 @@ export class AntigravityProvider {
 		this.client.cancel();
 	}
 
+	/** Whether a turn started now joins the running one (see steer.ts). */
+	canSteer(): boolean {
+		return this.client.canSteer();
+	}
+
 	async runTurn(
 		prompt: string,
 		media?: MediaInput[],

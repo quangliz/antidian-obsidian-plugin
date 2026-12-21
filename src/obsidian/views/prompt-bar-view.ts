@@ -3,6 +3,7 @@ import {
 	App,
 	Menu,
 	Notice,
+	Platform,
 	TAbstractFile,
 	TFile,
 	arrayBufferToBase64,
@@ -59,11 +60,18 @@ export interface SelectionSnippet {
 	endLine?: number;
 }
 
+/** How the steer shortcut reads on this platform. */
+function modEnterLabel(): string {
+	return Platform.isMacOS ? '⌘↵' : 'Ctrl+Enter';
+}
+
 export interface PromptBarCallbacks {
 	/** `chips` are ranges of `text` inserted from autocomplete (@note, @source, /command). */
 	onSend: (text: string, media: MediaInput[], chips: PromptChip[]) => void | Promise<void>;
 	/** A message submitted while a turn is running; it is sent when the turn ends. */
 	onQueue?: (item: QueuedTurnPayload) => void;
+	/** Sends the queued message into the running turn now (steering). */
+	onSteerQueued?: () => void;
 	/** Moves the queued message back into the composer. */
 	onWithdrawQueued?: () => void;
 	onClearQueued?: () => void;
@@ -391,7 +399,7 @@ export class PromptBarView {
 			cls: 'antidian-queue-badge',
 			text: 'Queued',
 		});
-		setTooltip(badge, 'Sends when the current response finishes');
+		setTooltip(badge, 'Sends when the current response finishes, or now with Send now');
 
 		const parts: string[] = [];
 		const preview = item.rawDraft.replace(/\s+/g, ' ').trim();
@@ -410,6 +418,18 @@ export class PromptBarView {
 		});
 
 		const actions = this.queueStripEl.createDiv({ cls: 'antidian-queue-actions' });
+		if (this.callbacks.onSteerQueued) {
+			const steerBtn = actions.createEl('button', {
+				cls: 'antidian-queue-btn antidian-queue-steer',
+				attr: { type: 'button', 'aria-label': 'Send now' },
+			});
+			setIcon(steerBtn, 'corner-down-right');
+			setTooltip(steerBtn, `Send now (${modEnterLabel()}): the agent reads it at its next step, without stopping`);
+			steerBtn.onclick = (e) => {
+				e.stopPropagation();
+				this.callbacks.onSteerQueued?.();
+			};
+		}
 		const editBtn = actions.createEl('button', {
 			cls: 'antidian-queue-btn',
 			attr: { type: 'button', 'aria-label': 'Edit queued message' },
@@ -950,8 +970,10 @@ export class PromptBarView {
 			attr: { type: 'button', 'aria-label': 'Queue message' },
 		});
 		setIcon(this.queueBtnEl, 'list-plus');
-		setTooltip(this.queueBtnEl, 'Queue message (Enter): sends when the response finishes');
-		this.queueBtnEl.onclick = () => this.triggerQueue();
+		setTooltip(this.queueBtnEl, `Queue message (Enter): sends when the response finishes. ${modEnterLabel()} sends it now`);
+		this.queueBtnEl.onclick = () => {
+			this.triggerQueue();
+		};
 
 		// Circular Send / Stop button
 		this.sendBtnEl = rightControls.createEl('button', {
@@ -1091,11 +1113,7 @@ export class PromptBarView {
 
 			if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 				e.preventDefault();
-				if (this.isSending) {
-					this.triggerQueue();
-				} else {
-					void this.triggerSend();
-				}
+				this.submitFromKeyboard((e.metaKey || e.ctrlKey) && !e.altKey);
 			}
 		});
 
@@ -1294,10 +1312,36 @@ export class PromptBarView {
 		return true;
 	}
 
-	private triggerQueue(): void {
-		if (!this.isSending) return;
+	/**
+	 * Enter sends, or queues while a response runs. With `steer` (Mod+Enter),
+	 * a queued message is sent into the running response instead.
+	 */
+	private submitFromKeyboard(steer: boolean): void {
+		if (!this.isSending) {
+			void this.triggerSend();
+			return;
+		}
+		if (steer && !this.canSend()) this.callbacks.onSteerQueued?.();
+		else if (this.triggerQueue() && steer) this.callbacks.onSteerQueued?.();
+	}
+
+	/**
+	 * Mod+Enter as the view's key scope receives it (Obsidian claims the key
+	 * before the textarea sees it). Returns whether it was for the prompt bar.
+	 */
+	public handleModEnter(evt: KeyboardEvent): boolean {
+		if (evt.target !== this.inputEl || evt.isComposing || this.menuContainerEl) return false;
+		this.submitFromKeyboard(true);
+		return true;
+	}
+
+	/** Queues the composer's message; returns whether one was queued. */
+	private triggerQueue(): boolean {
+		if (!this.isSending) return false;
 		const payload = this.takeComposerPayload();
-		if (payload && !this.routeLocalCommand(payload)) this.callbacks.onQueue?.(payload);
+		if (!payload || this.routeLocalCommand(payload)) return false;
+		this.callbacks.onQueue?.(payload);
+		return true;
 	}
 
 	/** Reads the composer into a message and clears it; null when there is nothing to send. */

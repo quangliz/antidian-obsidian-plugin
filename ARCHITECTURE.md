@@ -26,7 +26,7 @@ Antidian enforces a strict one-way dependency boundary (`src/main.ts` → `src/o
 
 - `src/core/` — Pure harness runtime with **no Obsidian SDK imports**:
   - `agent/` — Agent orchestration loop and default system prompt.
-  - `context/` — `ContextCompiler` (deduplicated active note outline/selection and selected Canvas cards, Plan Mode notice, forked context handling); `PromptHistoryNavigator` for ↑/↓ recall in the composer; `TurnQueueManager`, the single-slot queue for messages sent while a turn runs).
+  - `context/` — `ContextCompiler` (deduplicated active note outline/selection and selected Canvas cards, Plan Mode notice, forked context handling); `PromptHistoryNavigator` for ↑/↓ recall in the composer; `TurnQueueManager`, the single-slot queue for messages sent while a turn runs; **Send now** steers it into the running turn, see Steering below).
   - `link-graph.ts` — Pure vault link graph traversal, backlink context extraction, 2-hop neighborhood BFS, vault topology views (`unresolved`, `orphans`, `hubs`), and opt-in unlinked mention matching.
   - `search.ts` — `rankSearchResults`: one `search_notes` result per file (its best match, scored up for further matches, `matches` count), at most 50.
   - `vault-overview.ts` — Pure zero-disk-I/O vault taxonomy rollup (depth-capped folder direct/recursive counts, normalized nested tag frequencies, and frontmatter property types with privacy-safe repeated-only sample values).
@@ -147,6 +147,14 @@ During ACP `initialize`, `AntigravityAcpClient` advertises `clientCapabilities.e
 - `src/core/models/elicitation.ts` parses `requestedSchema` into typed fields, pairing `<key>` + `<key>_other` into single-select or multi-select questions with an integrated write-in `"Other"` option and `(Recommended)` badge extraction (while also supporting generic text, number, and boolean fields).
 - `ElicitationCardView` renders the interactive card docked above the prompt bar with numbered shortcuts (`1`–`9`), keyboard navigation (`←`/`→`, `↑`/`↓`, `Enter`), stepper tabs for multi-question polls, and **Skip** / **Submit** actions.
 - Responses are returned over ACP (`accept` with encoded `content`, `decline`, or `cancel` on turn abort/session switch), and the Q&A summary is recorded on the `ask_question` step in `ThinkingStateView` and reconstructed on session replay.
+
+## Steering
+
+`agy acp` takes a `session/prompt` sent while another runs on the same session into the running turn: it ends the running prompt with `end_turn` at once, gives every later update and permission request to the new one, and the model reads the new message at its next step (a step already under way, such as a tool call it has emitted, still finishes). No capability advertises this; `src/core/models/steer.ts` documents it. On reload, `session/load` replays the steer as a user message of its own, so live and replayed conversations show the same turns.
+
+- **Client**: `AntigravityAcpClient` keeps each request's state in a `PromptTurn` (callbacks, answer chunks, refused tools, RPC id). A prompt sent while one runs becomes the active turn without `ensureSession`/`applyModelConfig` (no model change mid-turn), and the replaced prompt returns `stopReason: 'steered'` with its partial answer. Tool calls end in the turn they started in (`toolOwners`); likewise `McpToolServer` captures each vault call's `onToolEnd` at its start, and `clearTurnContext(ctx)` only clears the context it is given, so the steered turn's cleanup leaves the new one's.
+- **When it cannot**: `agy` refuses a prompt while the running one waits on the user (a permission or `ask_question`). `canSteer()` is false then (`openAgentQuestions` counts agy's unanswered requests) and while the session is starting or the turn is cancelled; a prompt sent anyway waits for the running one to end, and one `agy` refuses (`isSteerRefusal`) is sent again once that turn is over. Stop cancels the whole turn through the session.
+- **UI**: **Send now** on the queued message, or `Mod+Enter` while a turn runs, calls `handleSend(..., { steer: true })`. It keeps `turnToken`, so the steered turn still renders its end (*Redirected by your next message*), and takes `turnSeq`, so only the newest turn resets the running state and sends the queue. Obsidian binds `Mod+Enter` app-wide (open link in new tab) before the textarea's own handler runs, so the view registers it on its own `Scope` and passes it to `PromptBarView.handleModEnter` when the prompt bar has focus. Each turn appends its messages to `history` when it ends and records its `historyStartIndex` then.
 
 ## Live Step Checklist & Progress Tracking
 

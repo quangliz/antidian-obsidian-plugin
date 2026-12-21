@@ -7,7 +7,7 @@ import type { PlanStep } from '../types/plan';
 import { builtinResultText, type SentToolResult } from '../sessions/sent-to-model';
 import { parseFocusText } from '../models/plan';
 import { blockedToolsReply, isVaultMcpServer } from '../models/tool-permissions';
-import { type HarnessPermissionMode, type Tool, ToolRegistry } from '../tools';
+import { type HarnessPermissionMode, type Tool, type ToolContext, ToolRegistry } from '../tools';
 import type { ApprovalHandler, ChangeStagingManager, MutationGate } from '../transactions';
 import {
 	COMPACTED_REPLY,
@@ -70,6 +70,8 @@ export interface AgentTurnOptions {
 export interface AgentRunResult {
 	answer: string;
 	cancelled?: boolean;
+	/** A newer message was sent into this turn, which carries it on (see `canSteer`). */
+	steered?: boolean;
 	/** Tool calls refused this turn: agy ends the turn on a refusal. */
 	blockedTools?: BlockedTool[];
 	updatedHistory: Message[];
@@ -171,6 +173,15 @@ export class Agent {
 	cancel(): void {
 		this.activeTurnController?.abort();
 		this.provider.cancel();
+	}
+
+	/**
+	 * Whether a `run` started now joins the running turn instead of waiting for
+	 * it: the model reads the new message at its next step. Not while the turn
+	 * waits on the user (a permission or question).
+	 */
+	canSteer(): boolean {
+		return this.provider.canSteer();
 	}
 
 	async resetSession(): Promise<void> {
@@ -300,34 +311,35 @@ export class Agent {
 		/** Arguments of agy's built-in tool calls by id, for the context inspector. */
 		const builtinArgs = new Map<string, Record<string, unknown>>();
 		const mcpServer = this.provider.getMcpToolServer();
-		mcpServer?.setTurnContext(
-			{
-				context,
-				permissionMode,
-				signal: turnController.signal,
-				recordContext: (ref: ContextReference) => {
-					rawContextUsed.push(ref);
-				},
-				recordReadMtime: (path: string, mtime: number) => {
-					readMtimes.set(path, mtime);
-				},
-				getReadMtime: (path: string) => readMtimes.get(path),
-				reviewMutation:
-					this.mutationGate && permissionMode !== 'plan'
-						? (call) =>
-								this.mutationGate!.review(call, {
-									mode: permissionMode === 'auto' ? 'auto' : 'ask',
-									requestApproval,
-									confirmRisky: turnOptions.confirmRiskyInAuto !== false,
-									recordReadMtime: (path, mtime) => readMtimes.set(path, mtime),
-									getReadMtime: (path) => readMtimes.get(path),
-									// The tool already returned a pending result; update its row.
-									onDecided: (callId, toolOutput) =>
-										onStep?.({ type: 'tool_end', toolName: call.toolName, toolOutput, callId }),
-								})
-						: undefined,
-				takeReviewNotes: () => this.mutationGate?.takeReviewNotes(),
+		const toolContext: ToolContext = {
+			context,
+			permissionMode,
+			signal: turnController.signal,
+			recordContext: (ref: ContextReference) => {
+				rawContextUsed.push(ref);
 			},
+			recordReadMtime: (path: string, mtime: number) => {
+				readMtimes.set(path, mtime);
+			},
+			getReadMtime: (path: string) => readMtimes.get(path),
+			reviewMutation:
+				this.mutationGate && permissionMode !== 'plan'
+					? (call) =>
+							this.mutationGate!.review(call, {
+								mode: permissionMode === 'auto' ? 'auto' : 'ask',
+								requestApproval,
+								confirmRisky: turnOptions.confirmRiskyInAuto !== false,
+								recordReadMtime: (path, mtime) => readMtimes.set(path, mtime),
+								getReadMtime: (path) => readMtimes.get(path),
+								// The tool already returned a pending result; update its row.
+								onDecided: (callId, toolOutput) =>
+									onStep?.({ type: 'tool_end', toolName: call.toolName, toolOutput, callId }),
+							})
+					: undefined,
+			takeReviewNotes: () => this.mutationGate?.takeReviewNotes(),
+		};
+		mcpServer?.setTurnContext(
+			toolContext,
 			{
 				onToolStart: ({ callId, toolName, toolArgs }) => {
 					if (toolName === 'update_focus') {
@@ -449,6 +461,20 @@ export class Agent {
 				};
 			}
 
+			if (result.stopReason === 'steered') {
+				// The turn goes on under the newer message; this one ends where it was.
+				onStep?.({ type: 'answer', text: result.answer, contextUsed, changeSet: finalChangeSet });
+				if (result.answer) currentMessages.push({ role: 'assistant', text: result.answer });
+				return {
+					answer: result.answer,
+					steered: true,
+					updatedHistory: currentMessages,
+					contextUsed,
+					changeSet: finalChangeSet,
+					usage,
+				};
+			}
+
 			onStep?.({
 				type: 'answer',
 				text: result.answer,
@@ -492,7 +518,7 @@ export class Agent {
 				this.activeTurnController = null;
 			}
 			signal?.removeEventListener('abort', onExternalAbort);
-			mcpServer?.clearTurnContext();
+			mcpServer?.clearTurnContext(toolContext);
 		}
 	}
 

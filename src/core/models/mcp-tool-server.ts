@@ -67,7 +67,12 @@ export class McpToolServer {
 		return this.activeTurnContext?.permissionMode === 'plan';
 	}
 
-	clearTurnContext(): void {
+	/**
+	 * Clears the turn's context. Given `ctx`, only while it is still the current
+	 * one: a steered turn ends after the turn that joined it has set its own.
+	 */
+	clearTurnContext(ctx?: ToolContext): void {
+		if (ctx && this.activeTurnContext !== ctx) return;
 		this.activeTurnContext = undefined;
 		this.onToolStart = undefined;
 		this.onToolEnd = undefined;
@@ -261,6 +266,8 @@ export class McpToolServer {
 			}
 
 			const callId = `mcp-${++callCounter}`;
+			// The call ends in the turn it started in, even if another turn starts meanwhile.
+			const onToolEnd = this.onToolEnd;
 			this.onToolStart?.({ callId, toolName: name, toolArgs: args });
 
 			if (
@@ -273,7 +280,7 @@ export class McpToolServer {
 					message: `Plan Mode (read-only) is active: "${name}" was not staged. Present your proposed changes to the user in markdown instead.`,
 				};
 				const blockedText = JSON.stringify(blockedOutput);
-				this.onToolEnd?.({
+				onToolEnd?.({
 					callId,
 					toolName: name,
 					toolArgs: args,
@@ -327,7 +334,7 @@ export class McpToolServer {
 				if (reviewNotes) extraBlocks.push({ type: 'text', text: reviewNotes });
 				const text =
 					typeof output === 'string' ? output : JSON.stringify(withoutPrivateFields(output));
-				this.onToolEnd?.({
+				onToolEnd?.({
 					callId,
 					toolName: name,
 					toolArgs: args,
@@ -342,7 +349,7 @@ export class McpToolServer {
 				const errOutput = {
 					error: err instanceof Error ? err.message : String(err),
 				};
-				this.onToolEnd?.({
+				onToolEnd?.({
 					callId,
 					toolName: name,
 					toolArgs: args,
