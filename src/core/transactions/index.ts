@@ -9,6 +9,7 @@ export * from './gate';
 export * from './risk';
 export * from './history';
 export * from './pending-review';
+export * from './rewind';
 
 export class ChangeStagingManager {
 	private changeSets: Map<string, ChangeSet> = new Map();

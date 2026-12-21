@@ -1579,6 +1579,27 @@ export class ThinkingStateView {
 		);
 	}
 
+	/** IDs of this turn's applied edits that can be undone, in order. */
+	public appliedChangeSetIds(): string[] {
+		if (!this.undoChange) return [];
+		return this.steps
+			.map((s) => (s.approval?.state === 'applied' ? s.approval.appliedChangeSetId : undefined))
+			.filter((id): id is string => Boolean(id));
+	}
+
+	/** Shows these edits as undone (they were undone elsewhere). */
+	public markUndone(changeSetIds: ReadonlySet<string>): void {
+		let changed = false;
+		for (const step of this.steps) {
+			const id = step.approval?.state === 'applied' ? step.approval.appliedChangeSetId : undefined;
+			if (id && changeSetIds.has(id)) {
+				step.approval = { state: 'undone' };
+				changed = true;
+			}
+		}
+		if (changed) this.renderSteps();
+	}
+
 	/** Undoes every applied edit from this turn in reverse (LIFO) order. */
 	public async undoAllApplied(): Promise<number> {
 		if (!this.undoChange) return 0;

@@ -158,6 +158,8 @@ export interface AcpPromptResult {
 	usage?: TokenUsage;
 	/** Tool calls refused this turn (agy ends the turn on a refusal); absent when the user stopped it. */
 	blockedTools?: BlockedTool[];
+	/** agy's id of the turn's last message (`step-N`): `forkCurrentSession` can branch after it. */
+	messageId?: string;
 }
 
 export interface AntigravityAcpOptions {
@@ -516,8 +518,20 @@ interface PromptTurn {
 	rpcId: number | null;
 	/** A newer prompt was sent into its turn (see steer.ts). */
 	steered: boolean;
+	/** agy's id of the last message or thought it streamed (`step-N`). */
+	messageId?: string;
 	/** Resolves once the request is over. */
 	done: { promise: Promise<void>; resolve: () => void };
+}
+
+/** `session/fork` metadata that branches after the turn holding `messageId`. */
+export function forkAfterMeta(base: unknown, messageId: string): Record<string, unknown> {
+	const meta = base && typeof base === 'object' && !Array.isArray(base) ? { ...(base as Record<string, unknown>) } : {};
+	return { ...meta, jetbrains: { air: { fork: { messageId } } } };
+}
+
+function messageIdOf(turn: PromptTurn): { messageId?: string } {
+	return turn.messageId ? { messageId: turn.messageId } : {};
 }
 
 /** The `session/prompt` content: Obsidian context, the text, then images. */
@@ -1174,8 +1188,11 @@ export class AntigravityAcpClient {
 	 * which keeps the whole history without replaying it, and continues there.
 	 * Returns false when there is no idle session to fork or the CLI cannot
 	 * fork; the caller then starts a seeded session instead.
+	 *
+	 * With `afterMessageId` (a turn's `messageId`), the fork keeps the history
+	 * up to and including that turn only (agy's `_meta.jetbrains.air.fork`).
 	 */
-	async forkCurrentSession(): Promise<boolean> {
+	async forkCurrentSession(options: { afterMessageId?: string } = {}): Promise<boolean> {
 		const parentId = this.sessionId;
 		if (!parentId || !this.canFork || this.promptInFlight || !this.proc || this.proc.killed) {
 			return false;
@@ -1186,6 +1203,9 @@ export class AntigravityAcpClient {
 		try {
 			res = (await this.sendRequest('session/fork', {
 				...params,
+				...(options.afterMessageId
+					? { _meta: forkAfterMeta(params._meta, options.afterMessageId) }
+					: {}),
 				sessionId: parentId,
 			})) as Partial<AcpSessionNewResult> | null;
 		} catch {
@@ -1359,7 +1379,7 @@ export class AntigravityAcpClient {
 			const stoppedByUser = this.turnCancelled || signal?.aborted === true;
 			if (turn.steered && !stoppedByUser && result?.stopReason !== 'cancelled') {
 				// The newer prompt carries the turn on; this one ends where it was.
-				return { answer: partial, stopReason: 'steered', usage };
+				return { answer: partial, stopReason: 'steered', usage, ...messageIdOf(turn) };
 			}
 			// agy ends the turn when a tool is refused, possibly as `cancelled`:
 			// that is not the user's Stop, and the UI says what was refused.
@@ -1389,12 +1409,14 @@ export class AntigravityAcpClient {
 						: result?.stopReason,
 				usage,
 				...(blockedTools ? { blockedTools } : {}),
+				...messageIdOf(turn),
 			};
 		} catch (err) {
 			if (this.turnCancelled || signal?.aborted) {
 				return {
 					answer: turn.answerChunks.join('').trim(),
 					stopReason: 'cancelled',
+					...messageIdOf(turn),
 				};
 			}
 			throw err;
@@ -2185,6 +2207,7 @@ export class AntigravityAcpClient {
 					entries?: unknown;
 					availableCommands?: unknown;
 					configOptions?: unknown;
+					messageId?: unknown;
 			  }
 			| undefined;
 
@@ -2241,6 +2264,16 @@ export class AntigravityAcpClient {
 				this.activeTurn?.callbacks?.onPlanUpdate?.(steps);
 			}
 			return;
+		}
+
+		if (
+			(update.sessionUpdate === 'agent_thought_chunk' ||
+				update.sessionUpdate === 'agent_message_chunk') &&
+			typeof update.messageId === 'string' &&
+			update.messageId &&
+			this.activeTurn
+		) {
+			this.activeTurn.messageId = update.messageId;
 		}
 
 		if (update.sessionUpdate === 'agent_thought_chunk') {
@@ -2526,10 +2559,18 @@ export function applyReplayUpdate(
 		rawOutput?: unknown;
 		status?: string;
 		entries?: unknown;
+		messageId?: unknown;
 	},
 ): void {
 	const kind = update.sessionUpdate;
 	const text = update.content?.text;
+	if (
+		(kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') &&
+		typeof update.messageId === 'string' &&
+		update.messageId
+	) {
+		currentAgentMessage(buffer).messageId = update.messageId;
+	}
 	if (kind === 'user_message_chunk' && typeof text === 'string') {
 		// `/compact` has no reply to separate it from the next prompt. Text typed
 		// after the command arrives as a chunk that starts with a space.

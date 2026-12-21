@@ -115,3 +115,47 @@ export function pruneDeletedSessions(deleted: string[] | undefined, stillStored:
 	const kept = (deleted ?? []).filter((id) => stillStored(id));
 	return kept.length > 0 ? kept : undefined;
 }
+
+/**
+ * The index after a rewind replaced conversation `oldId` with `newId`, a fork
+ * of it that ends earlier: the new one takes the old one's title, pin, fork
+ * record and side threads, and the old one is hidden. `keepOldData` is true
+ * when a fork seeded from the old one still reads its turns from it, so its
+ * `agy` data must stay on disk.
+ */
+export function rewindConversationIndex(
+	index: ConversationIndex,
+	oldId: string,
+	newId: string,
+	title?: string,
+): { index: ConversationIndex; keepOldData: boolean } {
+	const out: ConversationIndex = { ...index };
+
+	const titles = { ...index.sessionTitles };
+	delete titles[oldId];
+	if (title?.trim()) titles[newId] = title.trim();
+	out.sessionTitles = Object.keys(titles).length > 0 ? titles : undefined;
+
+	if (index.pinnedSessions?.includes(oldId)) {
+		out.pinnedSessions = index.pinnedSessions.map((id) => (id === oldId ? newId : id));
+	}
+
+	const forks = { ...index.sessionForks };
+	const ownFork = forks[oldId];
+	delete forks[oldId];
+	if (ownFork) forks[newId] = ownFork;
+	out.sessionForks = Object.keys(forks).length > 0 ? forks : undefined;
+	const keepOldData = Object.values(forks).some((f) => f.parentId === oldId && !f.native);
+
+	if (index.sideThreads?.[oldId]) {
+		const sides = { ...index.sideThreads, [newId]: index.sideThreads[oldId] };
+		delete sides[oldId];
+		out.sideThreads = sides;
+	}
+
+	out.deletedSessions = [...new Set([...(index.deletedSessions ?? []), oldId])];
+	for (const key of CONVERSATION_INDEX_KEYS) {
+		if (out[key] === undefined) delete out[key];
+	}
+	return { index: out, keepOldData };
+}

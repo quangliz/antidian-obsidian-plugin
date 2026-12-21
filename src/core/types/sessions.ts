@@ -44,6 +44,8 @@ export interface ReplayedMessage {
 	events?: ReplayedAgentEvent[];
 	/** Agent turns only, from Antidian's own trace when one was saved. */
 	durationMs?: number;
+	/** Agent turns only: agy's id of its last message (`step-N`), to fork after this turn. */
+	messageId?: string;
 	usage?: TurnUsage;
 	/** Agent turns only: the turn's model and tool calls from agy's transcript, for its trace. */
 	timeline?: TranscriptTimeline;

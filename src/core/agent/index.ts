@@ -72,6 +72,8 @@ export interface AgentRunResult {
 	cancelled?: boolean;
 	/** A newer message was sent into this turn, which carries it on (see `canSteer`). */
 	steered?: boolean;
+	/** agy's id of the turn's last message: `forkSession` can branch after this turn. */
+	messageId?: string;
 	/** Tool calls refused this turn: agy ends the turn on a refusal. */
 	blockedTools?: BlockedTool[];
 	updatedHistory: Message[];
@@ -194,17 +196,29 @@ export class Agent {
 
 	/**
 	 * Continues in a new session that keeps `turns` from the parent conversation.
-	 * With `whole` (the turns are the entire open conversation), the CLI forks
-	 * the session itself, keeping its full history; otherwise, or when it cannot,
-	 * a fresh session is seeded with the turns' text. Returns whether the CLI
-	 * forked it.
+	 * The CLI forks the session itself, keeping the turns' full history (tool
+	 * results included), when `whole` (the turns are the entire open
+	 * conversation) or `afterMessageId` (the last kept turn's `messageId`) says
+	 * where; otherwise, or when it cannot, a fresh session is seeded with the
+	 * turns' text. Returns whether the CLI forked it.
 	 */
-	async forkSession(turns: ForkedTurn[], options: { whole?: boolean } = {}): Promise<boolean> {
+	async forkSession(
+		turns: ForkedTurn[],
+		options: { whole?: boolean; afterMessageId?: string } = {},
+	): Promise<boolean> {
 		this.cancel();
 		this.mutationGate?.forgetDecisions();
 		this.readMtimes.clear();
 		// The fork has the same history, so what the compiler already sent still holds.
 		if (options.whole && (await this.provider.forkCurrentSession())) return true;
+		if (
+			options.afterMessageId &&
+			(await this.provider.forkCurrentSession({ afterMessageId: options.afterMessageId }))
+		) {
+			// Context the dropped turns sent is gone from the history: send it again.
+			this.contextCompiler.reset();
+			return true;
+		}
 		await this.provider.resetSession();
 		this.contextCompiler.seedForkedHistory(turns);
 		return false;
@@ -458,6 +472,7 @@ export class Agent {
 					contextUsed,
 					changeSet: finalChangeSet,
 					usage,
+					...(result.messageId ? { messageId: result.messageId } : {}),
 				};
 			}
 
@@ -472,6 +487,7 @@ export class Agent {
 					contextUsed,
 					changeSet: finalChangeSet,
 					usage,
+					...(result.messageId ? { messageId: result.messageId } : {}),
 				};
 			}
 
@@ -495,6 +511,7 @@ export class Agent {
 				changeSet: finalChangeSet,
 				usage,
 				...(result.blockedTools ? { blockedTools: result.blockedTools } : {}),
+				...(result.messageId ? { messageId: result.messageId } : {}),
 			};
 		} catch (err) {
 			if (turnController.signal.aborted) {

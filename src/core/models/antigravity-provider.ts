@@ -128,9 +128,12 @@ export class AntigravityProvider {
 		return this.client.resetSession();
 	}
 
-	/** Continues in a fork of the open conversation; false when the CLI cannot fork it. */
-	async forkCurrentSession(): Promise<boolean> {
-		return this.client.forkCurrentSession();
+	/**
+	 * Continues in a fork of the open conversation, the whole of it or up to the
+	 * turn of `afterMessageId`; false when the CLI cannot fork it.
+	 */
+	async forkCurrentSession(options: { afterMessageId?: string } = {}): Promise<boolean> {
+		return this.client.forkCurrentSession(options);
 	}
 
 	async listSessions(): Promise<AcpSessionSummary[]> {
