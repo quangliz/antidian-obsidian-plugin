@@ -132,7 +132,7 @@ description: Summarize this week's daily notes into a weekly review.
 Read the daily notes from the last 7 days, then write a review with three sections: Done, Open, and Next.
 ```
 
-开始一个新对话后，这个技能会出现在 `/` 菜单中，并以 `Antidian: Run /weekly-review` 的形式出现在命令面板里。放在 `~/.agents/skills/` 中的技能在所有仓库中都可用。
+这个技能会立即出现在 `/` 菜单中，并以 `Antidian: Run /weekly-review` 的形式出现在命令面板里，在已经打开的对话中也能直接运行。在设置之外添加、编辑或删除的技能，会在你下次输入 `/` 时更新。放在 `~/.agents/skills/` 中的技能在所有仓库中都可用；它们会出现在新对话中。
 
 你也可以在 **Settings → Antidian → Skills** 中管理仓库里的技能：新建技能，修改名称、描述和说明，或删除技能。重命名会移动整个文件夹，frontmatter 中的其他字段会保留，删除的技能会移到回收站。`SKILL.md` 有问题的技能会显示错误原因，能修复时还会提供 **Repair** 按钮。
 

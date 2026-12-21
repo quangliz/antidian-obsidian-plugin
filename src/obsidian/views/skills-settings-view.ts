@@ -11,7 +11,7 @@ import { ObsidianSkillStorageAdapter } from '../adapters/skill-storage';
 import { confirmAction } from './confirm-action';
 
 /** Said after every change, as the MCP server rows do: skills load when a conversation starts. */
-const APPLY_HINT = 'Start a new conversation to apply.';
+const APPLY_HINT = 'Type / in the prompt to run it.';
 
 interface SkillModalOptions {
 	heading: string;
@@ -136,6 +136,8 @@ export class VaultSkillSettings {
 		private readonly app: App,
 		/** Re-renders the settings tab. */
 		private readonly onChanged: () => void,
+		/** Tells the prompt bars, so a changed skill can be run at once. */
+		private readonly onSkillsChanged: () => void = () => {},
 	) {
 		this.store = new VaultSkillStore(new ObsidianSkillStorageAdapter(app));
 	}
@@ -155,6 +157,7 @@ export class VaultSkillSettings {
 			.finally(() => {
 				this.loading = null;
 				this.onChanged();
+				this.onSkillsChanged();
 			});
 		return this.loading;
 	}
@@ -164,7 +167,7 @@ export class VaultSkillSettings {
 		const rows: SkillSettingRow[] = [
 			{
 				name: 'Vault skills',
-				desc: `Folders in ${AGENT_SKILLS_ROOT}/ with a SKILL.md file. Type / in the prompt to run one. Changes apply to new conversations.`,
+				desc: `Folders in ${AGENT_SKILLS_ROOT}/ with a SKILL.md file. Type / in the prompt to run one. Changes apply at once, in open conversations too.`,
 				render: (setting) => this.renderHeader(setting),
 			},
 		];
@@ -296,7 +299,7 @@ export class VaultSkillSettings {
 			if (!confirmed) return;
 			try {
 				await this.store.trash(folderName, revision);
-				new Notice(`Moved ${directoryPath}/ to the trash. ${APPLY_HINT}`);
+				new Notice(`Moved ${directoryPath}/ to the trash.`);
 			} catch (err) {
 				new Notice(err instanceof Error ? err.message : String(err));
 			}
