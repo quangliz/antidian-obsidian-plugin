@@ -4,9 +4,9 @@ import { VAULT_TOOL_ENTRIES, VAULT_TOOL_GUIDE } from '../src/core/tools/guide.ts
 import { createVaultToolRegistry } from '../src/core/tools/vault-registry.ts';
 import { DEFAULT_AGENT_SYSTEM_PROMPT } from '../src/core/agent/index.ts';
 
-// The factories only use their dependencies when a tool runs.
+// The factories only use their dependencies when a tool runs. Pass every one, optional too, so no tool goes unchecked.
 const unused = new Proxy({}, { get: () => () => undefined });
-const tools = createVaultToolRegistry({ vault: unused, templates: unused, staging: unused, overlay: unused }).getAll();
+const tools = createVaultToolRegistry({ vault: unused, templates: unused, staging: unused, overlay: unused, conversations: unused }).getAll();
 
 /** `name(a, b?)` -> { name, args: [{ name, optional }] } */
 function parseForm(form) {

@@ -39,6 +39,10 @@ export const VAULT_TOOL_ENTRIES: ToolGuideEntry[] = [
 	{ forms: ['edit_note(path, content)'], use: 'rewrite a whole file, only when smaller edits won\'t do' },
 	{ forms: ['move_note(path, newPath)'], use: 'rename or move; links update (never copy and delete)' },
 	{ forms: ['delete_note(path)'], use: 'to the trash, only when the user asks' },
+	{
+		forms: ['read_conversation(conversationId, beforeTurn?)'],
+		use: 'an earlier conversation the user mentioned, latest turns first; for older ones pass the result\'s `fromTurn` as `beforeTurn`',
+	},
 ];
 
 export const VAULT_TOOL_GUIDE = VAULT_TOOL_ENTRIES.map(
