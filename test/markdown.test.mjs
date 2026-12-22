@@ -238,3 +238,13 @@ test('applyFrontmatterUpdate creates, updates, and removes YAML keys cleanly', (
 	assert.equal(parsed?.tags, undefined);
 	assert.match(updated, /Body text/);
 });
+
+test('applyFrontmatterUpdate keeps the body of a note that has frontmatter unchanged', () => {
+	const tight = '---\nstatus: paused\ndue: 2026-01-01\n---\n# Vega\nBody\n';
+	assert.equal(
+		applyFrontmatterUpdate(tight, { status: 'active' }),
+		'---\nstatus: active\ndue: 2026-01-01\n---\n# Vega\nBody\n',
+	);
+	const spaced = '---\nstatus: paused\n---\n\n# Vega\n';
+	assert.equal(applyFrontmatterUpdate(spaced, { status: 'active' }), '---\nstatus: active\n---\n\n# Vega\n');
+});

@@ -107,7 +107,6 @@ export class MutationGate {
 		const path = existing ?? this.deps.vault.normalizePath(operation.path);
 		if (this.awaiting.has(path)) {
 			return {
-				staged: false,
 				applied: false,
 				error: `"${path}" has an earlier change waiting for the user's decision; this change was discarded. Don't edit this file again until that change is decided.`,
 			};
@@ -122,7 +121,6 @@ export class MutationGate {
 			// silently replace whatever the user wrote since the model last saw it.
 			if (operation.type === 'edit' && operation.baseMtime === undefined && existing) {
 				return {
-					staged: false,
 					applied: false,
 					error: `Read "${path}" with read_note before replacing it with edit_note: it may have changed since you last saw it. Prefer replace_block or patch_note for partial edits.`,
 				};
@@ -139,7 +137,6 @@ export class MutationGate {
 		const validation = await this.deps.validator.validate(single);
 		if (!validation.valid) {
 			return {
-				staged: false,
 				applied: false,
 				error: `Change is invalid and was discarded: ${formatErrors(validation.errors)}`,
 			};
@@ -147,7 +144,7 @@ export class MutationGate {
 
 		const diff = (await this.deps.diffGenerator.generate(single)).files[0];
 		if (!diff) {
-			return { staged: false, applied: false, error: 'Could not compute a diff for this change.' };
+			return { applied: false, error: 'Could not compute a diff for this change.' };
 		}
 
 		let risk: ChangeRisk | undefined;
@@ -166,10 +163,7 @@ export class MutationGate {
 			opts.onDecided?.(call.callId, output),
 		);
 		return {
-			staged: true,
-			applied: false,
 			pendingApproval: true,
-			changeId: single.id,
 			_diff: diff,
 			...(risk ? { needsConfirmation: risk.summary } : {}),
 			message: risk
@@ -224,7 +218,6 @@ export class MutationGate {
 			if (decision === 'reject') {
 				record('rejected');
 				return {
-					staged: false,
 					applied: false,
 					rejectedByUser: true,
 					_diff: diff,
@@ -238,7 +231,7 @@ export class MutationGate {
 			if (!validation.valid) {
 				const detail = `the note changed before it was approved: ${formatErrors(validation.errors)}`;
 				record('failed', detail);
-				return { staged: false, applied: false, _diff: diff, error: `Approved but not applied: ${detail}` };
+				return { applied: false, _diff: diff, error: `Approved but not applied: ${detail}` };
 			}
 
 			const output = await this.apply(single, diff, opts, true);
@@ -267,7 +260,6 @@ export class MutationGate {
 			);
 		} catch (err) {
 			return {
-				staged: false,
 				applied: false,
 				_diff: diff,
 				error: `Approved but failed to apply: ${err instanceof Error ? err.message : String(err)}`,
@@ -280,14 +272,12 @@ export class MutationGate {
 		if (after?.mtime !== undefined) opts.recordReadMtime?.(after.path, after.mtime);
 
 		return {
-			staged: false,
 			applied: true,
 			appliedChangeSetId: single.id,
 			autoApproved: !approvedByUser,
 			_diff: diff,
-			message: approvedByUser
-				? 'The user approved this change and it has been applied to the vault.'
-				: 'Change applied automatically (auto mode).',
+			// `applied: true` says it all to the model; the user's approval is reported in a review note.
+			...(approvedByUser ? { message: 'The user approved this change and it has been applied to the vault.' } : {}),
 		};
 	}
 }
