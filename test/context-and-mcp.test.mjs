@@ -405,3 +405,38 @@ test('Agent keeps read times across turns of a session, so a later edit is still
 	await agent.run('new conversation');
 	assert.equal(turns[2].getReadMtime('Note.md'), undefined);
 });
+
+test('Agent forgets review decisions at once on reset, and a run sent meanwhile waits for the new session', async () => {
+	let finishReset;
+	const order = [];
+	const fakeProvider = {
+		getMcpToolServer: () => ({ setTurnContext() {}, clearTurnContext() {} }),
+		cancel() {},
+		resetSession() {
+			order.push('reset started');
+			return new Promise((resolve) => {
+				finishReset = () => {
+					order.push('reset done');
+					resolve();
+				};
+			});
+		},
+		async runTurn() {
+			order.push('turn');
+			return { answer: 'ok', stopReason: 'end_turn' };
+		},
+	};
+	let forgotten = 0;
+	const gate = { forgetDecisions: () => forgotten++, takeReviewNotes: () => '' };
+	const agent = new Agent({ provider: fakeProvider, mutationGate: gate });
+
+	// Fire and forget, as the view's "new conversation" does.
+	void agent.resetSession();
+	assert.equal(forgotten, 1, 'decisions are dropped before the CLI session resets');
+	const run = agent.run('first prompt of the new conversation');
+	await new Promise((r) => setTimeout(r, 10));
+	assert.deepEqual(order, ['reset started'], 'the turn waits for the reset');
+	finishReset();
+	await run;
+	assert.deepEqual(order, ['reset started', 'reset done', 'turn']);
+});

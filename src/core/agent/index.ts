@@ -126,6 +126,8 @@ export class Agent {
 	private readMtimes = new Map<string, number>();
 	/** Conversations the user mentioned with `@` in this session: `read_conversation` may read only these. */
 	private mentionedConversations = new Map<string, string>();
+	/** A `resetSession` still under way; `run` waits for it. */
+	private pendingReset: Promise<void> | null = null;
 
 	constructor(options: AgentOptions) {
 		this.provider = options.provider;
@@ -172,13 +174,24 @@ export class Agent {
 		for (const m of mentions) if (m.id) this.mentionedConversations.set(m.id, m.title);
 	}
 
-	async resetSession(): Promise<void> {
+	/**
+	 * Starts a new conversation. What the old one decided and read is
+	 * forgotten at once, before the CLI's new session exists, and a `run`
+	 * started meanwhile waits for it, so callers may fire and forget.
+	 */
+	resetSession(): Promise<void> {
 		this.cancel();
+		this.mutationGate?.forgetDecisions();
 		this.contextCompiler.reset();
 		this.readMtimes.clear();
 		this.mentionedConversations.clear();
-		await this.provider.resetSession();
-		this.mutationGate?.forgetDecisions();
+		const reset = this.provider.resetSession();
+		const pending = reset.catch(() => undefined);
+		this.pendingReset = pending;
+		void pending.then(() => {
+			if (this.pendingReset === pending) this.pendingReset = null;
+		});
+		return reset;
 	}
 
 	/**
@@ -221,11 +234,11 @@ export class Agent {
 	 */
 	async loadSession(sessionId: string): Promise<ReplayedMessage[]> {
 		this.cancel();
-		const replayed = await this.provider.loadSession(sessionId);
 		this.mutationGate?.forgetDecisions();
 		this.readMtimes.clear();
 		this.mentionedConversations.clear();
 		this.contextCompiler.reset();
+		const replayed = await this.provider.loadSession(sessionId);
 		const messages = replayed
 			.map((m) =>
 				m.role === 'user' ? { ...m, text: stripCompiledContext(m.text) } : m,
@@ -254,6 +267,7 @@ export class Agent {
 		requestPermission?: ToolPermissionHandler,
 		turnOptions: AgentTurnOptions = {},
 	): Promise<AgentRunResult> {
+		if (this.pendingReset) await this.pendingReset;
 		const rawContextUsed: ContextReference[] = [];
 		const readMtimes = this.readMtimes;
 		for (const mention of context?.mentionedConversations ?? []) {

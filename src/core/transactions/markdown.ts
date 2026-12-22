@@ -506,8 +506,10 @@ export function applyFrontmatterUpdate(
 	}
 
 	const yamlLines = nextEntries.flatMap((e) => e.rawLines).join('\n');
+	if (parsed.hasFrontmatter) {
+		// Keep the body exactly as it was, so only the changed keys show in the diff.
+		return `---\n${yamlLines}\n---\n${parsed.body}`;
+	}
 	const body = parsed.body.replace(/^\r?\n/, '');
-	return body
-		? `---\n${yamlLines}\n---\n\n${body}`
-		: `---\n${yamlLines}\n---\n`;
+	return body ? `---\n${yamlLines}\n---\n\n${body}` : `---\n${yamlLines}\n---\n`;
 }
