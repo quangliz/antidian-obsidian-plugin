@@ -60,6 +60,7 @@ test('readFileRoots lists only the skill folders, agy MCP tool schemas, and curr
 		'/vault/.agents/skills',
 		'/home/u/.agents/skills',
 		'/home/u/.gemini/config/skills',
+		'/home/u/.gemini/antigravity-anti-dian/skills',
 		'/home/u/.gemini/antigravity-anti-dian/mcp',
 		'/home/u/.gemini/antigravity-anti-dian/brain/sess-1/.system_generated',
 	]);
@@ -74,7 +75,8 @@ test('readFileRoots lists only the skill folders, agy MCP tool schemas, and curr
 		false,
 	);
 	assert.equal(isSkillFilePath('/home/u/.gemini/config/skills/gemini-frontend/SKILL.md', roots), true);
-	assert.equal(readFileRoots('/vault', 'antigravity-anti-dian', '/home/u', '../evil').length, 4);
+	assert.equal(isSkillFilePath('/home/u/.gemini/antigravity-anti-dian/skills/achart/SKILL.md', roots), true);
+	assert.equal(readFileRoots('/vault', 'antigravity-anti-dian', '/home/u', '../evil').length, 5);
 });
 
 test('isVaultMcpServer recognizes only the vault MCP server', () => {

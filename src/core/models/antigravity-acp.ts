@@ -43,6 +43,7 @@ import {
 	wasSuspendedSince,
 } from './agy-diagnostics';
 import { resolveAppDataDir } from './app-data-dir';
+import { type BundledSkill, installBundledSkills } from './bundled-skills';
 import { isSteerRefusal, settledSignal } from './steer';
 import { cleanSessionTitle } from '../sessions/title';
 import type { McpToolServer } from './mcp-tool-server';
@@ -195,6 +196,8 @@ export interface AntigravityAcpOptions {
 	 * customizations.
 	 */
 	guardWorkspace?: () => Promise<void>;
+	/** Skills that come with Antidian, installed in the data dir before `agy` starts. */
+	bundledSkills?: readonly BundledSkill[];
 }
 
 /** A stored conversation as reported by ACP `session/list`. */
@@ -619,6 +622,7 @@ export class AntigravityAcpClient {
 	private onCacheUpdate?: (cache: CachedProviderMetadata) => void;
 	private quotaFetcher?: () => Promise<UserQuotaResponse | null>;
 	private guardWorkspace?: () => Promise<void>;
+	private bundledSkills: readonly BundledSkill[];
 	private contextUsage: ContextWindowUsage | null = null;
 	private availableCommands: AvailableCommand[] = [];
 	/** The prompt whose turn is running: it gets the session's updates. */
@@ -672,6 +676,7 @@ export class AntigravityAcpClient {
 		this.onCacheUpdate = options.onCacheUpdate;
 		this.quotaFetcher = options.quotaFetcher;
 		this.guardWorkspace = options.guardWorkspace;
+		this.bundledSkills = options.bundledSkills ?? [];
 		if (options.initialCache) {
 			this.hydrateCache(options.initialCache);
 		}
@@ -1753,6 +1758,7 @@ export class AntigravityAcpClient {
 		this.stderrTail = [];
 		this.procSpawnedAtWallMs = Date.now();
 		this.procSpawnedAtUptimeMs = process.uptime() * 1000;
+		installBundledSkills(this.bundledSkills, this.appDataDir);
 
 		const proc = spawn(bin, ['acp', ...this.appDataDirArgs()], {
 			cwd: this.cwd,

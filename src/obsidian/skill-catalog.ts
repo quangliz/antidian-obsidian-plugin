@@ -24,6 +24,8 @@ export class SkillCommandCatalog {
 	constructor(
 		app: App,
 		private readonly agyCommands: () => readonly AvailableCommand[],
+		/** Skills that come with Antidian: still there when a vault skill of the same name is deleted. */
+		private readonly bundled: readonly string[] = [],
 	) {
 		this.store = new VaultSkillStore(new ObsidianSkillStorageAdapter(app));
 	}
@@ -39,7 +41,7 @@ export class SkillCommandCatalog {
 			.then(({ skills }) => {
 				const next = skills.map(({ name, description }) => ({ name, description }));
 				for (const skill of this.vaultSkills) {
-					if (!next.some((s) => s.name === skill.name)) this.removed.add(skill.name);
+					if (!next.some((s) => s.name === skill.name) && !this.bundled.includes(skill.name)) this.removed.add(skill.name);
 				}
 				for (const skill of next) this.removed.delete(skill.name);
 				const changed = JSON.stringify(next) !== JSON.stringify(this.vaultSkills);

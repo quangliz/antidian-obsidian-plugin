@@ -2,6 +2,7 @@ import { clearTimeout as nodeClearTimeout, setTimeout as nodeSetTimeout } from '
 import { AntigravityAcpClient, type AntigravityAcpOptions } from '../models/antigravity-acp';
 import { McpToolServer } from '../models/mcp-tool-server';
 import { AUX_IDLE_STOP_MS, resolveAuxAppDataDir } from '../models/app-data-dir';
+import type { BundledSkill } from '../models/bundled-skills';
 import type { ToolRegistry } from '../tools';
 import {
 	buildInlineEditFollowUp,
@@ -23,6 +24,7 @@ export interface InlineEditServiceOptions {
 	readOnlyTools?: ToolRegistry;
 	/** Same guard as the sidebar's client: confirms the vault's hooks and agent plugins. */
 	guardWorkspace?: () => Promise<void>;
+	bundledSkills?: readonly BundledSkill[];
 	/** Stops the `agy` process after this long without an edit (default 5 minutes; 0 keeps it). */
 	idleStopMs?: number;
 }
@@ -105,7 +107,7 @@ export class InlineEditService {
 			await this.disposeClient();
 		}
 		if (!this.client) {
-			const { cliPath, caCertificates, cwd, model, thoughtLevel, readOnlyTools, guardWorkspace } = this.options;
+			const { cliPath, caCertificates, cwd, model, thoughtLevel, readOnlyTools, guardWorkspace, bundledSkills } = this.options;
 			this.mcpToolServer = readOnlyTools ? new McpToolServer(readOnlyTools) : undefined;
 			this.mcpToolServer?.setTurnContext({ permissionMode: 'plan' });
 			this.client = this.createClient({
@@ -114,6 +116,7 @@ export class InlineEditService {
 				mcpToolServer: this.mcpToolServer,
 				appDataDir: resolveAuxAppDataDir(),
 				guardWorkspace,
+				bundledSkills,
 			});
 			this.settingsChanged = false;
 			// A follow-up after an idle stop continues the same edit.

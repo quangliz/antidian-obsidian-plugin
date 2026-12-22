@@ -37,7 +37,7 @@ const context = await esbuild.context({
 	logLevel: 'info',
 	sourcemap: prod ? false : 'inline',
 	treeShaking: true,
-	loader: { '.png': 'dataurl' },
+	loader: { '.png': 'dataurl', '.md': 'text' },
 	outfile: 'main.js',
 	minify: prod,
 });

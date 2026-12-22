@@ -2,6 +2,7 @@ import { clearTimeout as nodeClearTimeout, setTimeout as nodeSetTimeout } from '
 import type { ForkedTurn } from '../context/compiler';
 import { AntigravityAcpClient, type AntigravityAcpOptions } from '../models/antigravity-acp';
 import { AUX_IDLE_STOP_MS, resolveAuxAppDataDir } from '../models/app-data-dir';
+import type { BundledSkill } from '../models/bundled-skills';
 import { McpToolServer } from '../models/mcp-tool-server';
 import type { ToolRegistry } from '../tools';
 import { SIDE_CHAT_SYSTEM_PROMPT, buildFollowUpSideQuestion, buildSideQuestionPrompt } from './prompt';
@@ -15,6 +16,7 @@ export interface SideChatServiceOptions {
 	thoughtLevel?: string;
 	readOnlyTools?: ToolRegistry;
 	guardWorkspace?: () => Promise<void>;
+	bundledSkills?: readonly BundledSkill[];
 	/** Stops the `agy` process after this long without a question (default 5 minutes; 0 keeps it). */
 	idleStopMs?: number;
 }
@@ -170,7 +172,7 @@ export class SideChatService {
 		this.idleThread = null;
 		if (this.settingsChanged && this.client) await this.disposeClient();
 		if (!this.client) {
-			const { cliPath, caCertificates, cwd, model, thoughtLevel, readOnlyTools, guardWorkspace } = this.options;
+			const { cliPath, caCertificates, cwd, model, thoughtLevel, readOnlyTools, guardWorkspace, bundledSkills } = this.options;
 			this.server = readOnlyTools ? new McpToolServer(readOnlyTools) : undefined;
 			this.server?.setTurnContext({ permissionMode: 'plan' });
 			this.client = this.createClient({
@@ -183,6 +185,7 @@ export class SideChatService {
 				mcpToolServer: this.server,
 				appDataDir: resolveAuxAppDataDir(),
 				guardWorkspace,
+				bundledSkills,
 			});
 			this.settingsChanged = false;
 			this.hasTurn = false;

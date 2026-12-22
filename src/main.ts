@@ -35,6 +35,7 @@ import { AgyConversationReader } from './core/sessions/conversation-reader';
 import type { ConversationReader } from './core/types/sessions';
 import { ConversationRuntime } from './core/conversation-runtime';
 import { CHART_FENCE } from './core/charts/spec';
+import { BUNDLED_SKILLS } from './core/skills/bundled';
 import { renderChartBlock } from './obsidian/chart-block';
 import { type Agent, DEFAULT_AGENT_SYSTEM_PROMPT } from './core/agent';
 import { registerCommands } from './obsidian/commands';
@@ -147,6 +148,7 @@ export default class AntidianPlugin extends Plugin {
 			thoughtLevel: this.settings.thoughtLevel,
 			readOnlyTools: this.readOnlyTools,
 			guardWorkspace: this.trustGuard,
+			bundledSkills: BUNDLED_SKILLS,
 		});
 		this.inlineEditController = new InlineEditController({
 			app: this.app,
@@ -200,7 +202,11 @@ export default class AntidianPlugin extends Plugin {
 
 		// One "Run /name" command per slash command or skill, known from the cache before a session starts.
 		const slashCommands = new SlashCommandRegistry(this);
-		this.skillCommands = new SkillCommandCatalog(this.app, () => this.antigravityProvider.getAvailableCommands());
+		this.skillCommands = new SkillCommandCatalog(
+			this.app,
+			() => this.antigravityProvider.getAvailableCommands(),
+			BUNDLED_SKILLS.map((skill) => skill.name),
+		);
 		slashCommands.sync(this.skillCommands.commands());
 		this.register(this.skillCommands.onChange(() => slashCommands.sync(this.skillCommands.commands())));
 		this.register(this.antigravityProvider.onCommandsChange(() => this.skillCommands.notify()));
@@ -234,6 +240,7 @@ export default class AntidianPlugin extends Plugin {
 			model: this.settings.model || undefined,
 			thoughtLevel: this.settings.thoughtLevel,
 			guardWorkspace: this.trustGuard,
+			bundledSkills: BUNDLED_SKILLS,
 		};
 		return new ConversationRuntime({
 			vault: this.vaultAdapter,
