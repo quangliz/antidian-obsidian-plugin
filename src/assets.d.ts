@@ -3,3 +3,9 @@ declare module '*.png' {
 	const dataUrl: string;
 	export default dataUrl;
 }
+
+/** Markdown is bundled as text. */
+declare module '*.md' {
+	const text: string;
+	export default text;
+}

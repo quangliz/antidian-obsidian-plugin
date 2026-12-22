@@ -6190,7 +6190,7 @@ button.antidian-btn:disabled {
 	line-height: 1.5;
 }
 
-/* Charts (`antidian-chart` code blocks), in answers and notes */
+/* Charts (`achart` code blocks), in answers and notes */
 .antidian-chart {
 	margin: var(--size-4-3) 0;
 }
@@ -6207,8 +6207,115 @@ button.antidian-btn:disabled {
 	margin-bottom: var(--size-4-2);
 }
 
+.antidian-chart-note {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	margin-top: var(--size-4-1);
+}
+
+.antidian-chart canvas.is-clickable {
+	cursor: pointer;
+}
+
 .antidian-chart-source {
 	max-height: 12em;
 	overflow: auto;
 	font-size: var(--font-ui-smaller);
+}
+
+.antidian-chart-values {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--font-ui-small);
+	font-variant-numeric: tabular-nums;
+}
+
+.antidian-chart-values th,
+.antidian-chart-values td {
+	padding: var(--size-4-1) var(--size-4-2);
+	border-bottom: 1px solid var(--background-modifier-border);
+	text-align: right;
+	user-select: text;
+}
+
+.antidian-chart-values th {
+	color: var(--text-muted);
+	font-weight: var(--font-semibold);
+}
+
+.antidian-chart-values :is(th, td):first-child {
+	text-align: left;
+}
+
+.modal.antidian-chart-editor-modal {
+	width: min(680px, 92vw);
+}
+
+.antidian-chart-editor-preview {
+	flex-shrink: 0;
+	min-height: 120px;
+}
+
+.antidian-chart-editor-preview .antidian-chart {
+	margin: 0;
+}
+
+.antidian-chart-editor-hint {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 120px;
+	border: 1px dashed var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.antidian-chart-editor-form {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 12px 16px;
+}
+
+.antidian-chart-editor-form .is-wide {
+	grid-column: 1 / -1;
+}
+
+.antidian-chart-editor-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+
+.antidian-chart-editor-field input[type='checkbox'] {
+	align-self: flex-start;
+}
+
+.antidian-chart-editor-label {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.antidian-chart-editor-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+button.antidian-chart-editor-chip {
+	height: auto;
+	padding: 2px 10px;
+	border-radius: 999px;
+	background: transparent;
+	box-shadow: none;
+	border: 1px solid var(--background-modifier-border);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+button.antidian-chart-editor-chip.is-on {
+	border-color: var(--interactive-accent);
+	color: var(--text-normal);
+	background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
 }

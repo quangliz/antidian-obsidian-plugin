@@ -1,8 +1,10 @@
 /**
  * Charts in answers and notes: an `achart` code block holds a Chart.js
  * config as JSON. This module checks it; drawing is in `src/obsidian/chart-block.ts`.
+ * A block with `source` instead of `data` follows note data (see `source.ts`).
  * Pure, so the checks are unit-testable without Obsidian or a canvas.
  */
+import { isRecord, parseChartQuery, type ChartQuery } from './source';
 
 /** The code block language Antidian draws as a chart. */
 export const CHART_FENCE = 'achart';
@@ -25,24 +27,54 @@ export interface ChartDatasetSpec {
 	[key: string]: unknown;
 }
 
-/** A checked chart: what Chart.js gets, plus a title and height. */
-export interface ChartSpec {
+/** A line across the chart at a value to reach or stay under. */
+export interface ChartGoal {
+	value: number;
+	label?: string;
+}
+
+interface ChartFrame {
 	type: ChartType;
-	data: { labels?: unknown[]; datasets: ChartDatasetSpec[] };
+	goals?: ChartGoal[];
 	options: Record<string, unknown>;
 	title?: string;
 	/** Height in pixels; the width follows the page. */
 	height: number;
 }
 
-export type ChartParseResult = { ok: true; spec: ChartSpec } | { ok: false; error: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
+/** A checked chart: what Chart.js gets, plus a title and height. */
+export interface ChartSpec extends ChartFrame {
+	data: { labels?: unknown[]; datasets: ChartDatasetSpec[] };
 }
+
+/** A checked chart whose values are read from notes when it is drawn. */
+export interface LiveChartSpec extends ChartFrame {
+	query: ChartQuery;
+}
+
+export type ChartParseResult = { ok: true; spec: ChartSpec | LiveChartSpec } | { ok: false; error: string };
 
 function isChartType(value: unknown): value is ChartType {
 	return typeof value === 'string' && (CHART_TYPES as readonly string[]).includes(value);
+}
+
+const GOAL_TYPES: readonly ChartType[] = ['bar', 'line', 'scatter', 'bubble'];
+const MAX_GOALS = 10;
+
+/** Reads `goal`: a number, `{"value", "label"?}`, or a list of those. */
+function parseGoals(raw: unknown, type: ChartType): ChartGoal[] | string {
+	if (raw === undefined) return [];
+	if (!GOAL_TYPES.includes(type)) return `"goal" works in ${GOAL_TYPES.join(', ')} charts only.`;
+	const items: unknown[] = Array.isArray(raw) ? raw : [raw];
+	if (items.length > MAX_GOALS) return `At most ${MAX_GOALS} goals can be drawn.`;
+	const goals: ChartGoal[] = [];
+	for (const item of items) {
+		const value = isRecord(item) ? item.value : item;
+		if (typeof value !== 'number' || !Number.isFinite(value)) return '"goal" must be a number, or {"value": 8, "label": "Target"}.';
+		const label = isRecord(item) && typeof item.label === 'string' ? item.label.trim() : '';
+		goals.push({ value, ...(label ? { label } : {}) });
+	}
+	return goals;
 }
 
 const TYPE_LIST = CHART_TYPES.join(', ');
@@ -50,8 +82,9 @@ const TYPE_LIST = CHART_TYPES.join(', ');
 /**
  * Reads an `achart` block. The block is model output or note text,
  * so only data comes through: JSON has no functions, and keys other than
- * `type`, `title`, `height`, `data`, and `options` (such as inline Chart.js
- * plugins) are dropped.
+ * `type`, `title`, `height`, `goal`, `data`, and `options` (such as inline
+ * Chart.js plugins) are dropped. With a `source` in place of `data`, the
+ * result has a `query` to fill in from the notes.
  */
 export function parseChartSpec(source: string): ChartParseResult {
 	const text = source.trim();
@@ -65,6 +98,27 @@ export function parseChartSpec(source: string): ChartParseResult {
 	if (!isRecord(raw)) return { ok: false, error: 'The chart must be a JSON object with "type" and "data".' };
 	if (!isChartType(raw.type)) {
 		return { ok: false, error: `Unknown chart type ${JSON.stringify(raw.type ?? null)}. Use one of: ${TYPE_LIST}.` };
+	}
+	if (raw.options !== undefined && !isRecord(raw.options)) {
+		return { ok: false, error: '"options" must be an object.' };
+	}
+	const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined;
+	const goals = parseGoals(raw.goal, raw.type);
+	if (typeof goals === 'string') return { ok: false, error: goals };
+	const frame: ChartFrame = {
+		type: raw.type,
+		...(goals.length > 0 ? { goals } : {}),
+		options: isRecord(raw.options) ? raw.options : {},
+		...(title ? { title } : {}),
+		height:
+			typeof raw.height === 'number' && Number.isFinite(raw.height)
+				? Math.min(MAX_CHART_HEIGHT, Math.max(MIN_CHART_HEIGHT, Math.round(raw.height)))
+				: DEFAULT_CHART_HEIGHT,
+	};
+	if (raw.source !== undefined) {
+		if (raw.data !== undefined) return { ok: false, error: 'Use "data" or "source", not both.' };
+		const parsed = parseChartQuery(raw, raw.type);
+		return parsed.ok ? { ok: true, spec: { ...frame, query: parsed.query } } : parsed;
 	}
 	const data = raw.data;
 	if (!isRecord(data) || !Array.isArray(data.datasets) || data.datasets.length === 0) {
@@ -88,24 +142,7 @@ export function parseChartSpec(source: string): ChartParseResult {
 	if (points > MAX_CHART_POINTS) {
 		return { ok: false, error: `The chart has ${points} values; at most ${MAX_CHART_POINTS} can be drawn.` };
 	}
-	if (raw.options !== undefined && !isRecord(raw.options)) {
-		return { ok: false, error: '"options" must be an object.' };
-	}
-	const height =
-		typeof raw.height === 'number' && Number.isFinite(raw.height)
-			? Math.min(MAX_CHART_HEIGHT, Math.max(MIN_CHART_HEIGHT, Math.round(raw.height)))
-			: DEFAULT_CHART_HEIGHT;
-	const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined;
-	return {
-		ok: true,
-		spec: {
-			type: raw.type,
-			data: { ...(data.labels ? { labels: data.labels } : {}), datasets },
-			options: isRecord(raw.options) ? raw.options : {},
-			...(title ? { title } : {}),
-			height,
-		},
-	};
+	return { ok: true, spec: { ...frame, data: { ...(data.labels ? { labels: data.labels } : {}), datasets } } };
 }
 
 /** Charts drawn one color per value (a slice), not one per dataset. */
@@ -113,5 +150,8 @@ export function colorsPerValue(type: ChartType): boolean {
 	return type === 'pie' || type === 'doughnut' || type === 'polarArea';
 }
 
-/** What the agent is told about charts (part of its system prompt). */
-export const CHART_PROMPT = `- When numbers read better as a chart, add an \`${CHART_FENCE}\` code block: a Chart.js config as strict JSON, {"type": ${CHART_TYPES.join('|')}, "title"?, "data": {"labels": [...], "datasets": [{"label", "data": [...]}]}, "options"?}. It is drawn in chat and in notes. Chart only data you have, leave colors out (the theme sets them), and keep the numbers in your text. Diagrams go in \`mermaid\` blocks, math in $...$.`;
+/**
+ * What the agent is told about charts (part of its system prompt): enough to
+ * draw fixed numbers in an answer. The bundled `achart` skill has the rest.
+ */
+export const CHART_PROMPT = `- When numbers read better as a chart, add an \`${CHART_FENCE}\` code block: JSON {"type": ${CHART_TYPES.join('|')}, "title"?, "goal"?: number, "data": {"labels": [...], "datasets": [{"label", "data": [...]}]}, "options"? (Chart.js)}. It is drawn in chat and in notes. Chart only data you have, no colors, and keep the numbers in your text. To put a chart in a note, or change one, read the \`achart\` skill first: it explains charts that stay up to date with note properties, Dataview fields, or tables. Diagrams go in \`mermaid\` blocks, math in $...$.`;

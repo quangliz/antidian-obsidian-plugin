@@ -2,6 +2,7 @@ import { MarkdownView, Notice, TAbstractFile, TFile } from 'obsidian';
 import type AntidianPlugin from '../../main';
 import { mediaMimeForName } from '../../core/files';
 import { ANTIDIAN_ICON } from '../icon';
+import { insertChart } from '../chart-block';
 import { ChangeHistoryModal } from '../views/change-history-modal';
 import { confirmAction } from '../views/confirm-action';
 import { saveConversationNote } from '../conversation-note';
@@ -75,6 +76,12 @@ export function registerCommands(plugin: AntidianPlugin): void {
 				opened?.toggleActiveNoteContext();
 			});
 		},
+	});
+
+	plugin.addCommand({
+		id: 'insert-chart',
+		name: 'Insert chart',
+		editorCallback: (editor, ctx) => insertChart(plugin.app, editor, ctx.file?.path ?? ''),
 	});
 
 	plugin.addCommand({

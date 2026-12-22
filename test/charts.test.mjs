@@ -58,4 +58,6 @@ test('a chart block still arriving is shown as a placeholder', () => {
 test('the agent is told how to chart', () => {
 	assert.ok(DEFAULT_AGENT_SYSTEM_PROMPT.includes(CHART_PROMPT));
 	assert.match(CHART_PROMPT, /achart/);
+	// Fixed numbers from the prompt alone; the skill has the rest.
+	assert.match(CHART_PROMPT, /read the `achart` skill/);
 });

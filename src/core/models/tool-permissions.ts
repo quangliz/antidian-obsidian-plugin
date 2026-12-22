@@ -64,7 +64,8 @@ const PATH_ARG_KEYS = [
 /**
  * The folders the model may read from with `agy`'s built-in file tools: the
  * vault's and the user's skill folders (`~/.gemini/config/skills` is where
- * `agy` keeps global skills), `agy`'s MCP tool schemas
+ * `agy` keeps global skills), the skills that come with Antidian
+ * (`<appDataDir>/skills`), `agy`'s MCP tool schemas
  * (`<appDataDir>/mcp/<server>/<tool>.json`), and the current session's
  * `.system_generated` folder (large tool outputs offloaded to `steps/<n>/output.txt`).
  */
@@ -78,6 +79,7 @@ export function readFileRoots(
 		path.join(vaultPath, '.agents', 'skills'),
 		path.join(homeDir, '.agents', 'skills'),
 		path.join(homeDir, '.gemini', 'config', 'skills'),
+		path.join(homeDir, '.gemini', appDataDir, 'skills'),
 		path.join(homeDir, '.gemini', appDataDir, 'mcp'),
 	];
 	if (

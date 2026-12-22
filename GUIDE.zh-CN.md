@@ -57,6 +57,26 @@ Antidian 所有功能的详细说明。简短介绍请见 [README](README.zh-CN.
 - **追踪每一轮对话。** 点击回复下方的眼睛图标可打开这一轮的追踪（Trace）：以时间轴显示模型的工作、每次工具调用以及等待你操作的时间，标出各自耗时、最慢的一步和失败的步骤。选中某一步可查看模型从中收到的原文；这一轮本身那一行显示随消息发送的内容（包含当前笔记、选中文本和文件夹规则的 Obsidian 上下文，以及附件）。可以用 `Ctrl/Cmd+F` 搜索步骤，并把发送的内容复制为 Markdown 留作记录。每次模型调用都会显示所用模型和 token 数，这些信息读取自 Antigravity CLI 自己的对话日志。从历史记录重新打开的对话也能查看追踪：Antidian 在插件文件夹中为每一轮保存少量信息（时间、运行时的权限模式、是否被你停止，以及哪些工具被拒绝；不含笔记内容），因此重新打开后时间依然精确，而且仍会显示 **Stopped** 的回复、工具被拒绝的提示以及 token 总数。旧版本 Antidian 记录的对话轮次则根据 CLI 日志计时，精确到秒。
 
 - **图表。** 当数字用图表更清楚时，智能体可以在回复中画出图表：柱状图、折线图、饼图、环形图、雷达图、极坐标图、散点图或气泡图，并使用你的主题配色。你可以直接要求（例如“按类别画出我的支出”），也可以让智能体自己判断。图表是一个 ```` ```achart ```` 代码块，内容是 JSON 格式的 [Chart.js](https://www.chartjs.org/docs/latest/) 配置，因此用 **Insert** 把回复插入笔记或据此新建笔记后，图表依然会显示，你也可以在笔记里修改其中的数字。加上 `"title"` 可以设置标题，`"height"`（像素）可以设置高度。如果 JSON 有误，代码块会说明原因并显示其原文。只有启用 Antidian 时才会画出图表；否则你看到的是 JSON。回复中的图示（`mermaid`）和公式（`$…$`）由 Obsidian 绘制。
+- **跟随笔记更新的图表。** 你可以要求在笔记中加入会自动更新的图表（例如“用我的每日笔记画一张睡眠图表”），也可以运行 **Insert chart** 命令。这类图表用 `"source"` 代替 `"data"`，所读取的笔记有改动时会重新绘制。读取在你的电脑上进行，不会向模型发送任何内容。`"source"` 可以是以下之一：
+  - **笔记属性**：`"folder"`、`"tag"`、`"where"`（属性等于指定值）、`"hasProperties"`、`"modifiedAfter"` 和 `"modifiedBefore"` 中的任意几项。每篇符合条件的笔记是一个数据点。加上 `"inlineFields": true` 还会读取 Dataview 字段（`key:: value`、`[key:: value]`）；同时包含标签和数值的一行，例如 `- [item:: Lunch] [cost:: 12]`，单独算作一个数据点。
+  - **Markdown 表格**：`"table"` 填写指向表格的链接，例如 `"Budget#^expenses"`（块 ID）、`"Budget#Expenses"`（该标题下的第一个表格）或 `"Budget"`（笔记中的第一个表格）。表格就在同一篇笔记中时，可以省略笔记名（`"#^expenses"`）。
+
+  `"x"` 是用作标签的属性或列，`"y"` 是包含数字的属性或列，也可以是一个列表。对于笔记，还可以使用 `file.name`、`file.folder`、`file.path`、`file.ctime` 和 `file.mtime`。日期会按先后排序。
+
+  ```json
+  {"type": "line", "title": "Sleep", "source": {"folder": "Daily"}, "x": "file.name", "y": ["sleep", "mood"], "last": "30 days"}
+  ```
+
+  - **时间范围**：`"last"` 只保留截至今天的一段时间，例如 `"30 days"`、`"12 weeks"`、`"6 months"` 或 `"1 year"`，并随日期推移。
+  - **分组**：`"aggregate"`（`"sum"`、`"avg"`、`"min"`、`"max"` 或 `"count"`）把标签相同的笔记或行合并为一个值；`"count"` 可以不写 `"y"`。`"by"`（`"day"`、`"week"`、`"month"`、`"quarter"` 或 `"year"`）按日期分组，需要同时设置 `"aggregate"`。每周从星期一开始，没有笔记的时段仍会保留在坐标轴上。
+  - **系列设置**：`"y"` 中的一项可以是对象：`"column"`，以及 `"label"`、`"aggregate"`、`"type"`（`"bar"` 或 `"line"`，用于混合显示）、`"average"`（增加一条线，显示最近若干个点的平均值）、`"running"`（设为 `true` 时显示累计值）和 `"axis": "right"`（使用右侧的第二个刻度）中的任意几项。除前三项外，其余只适用于柱状图和折线图。
+
+  ```json
+  {"type": "bar", "source": {"folder": "Daily"}, "x": "file.name", "y": [{"column": "steps", "average": 7}, {"column": "sleep", "type": "line", "axis": "right"}], "last": "30 days", "goal": {"value": 10000, "label": "Goal"}}
+  ```
+
+  点击柱形或数据点可以打开对应的笔记（并定位到表格行或字段）；如果一个值由多篇笔记合并而来，则会列出它们供你选择。`$1,200`、`72 kg`、`85%` 这样的值会按数字读取，图表下方会注明哪些内容没有计入。`1.200` 会读作 1.2，除非同一列中有其他值表明点号是千位分隔符（如 `1.200.000` 或 `3,5`）。气泡图需要使用 `"data"`。
+- **图表菜单和表单。** 右键点击图表，可以把它复制为图片、把图片保存到附件位置、以表格查看数值；在笔记中还可以选择 **Edit chart**，在带预览的表单中修改图表。表单会保留它没有显示的设置，例如 `"options"` 和 `"where"`。`"goal"` 可以在柱状图、折线图、散点图或气泡图中的某个数值处画一条线：填写一个数字、`{"value", "label"}`，或由它们组成的列表。
 
 ### 智能体在仓库中能做什么
 
@@ -139,6 +159,8 @@ Read the daily notes from the last 7 days, then write a review with three sectio
 
 [`examples/skills/`](examples/skills/) 文件夹中有现成的 Canvas、Bases 和 Dataview 技能，用来教智能体这些格式；还有一些只提出修改建议的工作流技能：`inbox-triage` 整理收件箱文件夹，`vault-doctor` 检查失效链接、孤立笔记、同名笔记和空笔记，`link-mentions` 把对某篇笔记的纯文本提及变成链接，`daily-catch-up` 用你的模板补建漏掉的日记，`vault-onboarding` 为你起草 `AGENTS.md`。把需要的文件夹复制到 `.agents/skills/` 中即可。
 
+Antidian 自带一个技能：`achart` 教智能体[图表](#对话)的格式，包括跟随笔记更新的图表。它在每个仓库中都可用，不会往仓库里添加文件；当你要求在笔记中加入图表或运行 `/achart` 时，智能体会读取它。如果想修改它，在仓库中添加一个名为 `achart` 的技能即可：会改用你的版本。
+
 ## MCP 服务器和配套插件
 
 在 **Settings → Antidian → MCP servers** 中添加更多工具：
@@ -182,7 +204,7 @@ Antidian 在后台运行 Google 官方的 Antigravity CLI（`agy`）。智能体
 
 Antidian 需要驱动一个本地智能体进程，因此 Obsidian 的自动审核会在插件页面上列出以下能力：
 
-- **执行命令**（`child_process`）：直接启动 `agy` 程序（不经过 shell），并运行 `tar` 解压下载的文件。智能体没有 shell 权限：它用内置工具运行命令或写入文件的请求都会被拒绝；仓库访问通过 MCP 服务器进行，因此它的内置文件工具无法打开你的仓库。无需询问即可进行的操作只有：读取技能文件（`<vault>/.agents/skills/`、`~/.agents/skills/`、`~/.gemini/config/skills/`）、`agy` 保存在 `~/.gemini/<app-data-dir>/mcp/<server>/` 中的 MCP 工具定义，以及当前会话保存在 `~/.gemini/<app-data-dir>/brain/<session>/.system_generated/` 下的工具输出，此外还可以搜索和打开网页。其他任何操作（例如读取电脑上其他位置的文件）都会等待你选择 **Allow once**、**Allow for this session** 或 **Deny**。对你自己添加的 MCP 服务器以及已启用的本地 `*-antidian` 配套插件的调用会被允许。在 Plan 模式下，只有只读工具无需询问即可运行：配套插件中名称表明只读的工具（例如 `get_…` 或 `list_…`），以及其他服务器中标记为只读的工具；其余调用都会先询问。当某个工具被拒绝时，`agy` 会结束这一轮对话：Antidian 会说明是哪个工具以及原因，并提供 **Continue** 按钮。
-- **访问仓库以外的文件**（`fs`）：在 `~/.gemini/bin` 中安装和更新 `agy`，读取和删除本插件在 `~/.gemini` 下的对话和日志，并读取你配置的证书文件或你通过粘贴、拖放附加的文件。
+- **执行命令**（`child_process`）：直接启动 `agy` 程序（不经过 shell），并运行 `tar` 解压下载的文件。智能体没有 shell 权限：它用内置工具运行命令或写入文件的请求都会被拒绝；仓库访问通过 MCP 服务器进行，因此它的内置文件工具无法打开你的仓库。无需询问即可进行的操作只有：读取技能文件（`<vault>/.agents/skills/`、`~/.agents/skills/`、`~/.gemini/config/skills/`，以及 Antidian 自带的、位于 `~/.gemini/<app-data-dir>/skills/` 中的技能）、`agy` 保存在 `~/.gemini/<app-data-dir>/mcp/<server>/` 中的 MCP 工具定义，以及当前会话保存在 `~/.gemini/<app-data-dir>/brain/<session>/.system_generated/` 下的工具输出，此外还可以搜索和打开网页。其他任何操作（例如读取电脑上其他位置的文件）都会等待你选择 **Allow once**、**Allow for this session** 或 **Deny**。对你自己添加的 MCP 服务器以及已启用的本地 `*-antidian` 配套插件的调用会被允许。在 Plan 模式下，只有只读工具无需询问即可运行：配套插件中名称表明只读的工具（例如 `get_…` 或 `list_…`），以及其他服务器中标记为只读的工具；其余调用都会先询问。当某个工具被拒绝时，`agy` 会结束这一轮对话：Antidian 会说明是哪个工具以及原因，并提供 **Continue** 按钮。
+- **访问仓库以外的文件**（`fs`）：在 `~/.gemini/bin` 中安装和更新 `agy`，把 Antidian 自带的技能写入 `~/.gemini/<app-data-dir>/skills/`，读取和删除本插件在 `~/.gemini` 下的对话和日志，并读取你配置的证书文件或你通过粘贴、拖放附加的文件。
 - **枚举仓库文件**：列出文件，以便智能体搜索你的仓库、你可以 `@` 提及笔记。搜索在本地进行，只有智能体请求的结果才会被发送。
 - **剪贴板**：点击消息的复制按钮时复制该消息；粘贴到输入框时读取复制的文件路径。
