@@ -8,19 +8,26 @@ import {
 } from '../vault-overview';
 import type {
 	VaultService,
-	SearchResult,
 	SearchNotesParams,
 	ReadNoteParams,
 	NoteContent,
 	BinaryContent,
 	ListNotesParams,
-	NoteListItem,
-	NoteOutline,
 	InspectLinksResult,
 	VaultOverviewResult,
 } from '../types/vault';
 import type { ActiveContext, ContextReference } from '../types/context';
 import type { BlockReplaceEdit } from '../types/changes';
+import {
+	compactOutline,
+	toListedNote,
+	toSearchHit,
+	withoutEmptyLists,
+	type WithoutEmptyLists,
+	type ListedNote,
+	type OutlineResult,
+	type SearchHit,
+} from './results';
 import {
 	MAX_MULTI_BLOCK_EDITS,
 	type ChangeStagingManager,
@@ -183,7 +190,7 @@ export function createGetVaultOverviewTool(
 
 export function createListNotesTool(
 	vaultService: VaultService,
-): Tool<ListNotesInput, NoteListItem[]> {
+): Tool<ListNotesInput, ListedNote[]> {
 	return {
 		name: 'list_notes',
 		description:
@@ -231,11 +238,11 @@ export function createListNotesTool(
 				},
 			},
 		},
-		execute: async (input: ListNotesInput): Promise<NoteListItem[]> => {
+		execute: async (input: ListNotesInput): Promise<ListedNote[]> => {
 			if (!vaultService.listNotes) {
 				return [];
 			}
-			return await vaultService.listNotes({
+			const notes = await vaultService.listNotes({
 				...parseNoteFilter(input ?? {}),
 				folder:
 					typeof input?.folder === 'string' ? input.folder : undefined,
@@ -247,6 +254,7 @@ export function createListNotesTool(
 				limit:
 					typeof input?.limit === 'number' ? input.limit : undefined,
 			});
+			return notes.map(toListedNote);
 		},
 	};
 }
@@ -254,7 +262,7 @@ export function createListNotesTool(
 export function createGetNoteOutlineTool(
 	vaultService: VaultService,
 	overlay?: StagedVaultOverlay,
-): Tool<{ path: string }, NoteOutline | null> {
+): Tool<{ path: string }, OutlineResult | null> {
 	return {
 		name: 'get_note_outline',
 		description:
@@ -272,7 +280,7 @@ export function createGetNoteOutlineTool(
 		execute: async (
 			input: { path: string },
 			ctx?: ToolContext,
-		): Promise<NoteOutline | null> => {
+		): Promise<OutlineResult | null> => {
 			const path = typeof input?.path === 'string' ? input.path : '';
 			const outline = overlay
 				? await overlay.getEffectiveOutline(path)
@@ -293,14 +301,14 @@ export function createGetNoteOutlineTool(
 				}
 			}
 
-			return outline;
+			return outline ? compactOutline(outline) : null;
 		},
 	};
 }
 
 export function createInspectLinksTool(
 	vaultService: VaultService,
-): Tool<InspectLinksInput, InspectLinksResult | null> {
+): Tool<InspectLinksInput, WithoutEmptyLists<InspectLinksResult> | null> {
 	return {
 		name: 'inspect_links',
 		mutates: false,
@@ -346,7 +354,7 @@ export function createInspectLinksTool(
 		execute: async (
 			input: InspectLinksInput,
 			ctx?: ToolContext,
-		): Promise<InspectLinksResult | null> => {
+		): Promise<WithoutEmptyLists<InspectLinksResult> | null> => {
 			const parsed = parseInspectLinksParams(input ?? {});
 			if (
 				parsed.path &&
@@ -378,14 +386,14 @@ export function createInspectLinksTool(
 					reason: 'Inspect links',
 				});
 			}
-			return result;
+			return result ? withoutEmptyLists(result) : null;
 		},
 	};
 }
 
 export function createSearchNotesTool(
 	vaultService: VaultService,
-): Tool<SearchNotesParams, SearchResult[]> {
+): Tool<SearchNotesParams, SearchHit[]> {
 	return {
 		name: 'search_notes',
 		description:
@@ -407,7 +415,7 @@ export function createSearchNotesTool(
 		execute: async (
 			input: SearchNotesParams,
 			ctx?: ToolContext,
-		): Promise<SearchResult[]> => {
+		): Promise<SearchHit[]> => {
 			const query =
 				typeof input?.query === 'string' ? input.query : '';
 			const limit =
@@ -426,15 +434,18 @@ export function createSearchNotesTool(
 				}
 			}
 
-			return results;
+			return results.map(toSearchHit);
 		},
 	};
 }
 
+/** A note as `read_note` returns it to the model. */
+export type ReadNoteResult = Omit<NoteContent, 'mtime'>;
+
 export function createReadNoteTool(
 	vaultService: VaultService,
 	overlay?: StagedVaultOverlay,
-): Tool<ReadNoteParams, NoteContent | FileToolResult | null> {
+): Tool<ReadNoteParams, ReadNoteResult | FileToolResult | null> {
 	return {
 		name: 'read_note',
 		description:
@@ -458,7 +469,7 @@ export function createReadNoteTool(
 		execute: async (
 			input: ReadNoteParams,
 			ctx?: ToolContext,
-		): Promise<NoteContent | FileToolResult | null> => {
+		): Promise<ReadNoteResult | FileToolResult | null> => {
 			const path = typeof input?.path === 'string' ? input.path : '';
 			const heading =
 				typeof input?.heading === 'string' ? input.heading : undefined;
@@ -468,7 +479,7 @@ export function createReadNoteTool(
 				ctx?.recordContext?.({ path: binary.path, reason: 'Read file' });
 				try {
 					const content = extractOfficeText(Buffer.from(binary.data, 'base64'), binary.mimeType);
-					return { path: binary.path, content, mtime: binary.mtime };
+					return { path: binary.path, content };
 				} catch (err) {
 					throw new Error(
 						`Could not read "${binary.path}": ${err instanceof Error ? err.message : String(err)}`,
@@ -482,7 +493,6 @@ export function createReadNoteTool(
 						path: binary.path,
 						mimeType: binary.mimeType,
 						size: binary.size,
-						mtime: binary.mtime,
 						message:
 							'The file follows. If it was offloaded to a file instead, open that exact file with read_file to view it.',
 					},
@@ -515,8 +525,10 @@ export function createReadNoteTool(
 					ctx.recordReadMtime(note.path, note.mtime);
 				}
 			}
-
-			return note;
+			if (!note) return null;
+			// The read time is kept for the stale check above; the model has no use for it.
+			const { mtime: _mtime, ...result } = note;
+			return result;
 		},
 	};
 }

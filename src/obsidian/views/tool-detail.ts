@@ -1,6 +1,7 @@
 import { App, HoverParent } from 'obsidian';
 import { FileDiff } from '../../core/types/changes';
 import { parseAskQuestionOutcome } from '../../core/models/elicitation';
+import { parseHeading } from '../../core/tools/results';
 import { renderFileDiff } from './diff-lines';
 import { bindNoteLink } from './note-link';
 
@@ -146,8 +147,11 @@ function resultDetail(input: ToolDetailInput, opts: ToolDetailOptions): Renderer
 			return null;
 		case 'get_note_outline': {
 			if (!isRecord(output)) return null;
+			// `## Heading (line 3)` strings; turns saved before were objects.
 			const headings = Array.isArray(output.headings)
-				? output.headings.filter(isRecord)
+				? output.headings
+						.map(parseHeading)
+						.filter((h): h is NonNullable<ReturnType<typeof parseHeading>> => h !== null)
 				: [];
 			const tags = Array.isArray(output.tags) ? output.tags.length : 0;
 			const links = Array.isArray(output.outgoingLinks) ? output.outgoingLinks.length : 0;
@@ -165,10 +169,10 @@ function resultDetail(input: ToolDetailInput, opts: ToolDetailOptions): Renderer
 				);
 				const list = el.createDiv({ cls: 'antidian-tool-detail-outline' });
 				for (const h of headings.slice(0, 12)) {
-					const level = Math.min(Math.max(num(h.level) ?? 1, 1), 6);
+					const level = Math.min(Math.max(h.level, 1), 6);
 					const item = list.createDiv({
 						cls: 'antidian-tool-detail-outline-item',
-						text: str(h.heading) ?? '',
+						text: h.heading,
 					});
 					item.setCssProps({ '--antidian-outline-level': String(level - 1) });
 				}

@@ -187,7 +187,7 @@ test('read_note returns Office documents as text', async () => {
 		'word/document.xml': '<w:p><w:r><w:t>Hello</w:t></w:r></w:p>',
 	}).toString('base64');
 	const tool = createReadNoteTool({ ...vault, readBinary: async (path) => ({ path, mimeType, data, size: 1, mtime: 5 }) });
-	assert.deepEqual(await tool.execute({ path: 'a.docx' }), { path: 'a.docx', content: 'Hello', mtime: 5 });
+	assert.deepEqual(await tool.execute({ path: 'a.docx' }), { path: 'a.docx', content: 'Hello' });
 	const broken = createReadNoteTool({ ...vault, readBinary: async (path) => ({ path, mimeType, data: 'AAAA', size: 1, mtime: 5 }) });
 	await assert.rejects(broken.execute({ path: 'b.docx' }), /Could not read "b.docx"/);
 });

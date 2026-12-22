@@ -117,7 +117,8 @@ test('ask mode: the tool returns pending at once, then the approved write is app
 	const pending = await gate.review(call(stageReplace(staging)), ask.options);
 
 	assert.equal(pending.pendingApproval, true);
-	assert.equal(pending.applied, false);
+	assert.equal(pending.applied, undefined, 'pendingApproval alone tells the model it is not applied');
+	assert.match(pending.message, /not in the vault yet/);
 	assert.ok(pending._diff, 'diff is attached for the UI');
 	assert.equal(ask.requests.length, 1, 'the user was asked before the tool returned');
 	assert.equal(ask.requests[0].callId, 'mcp-1');
