@@ -25,8 +25,10 @@ import {
 	type VisibleSelectionContext,
 } from '../../core/context/selection';
 import type { QueuedTurnPayload } from '../../core/context/turn-queue';
+import { IGNORE_FILE } from '../../core/ignore';
 import { MediaInput } from '../../core/types/model';
 import type { PermissionMode } from '../../settings';
+import type { ObsidianIgnoreFile } from '../adapters/ignore-file';
 import { MenuGlider, attachNativeMenuGlider } from './menu-glider';
 import { MediaPreviewModal } from './media-preview-modal';
 import {
@@ -81,6 +83,8 @@ export interface PromptBarCallbacks {
 	onPermissionChange: (mode: PermissionMode) => void;
 	getCurrentModelLabel: () => { name: string; effort?: string };
 	getActiveContext: () => ActiveContext;
+	/** The files kept from the agent: not offered for `@`, and refused as attachments. */
+	ignored: Pick<ObsidianIgnoreFile, 'ignores' | 'refuses'>;
 	/** This conversation's earlier user messages, oldest first, for ↑/↓ recall. */
 	getPromptHistory?: () => readonly string[];
 	onStartNewSession?: () => void;
@@ -517,8 +521,9 @@ export class PromptBarView {
 		const ctx = context ?? this.callbacks.getActiveContext();
 		this.updateExternalContextPills(ctx);
 		const hasNote = Boolean(ctx.activeFile);
-		const noteName = hasNote
-			? ctx.activeFile?.replace(/\.md$/, '').split('/').pop() || 'Untitled'
+		const shownFile = ctx.activeFile ?? ctx.ignoredFile;
+		const noteName = shownFile
+			? shownFile.replace(/\.md$/, '').split('/').pop() || 'Untitled'
 			: 'No note';
 
 		this.activeNoteLabelEl.setText(noteName);
@@ -526,8 +531,12 @@ export class PromptBarView {
 		if (!hasNote) {
 			this.activeNotePillEl.addClass('is-empty');
 			this.activeNotePillEl.removeClass('is-active');
-			this.activeNotePillEl.removeClass('is-inactive');
-			this.activeNotePillEl.setAttribute('aria-label', 'No active note opened');
+			// An ignored note is struck through like an excluded one, but cannot be included.
+			this.activeNotePillEl.toggleClass('is-inactive', Boolean(ctx.ignoredFile));
+			this.activeNotePillEl.setAttribute(
+				'aria-label',
+				ctx.ignoredFile ? `Hidden from the agent by ${IGNORE_FILE}` : 'No active note opened',
+			);
 			return;
 		}
 
@@ -1564,6 +1573,7 @@ export class PromptBarView {
 	public async addVaultFiles(files: TFile[]): Promise<void> {
 		let skipped = 0;
 		for (const file of files) {
+			if (this.callbacks.ignored.refuses(file.path)) continue;
 			if (file.extension === 'md') {
 				const current = this.inputEl.value;
 				const needsSpace = current.length > 0 && !/\s$/.test(current);
@@ -1949,7 +1959,7 @@ export class PromptBarView {
 				key: 'active-note',
 				label: 'Active note',
 				icon: 'file-text',
-				badge: hasActiveNote ? (this.includeActiveNote ? 'On' : 'Off') : 'None',
+				badge: hasActiveNote ? (this.includeActiveNote ? 'On' : 'Off') : ctx.ignoredFile ? 'Ignored' : 'None',
 				disabled: !hasActiveNote,
 				action: () => {
 					this.toggleActiveNote();
@@ -2102,6 +2112,7 @@ export class PromptBarView {
 		for (const file of this.app.vault.getMarkdownFiles()) {
 			// Avoid duplicating active note
 			if (ctx.activeFile && file.path === ctx.activeFile) continue;
+			if (this.callbacks.ignored.ignores(file.path)) continue;
 			const match = fuzzy ? fuzzy(file.basename) : null;
 			if (fuzzy && !match) continue;
 			matches.push({

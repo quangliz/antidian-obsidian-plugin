@@ -5,6 +5,7 @@ import type {
 } from '../types/changes';
 import type { VaultInspectionService, VaultService } from '../types/vault';
 import { binaryMimeForPath } from '../files';
+import { ignoredPathMessage } from '../ignore';
 import { isExecutableCustomizationPath } from '../workspace-customizations';
 import { applyOperationToContent } from './overlay';
 
@@ -72,6 +73,11 @@ export class ChangeSetValidator {
 			// The agent never writes, moves, or deletes the files agy runs commands from.
 			if (isExecutableCustomizationPath(op.path) || isExecutableCustomizationPath(normPath)) {
 				errors.push({ operationIndex: i, ...protectedPathError(normPath) });
+				continue;
+			}
+
+			if (this.inspector.isIgnored?.(op.path)) {
+				errors.push({ operationIndex: i, ...ignoredPathError(normPath) });
 				continue;
 			}
 
@@ -214,6 +220,7 @@ export class ChangeSetValidator {
 		if (isExecutableCustomizationPath(newPath) || isExecutableCustomizationPath(newNorm)) {
 			return protectedPathError(newNorm);
 		}
+		if (this.inspector.isIgnored?.(newPath)) return ignoredPathError(newNorm);
 		if (newNorm === normPath) {
 			return {
 				path: normPath,
@@ -237,6 +244,10 @@ export class ChangeSetValidator {
 		}
 		return null;
 	}
+}
+
+function ignoredPathError(path: string): Omit<ValidationError, 'operationIndex'> {
+	return { path, code: 'ignored_path', message: ignoredPathMessage(path) };
 }
 
 function protectedPathError(path: string): Omit<ValidationError, 'operationIndex'> {

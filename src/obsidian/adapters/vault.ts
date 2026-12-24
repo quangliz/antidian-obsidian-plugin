@@ -40,6 +40,12 @@ import { applyOperationToContent } from '../../core/transactions/overlay';
 import { applySectionPatch } from '../../core/transactions/markdown';
 import { rankSearchResults } from '../../core/search';
 import {
+	IgnoreRules,
+	ignoredPathMessage,
+	withoutIgnoredLinks,
+	type IgnoreMatcher,
+} from '../../core/ignore';
+import {
 	filteredProperties,
 	isEmptyNoteFilter,
 	matchesNoteFilter,
@@ -72,9 +78,12 @@ import { ObsidianMetadataAdapter } from './metadata';
 export class ObsidianVaultAdapter implements VaultService, MutationService {
 	private app: App;
 	private metadataAdapter: ObsidianMetadataAdapter;
+	private readonly ignored: IgnoreMatcher;
 
-	constructor(app: App) {
+	/** `ignored`: the files kept from the agent. They read as missing here. */
+	constructor(app: App, ignored: IgnoreMatcher = new IgnoreRules()) {
 		this.app = app;
+		this.ignored = ignored;
 		this.metadataAdapter = new ObsidianMetadataAdapter(app.metadataCache);
 	}
 
@@ -119,30 +128,21 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		return true;
 	}
 
+	isIgnored(path: string): boolean {
+		return this.ignored.ignores(this.normalizePath(path));
+	}
+
 	async fileExists(path: string): Promise<boolean> {
-		const norm = this.normalizePath(path);
-		const file = this.app.vault.getAbstractFileByPath(norm);
-		if (file instanceof TFile) return true;
-		const fallback = this.metadataAdapter.getFirstLinkpathDest(path, '');
-		return fallback instanceof TFile;
+		return this.resolveFile(path) !== null;
 	}
 
 	async getFileMtime(path: string): Promise<number | null> {
-		const norm = this.normalizePath(path);
-		let file = this.app.vault.getAbstractFileByPath(norm);
-		if (!(file instanceof TFile)) {
-			file = this.metadataAdapter.getFirstLinkpathDest(path, '');
-		}
-		return file instanceof TFile ? file.stat.mtime : null;
+		return this.resolveFile(path)?.stat.mtime ?? null;
 	}
 
 	async headingExists(path: string, heading: string): Promise<boolean> {
-		const norm = this.normalizePath(path);
-		let file = this.app.vault.getAbstractFileByPath(norm);
-		if (!(file instanceof TFile)) {
-			file = this.metadataAdapter.getFirstLinkpathDest(path, '');
-		}
-		if (!(file instanceof TFile)) return false;
+		const file = this.resolveFile(path);
+		if (!file) return false;
 
 		const cache = this.metadataAdapter.getFileCache(file);
 		if (!cache?.headings || cache.headings.length === 0) return false;
@@ -165,6 +165,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		const allResults: SearchResult[] = [];
 
 		for (const file of files) {
+			if (this.ignored.ignores(file.path)) continue;
 			const baseLower = file.basename.toLowerCase();
 			const pathLower = file.path.toLowerCase();
 			const cache = this.metadataAdapter.getFileCache(file);
@@ -356,14 +357,8 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			return null;
 		}
 
-		let file = this.app.vault.getAbstractFileByPath(targetPath);
-		if (!(file instanceof TFile)) {
-			file = this.metadataAdapter.getFirstLinkpathDest(targetPath, '');
-		}
-
-		if (!(file instanceof TFile)) {
-			return null;
-		}
+		const file = this.resolveForRead(targetPath);
+		if (!file) return null;
 
 		const content = await this.app.vault.cachedRead(file);
 		const mtime = file.stat.mtime;
@@ -422,11 +417,8 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 	async readBinary(path: string): Promise<BinaryContent | null> {
 		const targetPath = path.trim();
 		if (!targetPath) return null;
-		let file = this.app.vault.getAbstractFileByPath(targetPath);
-		if (!(file instanceof TFile)) {
-			file = this.metadataAdapter.getFirstLinkpathDest(targetPath, '');
-		}
-		if (!(file instanceof TFile)) return null;
+		const file = this.resolveForRead(targetPath);
+		if (!file) return null;
 		const mimeType = binaryMimeForPath(file.path);
 		if (!mimeType) return null;
 		if (file.stat.size > MAX_BINARY_READ_BYTES) {
@@ -460,7 +452,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		};
 		const filtering = !isEmptyNoteFilter(filter);
 
-		const files = this.app.vault.getMarkdownFiles();
+		const files = this.visibleNotes();
 		const items: NoteListItem[] = [];
 
 		for (const file of files) {
@@ -517,11 +509,8 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		const targetPath = path.trim();
 		if (!targetPath) return null;
 
-		let file = this.app.vault.getAbstractFileByPath(targetPath);
-		if (!(file instanceof TFile)) {
-			file = this.metadataAdapter.getFirstLinkpathDest(targetPath, '');
-		}
-		if (!(file instanceof TFile)) return null;
+		const file = this.resolveForRead(targetPath);
+		if (!file) return null;
 
 		const content = await this.app.vault.cachedRead(file);
 		const cache = this.metadataAdapter.getFileCache(file);
@@ -553,7 +542,9 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		const outgoingLinks = Array.from(
 			new Set((cache?.links ?? []).map((l) => l.link)),
 		);
-		const backlinks = this.metadataAdapter.getBacklinks(file.path);
+		const backlinks = this.metadataAdapter
+			.getBacklinks(file.path)
+			.filter((source) => !this.ignored.ignores(source));
 
 		return {
 			path: file.path,
@@ -584,7 +575,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 
 		const folderPrefix = normalizeFolderPrefix(parsed.folder);
 		const notes: VaultOverviewNoteInput[] = [];
-		for (const file of this.app.vault.getMarkdownFiles()) {
+		for (const file of this.visibleNotes()) {
 			if (!this.isPathWithinVault(file.path)) continue;
 			if (isHiddenVaultPath(file.path)) continue;
 			if (!isPathInFolder(file.path, folderPrefix)) continue;
@@ -615,12 +606,11 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			);
 		}
 
-		const resolvedLinks = this.metadataAdapter.getResolvedLinks();
-		const unresolvedLinks = this.metadataAdapter.getUnresolvedLinks();
+		const resolvedLinks = withoutIgnoredLinks(this.metadataAdapter.getResolvedLinks(), this.ignored);
+		const unresolvedLinks = withoutIgnoredLinks(this.metadataAdapter.getUnresolvedLinks(), this.ignored);
 
 		if (parsed.view) {
-			const notePaths = this.app.vault
-				.getMarkdownFiles()
+			const notePaths = this.visibleNotes()
 				.map((f) => f.path)
 				.filter((p) => this.isPathWithinVault(p));
 			return buildVaultLinksResult({
@@ -634,7 +624,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		}
 
 		const targetPath = parsed.path ?? '';
-		const targetFile = this.resolveFile(targetPath);
+		const targetFile = this.resolveForRead(targetPath);
 		if (!targetFile) return null;
 		if (!this.isPathWithinVault(targetFile.path)) {
 			throw new Error(
@@ -664,7 +654,9 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 					resolvedPath: dest ? dest.path : null,
 					...(displayText ? { displayText } : {}),
 				};
-			});
+			})
+			// Left out rather than listed without a path, which would read as a broken link.
+			.filter((embed) => !embed.resolvedPath || !this.ignored.ignores(embed.resolvedPath));
 		const embeds = deduplicateEmbeds(rawEmbeds);
 
 		const rankedBacklinks = getRankedBacklinks(targetFile.path, resolvedLinks);
@@ -765,8 +757,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			unlinkedMentions = [];
 			if (terms.length > 0) {
 				const folderPrefix = normalizeFolderPrefix(parsed.folder);
-				const candidates = this.app.vault
-					.getMarkdownFiles()
+				const candidates = this.visibleNotes()
 					.filter(
 						(f) =>
 							f.path !== targetFile.path &&
@@ -817,12 +808,34 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		};
 	}
 
-	/** The file at a path, or the note a link to it resolves to. */
+	private visibleNotes(): TFile[] {
+		return this.app.vault.getMarkdownFiles().filter((f) => !this.ignored.ignores(f.path));
+	}
+
+	/**
+	 * The file at a path, or the note a link to it resolves to; null when it is
+	 * ignored. Everything the agent reads or changes is looked up here, so what
+	 * was validated and shown to the user is what a write hits.
+	 */
 	private resolveFile(path: string): TFile | null {
-		const file = this.app.vault.getAbstractFileByPath(this.normalizePath(path));
-		if (file instanceof TFile) return file;
+		const norm = this.normalizePath(path);
+		const file = this.app.vault.getAbstractFileByPath(norm);
+		if (file instanceof TFile) return this.ignored.ignores(file.path) ? null : file;
 		const linked = this.metadataAdapter.getFirstLinkpathDest(path, '');
-		return linked instanceof TFile ? linked : null;
+		if (!(linked instanceof TFile)) return null;
+		if (!this.ignored.ignores(linked.path)) return linked;
+		// An ignored note does not stand in the way of a visible one with the same name.
+		const suffix = `/${norm}`.toLowerCase();
+		return this.visibleNotes().find((f) => `/${f.path}`.toLowerCase().endsWith(suffix)) ?? null;
+	}
+
+	/**
+	 * `resolveFile` for a path the model asked to read. A path the rules match is
+	 * refused with the reason, so the model does not take the note for missing.
+	 */
+	private resolveForRead(path: string): TFile | null {
+		if (this.isIgnored(path)) throw new Error(ignoredPathMessage(path));
+		return this.resolveFile(path);
 	}
 
 	private async ensureParentFolder(normPath: string): Promise<void> {
@@ -890,12 +903,8 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 					previousContent: undefined,
 				});
 			} else if (op.type === 'edit') {
-				const norm = this.normalizePath(op.path);
-				let file = this.app.vault.getAbstractFileByPath(norm);
-				if (!(file instanceof TFile)) {
-					file = this.metadataAdapter.getFirstLinkpathDest(op.path, '');
-				}
-				if (file instanceof TFile) {
+				const file = this.resolveFile(op.path);
+				if (file) {
 					previousContent = await this.app.vault.read(file);
 					await this.app.vault.modify(file, op.content);
 				} else {
@@ -912,12 +921,8 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 				op.type === 'append' ||
 				op.type === 'update-frontmatter'
 			) {
-				const norm = this.normalizePath(op.path);
-				let file = this.app.vault.getAbstractFileByPath(norm);
-				if (!(file instanceof TFile)) {
-					file = this.metadataAdapter.getFirstLinkpathDest(op.path, '');
-				}
-				if (!(file instanceof TFile)) {
+				const file = this.resolveFile(op.path);
+				if (!file) {
 					throw new Error(`File not found for ${op.type}: "${op.path}"`);
 				}
 				previousContent = await this.app.vault.read(file);
@@ -987,12 +992,8 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			if (seenPaths.has(norm)) continue;
 			seenPaths.add(norm);
 
-			let file = this.app.vault.getAbstractFileByPath(norm);
-			if (!(file instanceof TFile)) {
-				file = this.metadataAdapter.getFirstLinkpathDest(op.path, '');
-			}
-
-			if (file instanceof TFile) {
+			const file = this.resolveFile(op.path);
+			if (file) {
 				const content = await this.app.vault.read(file);
 				files.push({
 					path: file.path,

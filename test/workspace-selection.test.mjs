@@ -253,3 +253,46 @@ test('workspace does no work on editor events while no conversation tab listens'
 		adapter.destroy();
 	}
 });
+
+test('an ignored note gives no context, and a rule change is told to listeners', () => {
+	const main = makeDocument();
+	const events = eventTarget();
+	const root = {};
+	const markdown = new MarkdownView();
+	Object.assign(markdown, {
+		getMode: () => 'source',
+		getViewType: () => 'markdown',
+		containerEl: { ownerDocument: main.doc, isConnected: true },
+		file: { path: 'Private/Diary.md' },
+		editor: { getSelection: () => 'a secret', getCursor: () => ({ line: 0, ch: 0 }) },
+	});
+	const leaf = { getRoot: () => root, view: markdown };
+	const tabs = ['Private/Diary.md', 'Private/Other.md', 'Home.md'];
+	const workspace = {
+		containerEl: { ownerDocument: main.doc }, rootSplit: root,
+		on: events.on, offref: (ref) => events.off(...ref),
+		getMostRecentLeaf: () => leaf,
+		iterateAllLeaves: (cb) => [leaf].forEach(cb),
+		iterateRootLeaves: (cb) =>
+			tabs.forEach((file) => cb({ getViewState: () => ({ type: 'markdown', state: { file } }) })),
+	};
+	let hidden = false;
+	const adapter = new ObsidianWorkspaceAdapter({ workspace }, {
+		includeOpenTabs: () => true,
+		ignored: { ignores: (path) => hidden && path.startsWith('Private/') },
+	});
+	const observed = [];
+	const unsubscribe = adapter.onContextChange((context) => observed.push(context));
+	try {
+		assert.equal(observed.at(-1).selection, 'a secret');
+		hidden = true;
+		adapter.refresh();
+		assert.equal(observed.at(-1).activeFile, undefined);
+		assert.equal(observed.at(-1).selection, undefined);
+		assert.equal(observed.at(-1).ignoredFile, 'Private/Diary.md');
+		assert.deepEqual(adapter.getActiveContext().openFiles, ['Home.md']);
+	} finally {
+		unsubscribe();
+		adapter.destroy();
+	}
+});

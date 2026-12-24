@@ -373,7 +373,10 @@ export class AntidianView extends ItemView implements HoverParent {
 	public toggleActiveNoteContext(): boolean | null {
 		const included = this.promptBar?.toggleActiveNoteContext() ?? null;
 		if (included === null) {
-			new Notice('No active note to toggle.');
+			// Says why when the open note is an ignored one.
+			if (!this.plugin.ignoreFile.refuses(this.contextService.getActiveContext().ignoredFile)) {
+				new Notice('No active note to toggle.');
+			}
 		} else {
 			new Notice(
 				included
@@ -1384,6 +1387,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				getCurrentModelLabel: () =>
 					this.modelMenuController.formatModelLabel(),
 				getActiveContext: () => this.contextService.getActiveContext(),
+				ignored: this.plugin.ignoreFile,
 				getConversations: () => {
 					const current = this.provider.getSessionId();
 					return this.mentionableConversations.filter((c) => c.id !== current);
@@ -1878,6 +1882,9 @@ export class AntidianView extends ItemView implements HoverParent {
 		};
 
 		try {
+			// The context follows the ignore rules as they are now.
+			await this.plugin.ignoreFile.refresh();
+			if (myToken !== this.turnToken) return;
 			const activeCtx = this.buildTurnActiveContext(queuedSelections);
 			const mentioned = conversationMentionsOf(text, chips);
 			if (mentioned.length > 0) activeCtx.mentionedConversations = mentioned;

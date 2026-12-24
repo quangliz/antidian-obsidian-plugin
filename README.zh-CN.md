@@ -77,6 +77,7 @@ Claude Code、Codex、Gemini CLI 等编程智能体也能在仓库文件夹里�
 
 - **发送给 Google 的内容**：你的消息、附加的内容，以及智能体在本次对话中读取的笔记，通过官方 Antigravity CLI 发送。
 - **保留在你电脑上的内容**：其他所有笔记、撤销快照，以及对话标题和追踪。
+- **对智能体隐藏的内容**：你在 [`.antidianignore`](GUIDE.zh-CN.md#对智能体隐藏笔记) 中列出的文件和文件夹，写法与 `.gitignore` 相同。
 - **无遥测**：Antidian 不做任何数据统计。它唯一的服务器是只监听 `127.0.0.1` 的仓库工具服务器，并且需要 token。
 
 Antidian 以本地进程的方式运行 Antigravity CLI。使用指南说明了[会发送什么，以及为什么需要执行命令和访问文件的权限](GUIDE.zh-CN.md#隐私与网络使用)。

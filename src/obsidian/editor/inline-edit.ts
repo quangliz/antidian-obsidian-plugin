@@ -37,6 +37,7 @@ import {
 import { InlineEditService } from '../../core/inline-edit/service';
 import { mapInlineEditRange } from '../../core/inline-edit/anchor';
 import type { PermissionMode } from '../../settings';
+import type { ObsidianIgnoreFile } from '../adapters/ignore-file';
 import { ANTIDIAN_ICON } from '../icon';
 
 const MAX_CONTEXT_FILES = 5;
@@ -139,6 +140,8 @@ function buildDecorations(
 export interface InlineEditControllerDeps {
 	app: App;
 	service: InlineEditService;
+	/** The files kept from the agent: not edited, mentioned, or sent. */
+	ignored: Pick<ObsidianIgnoreFile, 'ignores' | 'refuses'>;
 	getModelLabel: () => { name: string; effort?: string };
 	getPermissionMode?: () => PermissionMode;
 }
@@ -536,6 +539,7 @@ class ActiveInlineEditSession {
 			);
 			if (!(target instanceof TFile) || target.extension.toLowerCase() !== 'md' || seen.has(target.path)) continue;
 			seen.add(target.path);
+			if (this.controller.deps.ignored.refuses(target.path)) continue;
 			try {
 				const raw = await this.controller.deps.app.vault.cachedRead(target);
 				files.push({
@@ -727,7 +731,9 @@ class ActiveInlineEditSession {
 		const atMatch = before.match(/(?:^|\s)@([^\s]*)$/);
 		if (atMatch) {
 			const query = atMatch[1] ?? '';
-			const files = this.controller.deps.app.vault.getMarkdownFiles();
+			const files = this.controller.deps.app.vault
+				.getMarkdownFiles()
+				.filter((f) => !this.controller.deps.ignored.ignores(f.path));
 			const fuzzy = query ? prepareFuzzySearch(query) : null;
 			const scored = files
 				.map((f) => ({
@@ -861,6 +867,7 @@ export class InlineEditController {
 	}
 
 	open(editor: Editor, view: MarkdownView): void {
+		if (this.deps.ignored.refuses(view.file?.path)) return;
 		if (view.getMode() === 'preview') {
 			new Notice('Switch to editing view to use inline edit.');
 			return;

@@ -11,6 +11,7 @@ Everything Antidian does, in detail. For a short overview, see the [README](READ
 - [Reviewing edits](#reviewing-edits)
 - [Commands](#commands)
 - [Vault instructions](#vault-instructions)
+- [Hiding notes from the agent](#hiding-notes-from-the-agent)
 - [Slash commands and skills](#slash-commands-and-skills)
 - [MCP servers and companion plugins](#mcp-servers-and-companion-plugins)
 - [Buttons in notes and the plugin API](#buttons-in-notes-and-the-plugin-api)
@@ -137,6 +138,45 @@ Rules for one part of the vault go in an `AGENTS.md` (or `GEMINI.md`) inside tha
 
 The Antigravity CLI also loads lifecycle hooks (`.agents/hooks.json`) and agent plugins (`.agents/plugins/`) from the vault, and runs the commands they define as soon as a conversation starts. Because a vault you download or sync could carry them, Antidian lists them and asks before the first conversation, and again whenever they change. You can stop trusting them in **Settings → Antidian → Agent hooks and plugins**. The agent cannot create, change, move, or delete these files itself.
 
+## Hiding notes from the agent
+
+To keep files and folders from the agent, list them in a file named `.antidianignore` at the vault root. Obsidian does not show files whose name starts with a dot, so edit it in **Settings → Antidian → Ignored files**, which also counts how many files your patterns hide, or in any text editor. It is written like a `.gitignore`, one pattern per line:
+
+```gitignore
+# A folder and everything in it
+Journal/
+
+# One file in every client's folder
+Clients/*/contract.md
+
+# Every PDF
+*.pdf
+
+# Everything in Private except one note
+Private/*
+!Private/Reading list.md
+```
+
+Upper and lower case count as the same. To make an exception inside a folder, write the folder as `Private/*`, as above: with `Private/`, nothing in it can be let back in.
+
+The file follows your notes the way links do: when you rename or move a file or folder in Obsidian, or the agent moves one, the patterns that name it are updated and a notice says so. For example, renaming `Private` to `Personal` turns `Private/*` into `Personal/*`. Patterns that match by wildcard, such as `*.pdf`, stay as they are, and a note you move out of a hidden folder is no longer hidden, unless a pattern names the note itself. Obsidian does not report a rename made outside it, for example in your file manager, so update the file yourself then.
+
+The agent cannot read, search, list, edit, move, or delete a hidden file, or create one that a pattern matches. If it asks for one by its path, it is told that you keep it hidden. Links to and from hidden notes are left out of what it sees about links.
+
+Antidian does not send a hidden note for you either: when one is open, its name in the composer is struck through, and it is not used as context. Hidden notes are missing from the `@` menu, and adding a selection, attaching the file from the vault, or running an inline edit in it shows a notice instead.
+
+Changes to the file apply from your next message, or from the agent's next tool call in a running turn. If the file exists but cannot be read, everything is hidden until it can be.
+
+What it does not cover:
+
+- **Content already sent** stays in that conversation. Start a new one after hiding a note.
+- **Text in visible notes**: a note you did not hide is sent as written, including the name of a hidden note it links to or anything it quotes from it.
+- **Links when a note moves**: if the agent moves a visible note, Obsidian updates the links to it in hidden notes too. The agent may be told how many notes link to it, but not which hidden ones.
+- **Vault instructions, rules, and skills**: the Antigravity CLI reads the root `AGENTS.md` or `GEMINI.md`, and the rules and skills in `.agents/`, itself.
+- **Your own MCP servers and companion plugins** have their own access to files.
+- **What you paste, or attach from outside Obsidian**, is sent, even if it is a copy of a hidden file.
+- **Other devices**: Obsidian Sync does not sync this file, so create it on each device.
+
 ## Slash commands and skills
 
 Every command and skill the agent offers shows up after `/`, and each command also appears in the command palette as `Antidian: Run /<name>`, so you can bind it to a hotkey. It runs on the selected text, if any.
@@ -179,6 +219,7 @@ In **Settings → Antidian** you can:
 - turn off **Inline editor diff** to review edits in the sidebar instead of inside the note;
 - turn on **Include open tabs** (see [Privacy](#privacy-and-network-use));
 - open or create your vault instructions;
+- choose the **Ignored files** the agent cannot see (see [Hiding notes from the agent](#hiding-notes-from-the-agent));
 - manage skills, MCP servers, and companion plugins, and check for updates to the Antigravity CLI;
 - under **Advanced**: use your own copy of the Antigravity CLI, trust a company certificate (for a corporate proxy or VPN), or show raw tool data for troubleshooting.
 
@@ -192,7 +233,7 @@ Antidian runs Google's official Antigravity CLI (`agy`) in the background. The a
 
 ## Privacy and network use
 
-- **What is sent to Google**: Antidian signs in with your Google account and sends your prompts, attached media, and the notes and files read during a conversation to Google's Antigravity backend through `agy`. It never uploads your whole vault. To see exactly what a turn sent, open its trace (the eye icon under its answer): your message, the attached Obsidian context, attachments, and every tool result the model received, with their sizes. Antidian keeps its own conversation data in the `sessions/` folder of its plugin folder, not in `data.json`: custom titles, forks, side-thread titles, pinned and deleted conversations, and a little about each turn for its trace (times, tool names, permission mode; no note text). With **Include open tabs** turned on (off by default), the names, headings, and tags of your other open notes are sent too, but not their text.
+- **What is sent to Google**: Antidian signs in with your Google account and sends your prompts, attached media, and the notes and files read during a conversation to Google's Antigravity backend through `agy`. It never uploads your whole vault, and it leaves out the files you list in `.antidianignore` (see [Hiding notes from the agent](#hiding-notes-from-the-agent) for what that does not cover). To see exactly what a turn sent, open its trace (the eye icon under its answer): your message, the attached Obsidian context, attachments, and every tool result the model received, with their sizes. Antidian keeps its own conversation data in the `sessions/` folder of its plugin folder, not in `data.json`: custom titles, forks, side-thread titles, pinned and deleted conversations, and a little about each turn for its trace (times, tool names, permission mode; no note text). With **Include open tabs** turned on (off by default), the names, headings, and tags of your other open notes are sent too, but not their text.
 - **Backend binary**: if `agy` is not installed, Antidian downloads the official Antigravity CLI from Google's release endpoint and verifies it before running it. You can point to your own binary in **Settings → Antidian → Advanced**.
 - **Undo history**: so changes can be undone after a restart, copies of notes as they were before each change are kept in the plugin folder (`change-history.json`, at most about 5 MB). They stay on your computer unless you sync your `.obsidian` folder. Clear them from the **Agent changes** window.
 - **Hooks and agent plugins in the vault**: these run commands on your computer outside Antidian's checks, so Antidian asks before a conversation starts whenever the vault has any you have not trusted as they are (see [Vault instructions](#vault-instructions)). Your choice is kept on this device, not in the vault.

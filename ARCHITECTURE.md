@@ -27,6 +27,7 @@ Antidian enforces a strict one-way dependency boundary (`src/main.ts` → `src/o
 - `src/core/` — Pure harness runtime with **no Obsidian SDK imports**:
   - `agent/` — Agent orchestration loop and default system prompt.
   - `context/` — `ContextCompiler` (deduplicated active note outline/selection and selected Canvas cards, Plan Mode notice, forked context handling); `PromptHistoryNavigator` for ↑/↓ recall in the composer; `TurnQueueManager`, the single-slot queue for messages sent while a turn runs; **Send now** steers it into the running turn, see Steering below).
+  - `ignore.ts` — `IgnoreRules`, the vault's `.antidianignore` (see [Ignored Files](#ignored-files)).
   - `link-graph.ts` — Pure vault link graph traversal, backlink context extraction, 2-hop neighborhood BFS, vault topology views (`unresolved`, `orphans`, `hubs`), and opt-in unlinked mention matching.
   - `search.ts` — `rankSearchResults`: one `search_notes` result per file (its best match, scored up for further matches, `matches` count), at most 50.
   - `vault-overview.ts` — Pure zero-disk-I/O vault taxonomy rollup (depth-capped folder direct/recursive counts, normalized nested tag frequencies, and frontmatter property types with privacy-safe repeated-only sample values).
@@ -43,7 +44,7 @@ Antidian enforces a strict one-way dependency boundary (`src/main.ts` → `src/o
   - `transactions/` — `ChangeStagingManager`, `StagedVaultOverlay`, `ChangeSetValidator`, `ChangeSetDiffGenerator`, `MutationGate`, `ChangeSetApplicator`, `ChangeHistory` (with content hashing, conflict-aware undo, and redo snapshots), pending review queue helpers (`pending-review.ts`), and Markdown structural helpers (including atomic multi-hunk `applyMultiBlockReplace`).
   - `types/` — Core domain and service interfaces (`vault`, `context`, `changes`, `model`, `sessions`, `elicitation`, `plan`, `permissions`, `companion-mcp`).
 - `src/obsidian/` — Obsidian SDK integration:
-  - `adapters/` — `Vault`, `MetadataCache`, `Workspace`, and `Editor` adapters.
+  - `adapters/` — `Vault`, `MetadataCache`, `Workspace`, and `Editor` adapters, and `ObsidianIgnoreFile` (`ignore-file.ts`), which loads `.antidianignore`.
   - `commands/` — Command palette registrations and editor context menu hooks.
   - `editor/` — CodeMirror 6 `InlineDiffController` for inline write approvals and `revealPendingReview` navigation in open Markdown views. `inline-edit.ts` keeps proposed edit anchors per CodeMirror editor; Accept checks the original file, current selection and permission mode before applying through Obsidian’s editor undo history.
   - `api.ts` — `createAntidianApi`, the frozen public API at `app.plugins.plugins.antidian.api` (`prompt`, `runCommand`, `listCommands`, `isRunning`, `stop`). Prompts run in the sidebar like typed ones and follow the permission mode.
@@ -118,6 +119,26 @@ Both kinds are allowed without asking, except mutating tools in Plan mode (see [
 
 - **Folder instructions**: `agy` reads rule files only from its working directory and its parents, so an `AGENTS.md` or `GEMINI.md` inside a vault folder is never loaded by it. `ContextCompiler` sends those of the active note's folders (`folderInstructionCandidates`, outermost first, vault root and dot-folders left out, each cut to 24 KB on a line boundary) with the turn context, as `Folder instructions` blocks. A file is sent once per session and again when its text changes (`sentFolderRules`, keyed by a content hash); `/compact`, a new session, or a fork by text sends them again.
 - **Executable customizations**: `agy` also loads `hooks.json`, `plugins.json`, `mcp_config.json`, and `plugins/<name>/{hooks.json,mcp_config.json,mcp.json}` from `.agents/` (or `.agent/`, `_agents/`, `_agent/`) in the vault and runs what they define (hook commands through `sh -c`, plugin MCP servers as processes) on `session/new` and before model calls, without asking and outside `classifyToolPermission`. Verified with `agy` 1.5.27 in both `-p` and `acp` mode; `enableJsonHooks: false` in its `settings.json` does not turn them off. `findExecutableCustomizations` (`src/core/workspace-customizations.ts`, pure) lists them, and `createWorkspaceTrustGuard` (`src/obsidian/workspace-trust.ts`) runs as the client's `guardWorkspace` option before every `session/new`, `session/load`, `session/resume`, `session/fork`, and `session/prompt` (agy reads hooks when a prompt runs, so a session created before the files appeared must not slip through) (in the sidebar, inline edit, and side question clients): when the files' fingerprint (paths and contents) is not the trusted one, it asks with `ConfirmActionModal` and throws if the user declines. The trusted fingerprint is kept in `window.localStorage`, not in the vault's `data.json`, so a vault cannot ship its own trust. **Settings → Agent hooks and plugins** shows the files and can revoke the trust. The agent cannot write them: `ChangeSetValidator` refuses any change that creates, edits, moves, deletes, or moves a file onto one of these paths (`isExecutableCustomizationPath`, case-insensitive: the root `hooks.json`, `plugins.json`, `mcp_config.json`, and everything under `plugins/` of each root) with `protected_path`, in every permission mode.
+## Ignored Files
+
+`.antidianignore` at the vault root lists, in `.gitignore` syntax, the files the user keeps from the agent. `IgnoreRules` (`src/core/ignore.ts`, pure, on the `ignore` package) answers `ignores(path)` for one version of the file, whatever the case or Unicode form of the path, and keeps its answers, since one `inspect_links` asks about every link in the vault. Its last rule hides the file itself, so the agent can neither read nor edit its limits.
+
+**Loading**: Obsidian does not index dot files or report their changes. `ObsidianIgnoreFile.refresh()` therefore checks the file's `mtime` and size on disk at startup, before each turn, before every vault tool call (`ToolRegistry`'s `beforeCall`), when the main window gets focus, and after a save in `IgnoreFileModal` (**Settings → Ignored files**), and reads it only when they changed. If the file exists but cannot be read, every file is hidden (`IGNORE_EVERYTHING`).
+
+**Renames**: Obsidian updates links in notes, not paths in this file, so `ObsidianIgnoreFile.renamed()` gets every vault `rename` event (a folder reports itself, then all in it; they are handled as one update) and `followRenames` (`src/core/ignore.ts`, pure) rewrites the lines whose leading segments name the old path. A name-only pattern (`Journal/`) stays name-only if the new name is unique in the vault, else becomes the full path; if other items still have the old name, its line is kept and one is added. Exceptions (`!`) always get the full path, and a line that was not hiding the moved file does not follow it, so a move by the agent cannot loosen the rules. `refresh()` waits for pending renames, so no turn or tool call sees the new path before the rules cover it; if the file cannot be written, the updated rules still apply in memory. An open `IgnoreFileModal` applies the same update to its unsaved text (`onRenames`).
+
+**Enforcement** is where vault content is read, not in each tool:
+
+- `ObsidianVaultAdapter` leaves ignored files out of search, lists, the overview, embeds, and link data (`withoutIgnoredLinks`). A path or link that matches a rule as written throws `ignoredPathMessage`, whether or not the file exists, so the answer does not reveal that. A title that leads only to an ignored note reads as missing, and a visible note of the same name is still found.
+- `ObsidianNoteTemplateService` does the same for templates and the daily note.
+- `ChangeSetValidator` refuses operations on an ignored path, and moves to one, with `ignored_path`.
+- `ObsidianWorkspaceAdapter` passes its context through `withoutIgnoredContext`. An ignored open note is named only in `ActiveContext.ignoredFile`, for the composer to strike through; `ContextCompiler` never sends that field.
+- What the user picks (selections, `@` mentions, vault attachments, slash commands on a selection, inline edit) is checked with `ObsidianIgnoreFile.refuses`, which shows a notice.
+
+Any new code that hands vault content to the model must ask `ignores` first.
+
+**Not filtered**: undo and redo (`readCurrentFile`, snapshots) and the user's own live charts, which do not reach the model, and `VaultService.getBacklinks`, which counts the notes a move rewrites or a delete leaves with broken links, for the review card and the risk check. Obsidian rewrites links in ignored notes too, so the user should see the real number; the model gets only that number, when Auto mode asks about a move. **Out of reach**: files `agy` reads itself (root rules, `.agents/`), other MCP servers and companion plugins, and files attached from outside Obsidian.
+
 ## Tool Permissions
 
 `agy` sends `session/request_permission` before a built-in tool or MCP call runs, and **ends the turn when one is refused**. `classifyToolPermission` (`src/core/models/tool-permissions.ts`, pure) decides each request from the tool name (`toolCall.name`, else the raw name its `tool_call` update gave, else the title) and its arguments:
@@ -188,7 +209,7 @@ Write tools do not mutate the vault directly. Every write passes through a trans
 tool call
   → ChangeStagingManager (stages operation into a ChangeSet)
   → StagedVaultOverlay (provides read-your-own-writes within the turn)
-  → ChangeSetValidator (checks vault path boundaries, protected agy files, stale baseMtime, target uniqueness)
+  → ChangeSetValidator (checks vault path boundaries, protected agy files, ignored files, stale baseMtime, target uniqueness)
   → ChangeSetDiffGenerator (computes line/hunk diffs)
   → MutationGate (invoked via ToolContext.reviewMutation):
       • ask  → asks for Approve / Reject in the sidebar trace and InlineDiffController,

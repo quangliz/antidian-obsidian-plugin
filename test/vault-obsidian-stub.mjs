@@ -18,6 +18,7 @@ export class TFolder {
 }
 export class App {}
 export class MetadataCache {}
+export class Notice {}
 export const CachedMetadata = undefined;
 export const EmbedCache = undefined;
 export const FrontmatterLinkCache = undefined;
@@ -95,6 +96,29 @@ export function createFakeApp(initialFiles = {}) {
 			return put(path, content);
 		},
 		createFolder: async () => {},
+		getAllLoadedFiles: () => {
+			const folders = new Set();
+			for (const path of files.keys()) {
+				const parts = path.split('/').slice(0, -1);
+				parts.forEach((_, i) => folders.add(parts.slice(0, i + 1).join('/')));
+			}
+			return [...[...folders].map((path) => new TFolder(path)), ...vault.getFiles()];
+		},
+	};
+	/** Renames a file, or a folder with all in it, and reports each like Obsidian's `rename` event. */
+	const rename = (from, to, onRename = () => {}) => {
+		const moved = [];
+		for (const [path, entry] of [...files]) {
+			if (path !== from && !path.startsWith(`${from}/`)) continue;
+			files.delete(path);
+			const next = to + path.slice(from.length);
+			const { mtime } = entry.file.stat;
+			files.set(next, { file: Object.assign(entry.file, new TFile(next, mtime)), content: entry.content });
+			caches.set(next, caches.get(path));
+			moved.push([entry.file, path]);
+		}
+		if (moved[0]?.[1] !== from) onRename(new TFolder(to), from);
+		for (const [file, oldPath] of moved) onRename(file, oldPath);
 	};
 	const metadataCache = {
 		resolvedLinks: {},
@@ -112,6 +136,7 @@ export function createFakeApp(initialFiles = {}) {
 	};
 	return {
 		app: { vault, metadataCache, fileManager: {} },
+		rename,
 		contentOf: (path) => files.get(path)?.content ?? null,
 		freezeCache: () => {
 			frozen = true;

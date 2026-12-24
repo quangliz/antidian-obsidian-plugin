@@ -6,6 +6,7 @@ import {
 	usesTemplaterSyntax,
 	withMarkdownExtension,
 } from '../templates';
+import { ignoredPathMessage } from '../ignore';
 import type { NoteTemplateService } from '../types/templates';
 import type { Tool, ToolContext } from './index';
 
@@ -48,6 +49,7 @@ export function createGetDailyNoteTool(
 			const format = config.format.trim() || 'YYYY-MM-DD';
 			const name = service.formatDate(date, format);
 			const path = dailyNotePath(config.folder, name);
+			if (service.isIgnored?.(path)) return { error: ignoredPathMessage(path) };
 			const exists = service.exists(path);
 			const result: DailyNoteResult = {
 				date,
