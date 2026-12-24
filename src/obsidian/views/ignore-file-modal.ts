@@ -1,6 +1,7 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
-import { IGNORE_FILE, IgnoreRules, type IgnoreMatcher } from '../../core/ignore';
+import { IGNORE_FILE, IgnoreRules, describeIgnored, type IgnoreMatcher } from '../../core/ignore';
 import type { ObsidianIgnoreFile } from '../adapters/ignore-file';
+import { findCliFiles } from '../vault-instructions';
 
 /** Edits `.antidianignore`, which Obsidian itself cannot open, and counts what it hides. */
 export class IgnoreFileModal extends Modal {
@@ -17,8 +18,9 @@ export class IgnoreFileModal extends Modal {
 	async onOpen(): Promise<void> {
 		const { contentEl } = this;
 		let text: string;
+		let cliFiles: string[];
 		try {
-			text = await this.ignoreFile.read();
+			[text, cliFiles] = await Promise.all([this.ignoreFile.read(), findCliFiles(this.app)]);
 		} catch (err) {
 			new Notice(`Could not read ${IGNORE_FILE}: ${err instanceof Error ? err.message : String(err)}`);
 			this.close();
@@ -43,7 +45,7 @@ export class IgnoreFileModal extends Modal {
 		area.value = text;
 
 		const save = new Setting(contentEl);
-		const showCount = () => save.setDesc(describeIgnored(this.app, new IgnoreRules(area.value)));
+		const showCount = () => showIgnored(save, this.app, new IgnoreRules(area.value), cliFiles);
 		area.addEventListener('input', showCount);
 		showCount();
 		// The settings have their own window, so files can be renamed meanwhile.
@@ -78,9 +80,15 @@ export class IgnoreFileModal extends Modal {
 	}
 }
 
-/** How many of the vault's files the rules hide, for the settings. */
-export function describeIgnored(app: App, rules: IgnoreMatcher): string {
-	const files = app.vault.getFiles();
-	const hidden = files.filter((f) => rules.ignores(f.path)).length;
-	return `Hides ${hidden} of ${files.length} files from the agent.`;
+/** Says under a setting, after `lead`, how many of the vault's files the rules hide, and which they cannot. */
+export function showIgnored(
+	setting: Setting,
+	app: App,
+	rules: IgnoreMatcher,
+	cliFiles: readonly string[],
+	lead = '',
+): void {
+	const { count, warning } = describeIgnored(rules, app.vault.getFiles().map((file) => file.path), cliFiles);
+	setting.setDesc(lead + count);
+	if (warning) setting.descEl.createDiv({ cls: 'antidian-ignore-warning', text: warning });
 }

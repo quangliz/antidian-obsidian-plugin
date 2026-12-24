@@ -176,7 +176,7 @@ What it does not cover:
 - **Content already sent** stays in that conversation. Start a new one after hiding a note.
 - **Text in visible notes**: a note you did not hide is sent as written, including the name of a hidden note it links to or anything it quotes from it.
 - **Links when a note moves**: if the agent moves a visible note, Obsidian updates the links to it in hidden notes too. The agent may be told how many notes link to it, but not which hidden ones.
-- **Vault instructions, rules, and skills**: the Antigravity CLI reads the root `AGENTS.md` or `GEMINI.md`, and the rules and skills in `.agents/`, itself.
+- **Vault instructions, rules, and skills**: the Antigravity CLI reads the root `AGENTS.md` or `GEMINI.md`, and the rules and skills in `.agents/`, itself. If a pattern matches one of them, **Ignored files** in the settings names it.
 - **Your own MCP servers and companion plugins** have their own access to files.
 - **What you paste, or attach from outside Obsidian**, is sent, even if it is a copy of a hidden file.
 - **Other devices**: Obsidian Sync does not sync this file, so create it on each device.

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { createFakeApp, TFile } from './vault-obsidian-stub.mjs';
-import { IgnoreRules, followRenames, withoutIgnoredContext, withoutIgnoredLinks } from '../src/core/ignore.ts';
+import { IgnoreRules, describeIgnored, followRenames, withoutIgnoredContext, withoutIgnoredLinks } from '../src/core/ignore.ts';
 import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
 import { ChangeStagingManager, StagedVaultOverlay } from '../src/core/transactions/index.ts';
 import { createReadOnlyToolRegistry, createVaultToolRegistry } from '../src/core/tools/vault-registry.ts';
@@ -161,6 +161,24 @@ test('a title finds the visible note, never the ignored one', async () => {
 	assert.equal(vault.resolveFilePath('Plan'), 'Projects/Plan.md');
 	const { vault: other } = setup('Projects/\n');
 	assert.equal(other.resolveFilePath('Plan'), 'Private/Plan.md');
+	// A title that ends like a file name.
+	const { app } = createFakeApp({ 'Private/setup.js.md': SECRET, 'Projects/setup.js.md': 'x' });
+	const named = new ObsidianVaultAdapter(app, new IgnoreRules('Private/'));
+	assert.equal(named.resolveFilePath('setup.js'), 'Projects/setup.js.md');
+});
+
+test('the settings say which matching files the CLI still reads', () => {
+	const files = ['AGENTS.md', 'Home.md', 'Private/a.md', 'scan.pdf'];
+	const cliFiles = ['AGENTS.md', '.agents/rules/style.md', '.agents/skills/a/SKILL.md', '.agents/skills/b/SKILL.md'];
+	const describe = (rules) => describeIgnored(new IgnoreRules(rules), files, cliFiles);
+	assert.deepEqual(describe('Private/'), { count: 'Hides 1 of 4 files from the agent.', warning: null });
+	assert.deepEqual(describe('/AGENTS.md'), {
+		count: 'Hides 0 of 4 files from the agent.',
+		warning: 'Not hidden: AGENTS.md. The Antigravity CLI reads this file itself, whatever the patterns say.',
+	});
+	const all = describe('*.md');
+	assert.equal(all.count, 'Hides 2 of 4 files from the agent.');
+	assert.match(all.warning, /^Not hidden: AGENTS\.md, \.agents\/rules\/style\.md, \.agents\/skills\/a\/SKILL\.md, and 1 more\. .* these files /);
 });
 
 test('no change can touch an ignored path', async () => {

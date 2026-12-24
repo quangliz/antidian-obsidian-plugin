@@ -5645,6 +5645,12 @@ body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
 	font-family: var(--font-monospace);
 }
 
+.antidian-ignore-warning {
+	margin-top: var(--size-4-1);
+	color: var(--text-warning);
+	overflow-wrap: anywhere;
+}
+
 /* ── Turn trace (timeline + what was sent) ───────────────────────────────── */
 
 .antidian-trace-modal {

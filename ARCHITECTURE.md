@@ -137,6 +137,8 @@ Both kinds are allowed without asking, except mutating tools in Plan mode (see [
 
 Any new code that hands vault content to the model must ask `ignores` first.
 
+**Out of reach**: `agy` reads the root instruction files, rules, and skills itself (see [Vault Instructions](#vault-instructions)). `describeIgnored` does not count them as hidden, and the settings name those the rules match (`findCliFiles`).
+
 **Not filtered**: undo and redo (`readCurrentFile`, snapshots) and the user's own live charts, which do not reach the model, and `VaultService.getBacklinks`, which counts the notes a move rewrites or a delete leaves with broken links, for the review card and the risk check. Obsidian rewrites links in ignored notes too, so the user should see the real number; the model gets only that number, when Auto mode asks about a move. **Out of reach**: files `agy` reads itself (root rules, `.agents/`), other MCP servers and companion plugins, and files attached from outside Obsidian.
 
 ## Tool Permissions

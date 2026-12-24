@@ -58,6 +58,31 @@ export class IgnoreRules implements IgnoreMatcher {
 	}
 }
 
+/** Most files named in the warning of `describeIgnored`. */
+const MAX_NAMED = 3;
+
+/**
+ * What the rules hide of `files`, for the settings. `cliFiles` are those `agy`
+ * reads itself: the rules cannot keep them from the model, so matching ones get
+ * a warning and do not count as hidden.
+ */
+export function describeIgnored(
+	rules: IgnoreMatcher,
+	files: readonly string[],
+	cliFiles: readonly string[],
+): { count: string; warning: string | null } {
+	const stillRead = cliFiles.filter((path) => rules.ignores(path));
+	const hidden = files.filter((path) => rules.ignores(path) && !stillRead.includes(path)).length;
+	const more = stillRead.length - MAX_NAMED;
+	const names = stillRead.slice(0, MAX_NAMED).join(', ') + (more > 0 ? `, and ${more} more` : '');
+	return {
+		count: `Hides ${hidden} of ${files.length} files from the agent.`,
+		warning: names
+			? `Not hidden: ${names}. The Antigravity CLI reads ${stillRead.length === 1 ? 'this file' : 'these files'} itself, whatever the patterns say.`
+			: null,
+	};
+}
+
 /** A file or folder and where the vault has it. */
 export interface VaultPath {
 	path: string;

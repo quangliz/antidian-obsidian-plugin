@@ -34,9 +34,9 @@ import {
 import { isCompanionMcpServerRunning } from './core/types/companion-mcp';
 import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
 import { McpServerModal } from './obsidian/views/mcp-server-modal';
-import { findInstructionFiles, openVaultInstructions } from './obsidian/vault-instructions';
+import { findCliFiles, findInstructionFiles, openVaultInstructions } from './obsidian/vault-instructions';
 import { describeInstructionFiles } from './core/vault-instructions';
-import { IgnoreFileModal, describeIgnored } from './obsidian/views/ignore-file-modal';
+import { IgnoreFileModal, showIgnored } from './obsidian/views/ignore-file-modal';
 import { VaultSkillSettings } from './obsidian/views/skills-settings-view';
 import { inspectWorkspaceCustomizations, saveTrusted } from './obsidian/workspace-trust';
 
@@ -404,10 +404,9 @@ export class AntidianSettingTab extends PluginSettingTab {
 
 	private renderIgnoredFiles(setting: Setting): void {
 		const { ignoreFile } = this.plugin;
+		const lead = 'Files and folders the agent cannot see, listed in .antidianignore at the vault root. ';
 		const describe = () =>
-			setting.setDesc(
-				`Files and folders the agent cannot see, listed in .antidianignore at the vault root. ${describeIgnored(this.app, ignoreFile)}`,
-			);
+			void findCliFiles(this.app).then((cliFiles) => showIgnored(setting, this.app, ignoreFile, cliFiles, lead));
 		describe();
 		setting.addButton((button) =>
 			button.setButtonText('Edit').onClick(() => new IgnoreFileModal(this.app, ignoreFile, describe).open()),

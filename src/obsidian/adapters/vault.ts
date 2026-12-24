@@ -825,8 +825,11 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		if (!(linked instanceof TFile)) return null;
 		if (!this.ignored.ignores(linked.path)) return linked;
 		// An ignored note does not stand in the way of a visible one with the same name.
-		const suffix = `/${norm}`.toLowerCase();
-		return this.visibleNotes().find((f) => `/${f.path}`.toLowerCase().endsWith(suffix)) ?? null;
+		// `norm` lacks the ".md" of a title that ends like a file name, such as "setup.js".
+		const endings = [`/${norm}`, `/${norm}.md`].map((ending) => ending.toLowerCase());
+		return (
+			this.visibleNotes().find((f) => endings.some((ending) => `/${f.path}`.toLowerCase().endsWith(ending))) ?? null
+		);
 	}
 
 	/**
