@@ -72,7 +72,8 @@ import logoUrl from '../../../assets/logo-hero.png';
 import { formatForkedTitle, UNTITLED_SESSION } from './session-format';
 import { attachmentLabel } from './attachments';
 import { renderTabMark } from './tab-mark';
-import { savedConversation, type TabActivity } from './tab-state';
+import { describeTab, savedConversation, type TabActivity } from './tab-state';
+import { notifyAway } from '../desktop-notification';
 import { rewindConversationIndex } from '../../core/sessions/conversation-index';
 import { chooseRewind } from './rewind-modal';
 import { summarizeHistoryEntry } from './rewind-format';
@@ -227,7 +228,10 @@ export class AntidianView extends ItemView implements HoverParent {
 	private set isRunning(value: boolean) {
 		if (this.running === value) return;
 		this.running = value;
-		if (!value && !this.isOnScreen()) this.unseen = true;
+		if (!value) {
+			if (!this.isOnScreen()) this.unseen = true;
+			this.notifyAway();
+		}
 		this.saveState();
 		this.plugin.notifyTabsChanged();
 	}
@@ -814,6 +818,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	/** Marks this tab as waiting for the user while `ask` is open. */
 	private async whileAsking<T>(ask: () => Promise<T>): Promise<T> {
 		this.asking++;
+		this.notifyAway();
 		this.plugin.notifyTabsChanged();
 		try {
 			return await ask();
@@ -821,6 +826,20 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.asking--;
 			this.plugin.notifyTabsChanged();
 		}
+	}
+
+	/** Tells a user who is in another app what this tab needs. */
+	private notifyAway(): void {
+		if (this.plugin.settings.desktopNotifications === false) return;
+		// Afterwards: a queued message may start the next answer in the same moment.
+		window.setTimeout(() => {
+			const mark = describeTab({ ...this.activity(), unseen: true });
+			if (!mark || mark.state === 'answering' || !this.containerEl.isConnected) return;
+			notifyAway(this.currentTitle(), mark.label, `antidian-${this.getSessionId() ?? ''}`, () => {
+				this.containerEl.win.focus();
+				void this.plugin.revealView(this);
+			});
+		}, 0);
 	}
 
 	/** Closes this tab, asking first when that would reject edits the user has not decided on. */

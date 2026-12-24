@@ -54,6 +54,8 @@ export interface AntidianSettings {
 	caCertificates?: string;
 	/** Highlight pending write approvals inline in open Markdown editors. */
 	enableInlineDiff?: boolean;
+	/** Notify through the system when a conversation needs the user while they are in another app. */
+	desktopNotifications?: boolean;
 	/** Send the outlines (not the text) of other notes open in tabs with each prompt. */
 	includeOpenTabs?: boolean;
 	/** Show raw tool arguments and output in the thinking trace (for debugging). */
@@ -75,6 +77,7 @@ export const DEFAULT_SETTINGS: AntidianSettings = {
 	cliPath: '',
 	caCertificates: '',
 	enableInlineDiff: true,
+	desktopNotifications: true,
 	includeOpenTabs: false,
 	showRawToolData: false,
 };
@@ -186,6 +189,11 @@ export class AntidianSettingTab extends PluginSettingTab {
 						name: 'Inline editor diff',
 						desc: 'Show pending write approvals directly inside open notes with accept and reject actions.',
 						render: (setting) => this.renderInlineDiff(setting),
+					},
+					{
+						name: 'Desktop notifications',
+						desc: 'While you are in another app, tell you when an answer ends or the agent waits for you. Shows the title of the conversation, never its text.',
+						render: (setting) => this.renderDesktopNotifications(setting),
 					},
 					{
 						name: 'Include open tabs',
@@ -362,6 +370,15 @@ export class AntidianSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				});
 		});
+	}
+
+	private renderDesktopNotifications(setting: Setting): void {
+		setting.addToggle((toggle) =>
+			toggle.setValue(this.plugin.settings.desktopNotifications !== false).onChange(async (value) => {
+				this.plugin.settings.desktopNotifications = value;
+				await this.plugin.saveSettings();
+			}),
+		);
 	}
 
 	private renderIncludeOpenTabs(setting: Setting): void {
