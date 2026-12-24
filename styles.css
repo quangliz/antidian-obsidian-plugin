@@ -226,13 +226,43 @@ body {
 	white-space: nowrap;
 }
 
-.antidian-tab-running {
+/* What a conversation needs from the user (tab-mark.ts), the same in the tab
+   list and the conversation list: a 12px icon, or a 6px dot while answering. */
+.antidian-tab-mark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 12px;
+	height: 12px;
+	--icon-size: 12px;
+}
+
+.antidian-tab-mark.is-asking {
+	color: var(--text-warning);
+}
+
+.antidian-tab-mark.is-review {
+	color: var(--text-accent);
+}
+
+.antidian-tab-mark.is-unseen {
+	color: var(--text-success);
+}
+
+.antidian-tab-mark.is-answering::before {
+	content: '';
 	width: 6px;
 	height: 6px;
-	flex-shrink: 0;
 	border-radius: 50%;
 	background-color: var(--interactive-accent);
 	animation: antidian-session-pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.antidian-tab-mark.is-answering::before {
+		animation: none;
+	}
 }
 
 .antidian-tab .antidian-tab-close {
@@ -323,7 +353,7 @@ button.antidian-nav-btn {
 }
 
 /* ------------------------------------------------------------- */
-/* Session drawer (slides in from the left)                      */
+/* Conversation list (a drawer from the left, or a column)       */
 /* ------------------------------------------------------------- */
 
 .antidian-session-drawer {
@@ -431,6 +461,34 @@ button.antidian-nav-btn {
 @keyframes antidian-drawer-fade {
 	from { opacity: 0; }
 	to { opacity: 1; }
+}
+
+/* As a column beside the chat, in views with room for it (columnWidth in
+   tab-state.ts): the view's left padding makes the room, past Obsidian's own
+   rule for it. **New Conversation** stands level with the nav row (both 32px,
+   12px from the top), so the column needs no close button of its own: the
+   nav's list button turns it off. */
+.view-content.antidian-sidebar-container.has-session-column {
+	padding-left: calc(var(--antidian-session-column) + var(--size-4-3));
+}
+
+.antidian-session-drawer.is-column {
+	right: auto;
+	z-index: 1;
+	width: var(--antidian-session-column);
+	overflow: visible;
+}
+
+.antidian-session-drawer.is-column .antidian-session-drawer-panel {
+	width: 100%;
+	max-width: none;
+	padding-top: var(--size-4-3);
+	box-shadow: none;
+	animation: none;
+}
+
+.antidian-session-drawer.is-column button.antidian-session-drawer-close {
+	display: none;
 }
 
 button.antidian-session-drawer-close {
@@ -3380,6 +3438,29 @@ button.antidian-rdiff-toggle-btn.is-active {
 	border: 1px solid var(--background-modifier-border);
 }
 
+.antidian-user-media-file {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 100%;
+	padding: 2px 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	font-size: var(--font-ui-smaller);
+	--icon-size: 14px;
+}
+
+.antidian-user-media-file > span:first-child {
+	display: inline-flex;
+	flex-shrink: 0;
+}
+
+.antidian-user-media-file-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 /* Doubled class: must outrank the display of the element it hides. */
 .antidian-hidden.antidian-hidden {
 	display: none;
@@ -5508,20 +5589,66 @@ body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
 	background-color: var(--text-selection);
 }
 
-/* ── Skill modal (Settings → Skills) ─────────────────────────────────────── */
+/* ── Find in conversation ─────────────────────────────────────────────────── */
 
-/* The instructions field runs the modal's full width under its label, so a
-   long SKILL.md body stays readable; the other fields are ordinary rows. */
+.antidian-find-bar {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	gap: 2px;
+	padding: 6px 0;
+}
+
+.antidian-find-bar .antidian-session-search {
+	flex: 1;
+	min-width: 0;
+	margin: 0 4px 0 0;
+}
+
+.antidian-find-count {
+	flex-shrink: 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+:root::highlight(antidian-find),
+::highlight(antidian-find) {
+	background-color: var(--text-highlight-bg);
+}
+
+:root::highlight(antidian-find-current),
+::highlight(antidian-find-current) {
+	background-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+/* ── Skill and ignored files modals (Settings) ───────────────────────────── */
+
+/* These text fields run the modal's full width under their label, so a long
+   text stays readable; the other fields are ordinary rows. */
+.antidian-ignore-modal .antidian-ignore-setting,
 .antidian-skill-modal .antidian-skill-instructions-setting {
 	flex-wrap: wrap;
 	gap: var(--size-4-2);
 }
 
+.antidian-ignore-modal textarea.antidian-ignore-rules,
 .antidian-skill-modal textarea.antidian-skill-instructions {
 	flex-basis: 100%;
 	width: 100%;
 	min-height: 200px;
 	resize: vertical;
+}
+
+.antidian-ignore-modal textarea.antidian-ignore-rules {
+	font-family: var(--font-monospace);
+}
+
+.antidian-ignore-warning {
+	margin-top: var(--size-4-1);
+	color: var(--text-warning);
+	overflow-wrap: anywhere;
 }
 
 /* ── Turn trace (timeline + what was sent) ───────────────────────────────── */

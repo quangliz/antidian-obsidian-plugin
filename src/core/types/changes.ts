@@ -83,7 +83,8 @@ export type ValidationErrorCode =
 	| 'target_not_found'
 	| 'ambiguous_match'
 	| 'binary_file'
-	| 'protected_path';
+	| 'protected_path'
+	| 'ignored_path';
 
 export interface ValidationError {
 	operationIndex: number;

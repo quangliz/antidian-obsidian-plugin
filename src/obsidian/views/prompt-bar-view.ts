@@ -25,14 +25,16 @@ import {
 	type VisibleSelectionContext,
 } from '../../core/context/selection';
 import type { QueuedTurnPayload } from '../../core/context/turn-queue';
+import { IGNORE_FILE } from '../../core/ignore';
 import { MediaInput } from '../../core/types/model';
 import type { PermissionMode } from '../../settings';
+import type { ObsidianIgnoreFile } from '../adapters/ignore-file';
 import { MenuGlider, attachNativeMenuGlider } from './menu-glider';
 import { MediaPreviewModal } from './media-preview-modal';
 import {
 	MAX_ATTACHMENT_BYTES,
-	isAttachableMime,
-	mediaKind,
+	attachmentLabel,
+	attachmentType,
 	mediaMimeForName,
 	parseClipboardFilePaths,
 	parseFileUriList,
@@ -81,6 +83,8 @@ export interface PromptBarCallbacks {
 	onPermissionChange: (mode: PermissionMode) => void;
 	getCurrentModelLabel: () => { name: string; effort?: string };
 	getActiveContext: () => ActiveContext;
+	/** The files kept from the agent: not offered for `@`, and refused as attachments. */
+	ignored: Pick<ObsidianIgnoreFile, 'ignores' | 'refuses'>;
 	/** This conversation's earlier user messages, oldest first, for ↑/↓ recall. */
 	getPromptHistory?: () => readonly string[];
 	onStartNewSession?: () => void;
@@ -517,8 +521,9 @@ export class PromptBarView {
 		const ctx = context ?? this.callbacks.getActiveContext();
 		this.updateExternalContextPills(ctx);
 		const hasNote = Boolean(ctx.activeFile);
-		const noteName = hasNote
-			? ctx.activeFile?.replace(/\.md$/, '').split('/').pop() || 'Untitled'
+		const shownFile = ctx.activeFile ?? ctx.ignoredFile;
+		const noteName = shownFile
+			? shownFile.replace(/\.md$/, '').split('/').pop() || 'Untitled'
 			: 'No note';
 
 		this.activeNoteLabelEl.setText(noteName);
@@ -526,8 +531,12 @@ export class PromptBarView {
 		if (!hasNote) {
 			this.activeNotePillEl.addClass('is-empty');
 			this.activeNotePillEl.removeClass('is-active');
-			this.activeNotePillEl.removeClass('is-inactive');
-			this.activeNotePillEl.setAttribute('aria-label', 'No active note opened');
+			// An ignored note is struck through like an excluded one, but cannot be included.
+			this.activeNotePillEl.toggleClass('is-inactive', Boolean(ctx.ignoredFile));
+			this.activeNotePillEl.setAttribute(
+				'aria-label',
+				ctx.ignoredFile ? `Hidden from the agent by ${IGNORE_FILE}` : 'No active note opened',
+			);
 			return;
 		}
 
@@ -746,17 +755,14 @@ export class PromptBarView {
 		this.fileInputEl = this.composerAnchorEl.createEl('input', {
 			attr: {
 				type: 'file',
-				accept: 'image/*,video/*,audio/*',
+				accept: 'image/*,video/*,audio/*,application/pdf',
 				multiple: 'true',
 				style: 'display: none;',
 			},
 		});
 		this.fileInputEl.onchange = () => {
 			if (this.fileInputEl?.files) {
-				for (let i = 0; i < this.fileInputEl.files.length; i++) {
-					const file = this.fileInputEl.files[i];
-					if (file) void this.addMediaFile(file);
-				}
+				this.addDroppedFiles(Array.from(this.fileInputEl.files));
 				this.fileInputEl.value = '';
 			}
 		};
@@ -1502,11 +1508,12 @@ export class PromptBarView {
 	private addDroppedFiles(files: File[]): void {
 		let skipped = 0;
 		for (const file of files) {
-			if (isAttachableMime(file.type || mediaMimeForName(file.name) || '')) void this.addMediaFile(file);
+			const as = attachmentType(file.name, file.type);
+			if (as) void this.addMediaFile(file, as);
 			else skipped++;
 		}
 		if (skipped > 0) {
-			new Notice(`Only images, video and audio can be attached (${skipped} skipped).`);
+			new Notice(`Only images, video, audio, and PDFs can be attached (${skipped} skipped).`);
 		}
 	}
 
@@ -1533,8 +1540,8 @@ export class PromptBarView {
 	private async addLocalPaths(paths: string[]): Promise<void> {
 		let skipped = 0;
 		for (const path of paths) {
-			const mimeType = mediaMimeForName(path);
-			if (!mimeType) {
+			const as = attachmentType(path);
+			if (!as) {
 				skipped++;
 				continue;
 			}
@@ -1546,9 +1553,9 @@ export class PromptBarView {
 				}
 				const bytes = await fsp.readFile(path);
 				this.stagedMedia.push({
-					type: mediaKind(mimeType),
-					mimeType,
-					data: `data:${mimeType};base64,${bytes.toString('base64')}`,
+					...as,
+					name: nodePath.basename(path),
+					data: `data:${as.mimeType};base64,${bytes.toString('base64')}`,
 				});
 			} catch {
 				new Notice(`Could not read ${nodePath.basename(path)}.`);
@@ -1557,13 +1564,14 @@ export class PromptBarView {
 		this.renderMediaTray();
 		this.updateSendButtonState();
 		if (skipped > 0) {
-			new Notice(`Only images, video and audio can be attached (${skipped} skipped).`);
+			new Notice(`Only images, video, audio, and PDFs can be attached (${skipped} skipped).`);
 		}
 	}
 
 	public async addVaultFiles(files: TFile[]): Promise<void> {
 		let skipped = 0;
 		for (const file of files) {
+			if (this.callbacks.ignored.refuses(file.path)) continue;
 			if (file.extension === 'md') {
 				const current = this.inputEl.value;
 				const needsSpace = current.length > 0 && !/\s$/.test(current);
@@ -1572,8 +1580,8 @@ export class PromptBarView {
 				this.updateSendButtonState();
 				continue;
 			}
-			const mimeType = mediaMimeForName(file.name);
-			if (!mimeType) {
+			const as = attachmentType(file.name);
+			if (!as) {
 				skipped++;
 				continue;
 			}
@@ -1581,18 +1589,18 @@ export class PromptBarView {
 				new Notice(`${file.name} exceeds the 25 MB attachment limit.`);
 				continue;
 			}
-			const data = `data:${mimeType};base64,${arrayBufferToBase64(await this.app.vault.readBinary(file))}`;
-			this.stagedMedia.push({ type: mediaKind(mimeType), mimeType, data });
+			const data = `data:${as.mimeType};base64,${arrayBufferToBase64(await this.app.vault.readBinary(file))}`;
+			this.stagedMedia.push({ ...as, name: file.name, vaultPath: file.path, data });
 			this.renderMediaTray();
 			this.updateSendButtonState();
 		}
 		if (skipped > 0) {
-			new Notice(`Only notes, images, video and audio can be added (${skipped} skipped).`);
+			new Notice(`Only notes, images, video, audio, and PDFs can be added (${skipped} skipped).`);
 		}
 		this.focus();
 	}
 
-	private async addMediaFile(file: File): Promise<void> {
+	private async addMediaFile(file: File, as: Pick<MediaInput, 'type' | 'mimeType'>): Promise<void> {
 		if (file.size > MAX_ATTACHMENT_BYTES) {
 			new Notice(`${file.name} exceeds the 25 MB attachment limit.`);
 			return;
@@ -1604,14 +1612,10 @@ export class PromptBarView {
 			reader.readAsDataURL(file);
 		});
 
-		// Some files (e.g. .mkv, .flac) come without a MIME type; fall back to the extension.
-		const mimeType = file.type || mediaMimeForName(file.name) || 'image/png';
-		const dataUrl = data.replace(/^data:[^;,]*;/, `data:${mimeType};`);
-
 		this.stagedMedia.push({
-			type: mediaKind(mimeType),
-			mimeType,
-			data: dataUrl,
+			...as,
+			name: file.name,
+			data: data.replace(/^data:[^;,]*;/, `data:${as.mimeType};`),
 		});
 
 		this.renderMediaTray();
@@ -1868,11 +1872,10 @@ export class PromptBarView {
 			const iconSpan = chip.createSpan({
 				cls: 'antidian-promptbar-chip-icon',
 			});
-			setIcon(iconSpan, item.type === 'video' ? 'video' : item.type === 'audio' ? 'audio-lines' : 'file');
-			chip.createSpan({
-				cls: 'antidian-promptbar-chip-name',
-				text: item.type === 'image' ? 'Image' : item.type,
-			});
+			const { text, icon } = attachmentLabel(item);
+			setIcon(iconSpan, icon);
+			chip.createSpan({ cls: 'antidian-promptbar-chip-name', text });
+			setTooltip(chip, text);
 			this.createMediaRemoveButton(chip, 'antidian-promptbar-chip-remove', remove);
 		}
 	}
@@ -1949,7 +1952,7 @@ export class PromptBarView {
 				key: 'active-note',
 				label: 'Active note',
 				icon: 'file-text',
-				badge: hasActiveNote ? (this.includeActiveNote ? 'On' : 'Off') : 'None',
+				badge: hasActiveNote ? (this.includeActiveNote ? 'On' : 'Off') : ctx.ignoredFile ? 'Ignored' : 'None',
 				disabled: !hasActiveNote,
 				action: () => {
 					this.toggleActiveNote();
@@ -2102,6 +2105,7 @@ export class PromptBarView {
 		for (const file of this.app.vault.getMarkdownFiles()) {
 			// Avoid duplicating active note
 			if (ctx.activeFile && file.path === ctx.activeFile) continue;
+			if (this.callbacks.ignored.ignores(file.path)) continue;
 			const match = fuzzy ? fuzzy(file.basename) : null;
 			if (fuzzy && !match) continue;
 			matches.push({

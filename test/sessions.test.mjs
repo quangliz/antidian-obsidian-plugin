@@ -771,6 +771,8 @@ test('image-only turns keep their own user message when a session is reopened', 
 		fs.writeFileSync(image, 'img');
 		const outside = path.join(brain, 'secret.png');
 		fs.writeFileSync(outside, 'secret');
+		const pdf = path.join(uploads, 'b.pdf');
+		fs.writeFileSync(pdf, '%PDF-');
 
 		const user = (text, media) => ({
 			type: 'USER_INPUT',
@@ -795,7 +797,7 @@ test('image-only turns keep their own user message when a session is reopened', 
 				user('', [jpg(image)]),
 				agent('two', 'think two\n\n'),
 				user('', [jpg(path.join(uploads, 'gone.jpg')), jpg(outside), { mime_type: 'text/html', uri: image }]),
-				user('with text', [jpg(image)]),
+				user('with text', [jpg(image), { mime_type: 'application/pdf', uri: pdf }]),
 				agent('three'),
 			]
 				.map((step) => JSON.stringify(step))
@@ -833,9 +835,10 @@ test('image-only turns keep their own user message when a session is reopened', 
 		assert.deepEqual(merged[3].events, [{ type: 'thought', text: 'think one' }]);
 		assert.deepEqual(merged[4].media, [loaded]);
 		assert.deepEqual(merged[5].events, [{ type: 'thought', text: 'think two' }]);
-		// Missing files and paths outside .user_uploaded are never read; non-images are dropped.
+		// Missing files and paths outside .user_uploaded are never read; what cannot be attached is dropped.
 		assert.deepEqual(merged[6].media.map((m) => m.data), [undefined, undefined]);
-		assert.deepEqual(merged[7].media, [loaded]);
+		// Only an image is loaded; anything else shows as a chip.
+		assert.deepEqual(merged[7].media, [loaded, { type: 'pdf', mimeType: 'application/pdf', uri: pdf, bytes: 5 }]);
 
 		assert.equal(storedTurnsToReplayedMessages(stored).filter((m) => m.role === 'user').length, 5);
 		assert.deepEqual(mergeStoredTraces([], stored), []);

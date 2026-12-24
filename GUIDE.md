@@ -11,6 +11,7 @@ Everything Antidian does, in detail. For a short overview, see the [README](READ
 - [Reviewing edits](#reviewing-edits)
 - [Commands](#commands)
 - [Vault instructions](#vault-instructions)
+- [Hiding notes from the agent](#hiding-notes-from-the-agent)
 - [Slash commands and skills](#slash-commands-and-skills)
 - [MCP servers and companion plugins](#mcp-servers-and-companion-plugins)
 - [Buttons in notes and the plugin API](#buttons-in-notes-and-the-plugin-api)
@@ -37,7 +38,7 @@ Up to 1.0.1 the plugin was listed as Anti-dian (id `anti-dian`). Obsidian treats
 
 ## Chat
 
-Type in the prompt bar at the bottom of the sidebar. Ask about the open note, use `@` to mention other notes or attach images, video, audio, or files, `/` for slash commands and skills, and `Shift+Tab` to cycle permission modes (`Ask → Plan → Auto`). Pick the model and thinking level per conversation.
+Type in the prompt bar at the bottom of the sidebar. Ask about the open note, use `@` to mention other notes or attach images, video, audio, or PDFs (up to 25 MB each), `/` for slash commands and skills, and `Shift+Tab` to cycle permission modes (`Ask → Plan → Auto`). Pick the model and thinking level per conversation.
 
 <p align="center">
   <picture>
@@ -49,9 +50,13 @@ Type in the prompt bar at the bottom of the sidebar. Ask about the open note, us
 - **Prompt bar.** In an empty prompt bar, `↑` and `↓` step through the messages you already sent in this conversation, and `Esc` clears the recalled one. While the agent is answering, press `Enter` to queue your next message: it is sent when the answer finishes, and you can edit or discard it until then. To redirect the agent without stopping it, for example when it is searching the wrong notes, click **Send now** on the queued message, or press `Ctrl+Enter` (`⌘↵` on macOS) instead of `Enter`: the agent reads your message at its next step, the answer so far ends there (marked *Redirected by your next message*), and the work continues as a new turn under your message. A step the agent has already started, such as a search, still finishes first. While the agent waits for your answer to a question or permission request, answer it first: until then, the message waits for the answer to finish. Stopping the answer puts the queued message back in the prompt bar. Scroll up freely while the agent streams; a **Jump to latest** button brings you back.
 - **Mention a conversation.** Type `@` and pick an earlier conversation from this vault (the `@` menu lists the latest few, and matches as you type) to continue from it: for example, `@Literature review draft an outline from what we found`. Only a reference is sent: the agent reads that conversation's messages and answers (not its tool calls or reasoning) when your request needs them, the latest first, going further back if it has to. It can read only the conversations you mentioned in the open conversation, still after you reopen it. Click a mention in a sent message to open that conversation.
 - **Selections.** Text you select in a note, cards you select on a canvas, and elements you select in an Excalidraw drawing show up as a pill above the prompt (such as **3 lines selected** or **2 elements selected**) and are sent with your next message; the selection stays marked in the note while you type. Click the pill to leave it out, as with the active note's pill. To send text from a note without keeping it selected, select it and run `Antidian: Add selection to chat`, or right-click a selection, file, or group of files and choose **Add to Antidian**.
-- **Keep the conversation.** Below any assistant response, you can copy it, insert it into your active note, or create a new note from it, or highlight part of a reply to **Quote** it into chat, ask a **Side question** about it, or **Insert** the excerpt directly. You can also save a full conversation as a note, browse conversations grouped by recency or search them (press `/` inside the conversation drawer), and rewind the conversation to try again: **Rewind to before this message** (under any message you sent) drops that message and everything after it and puts the message back in the prompt bar. If those turns changed notes, a dialog lists the changes and lets you undo them too (**Conversation and changes**) or keep your notes as they are (**Conversation only**). The agent forgets the dropped turns but keeps everything before them, including the notes it read, and the conversation keeps its place and title in the list.
-- **Several conversations at once.** **New conversation tab** (the button right after the last tab, or the command) opens another conversation beside the current one. Each tab has its own answer, edits to review, and side questions, so one can work while you talk in another; the top bar lists every tab in place of the title and shows which ones are answering; middle-click a tab to close it. Tabs are ordinary Obsidian tabs: drag one into the editor area or out into its own window. Each extra tab runs its own copy of the Antigravity CLI, and the model choice applies to all of them.
-- **Side questions and forks.** Select part of a response and choose **Side question** to ask about that passage in a side card without adding to the conversation, or type `/btw` and a question to ask about the conversation as a whole. Follow-ups stay in that side thread until you close it. Side threads are kept with their conversation: type `/btw` alone or pick it in the conversation drawer to reopen an earlier one and carry on where it left off. Side answers work like the conversation's: select text to **Quote** it into chat, ask a **Side question** about it, or **Insert** it, and hover an answer to copy it or insert it into the active note. Deleting the conversation deletes its side threads. **Fork conversation from here** on any response starts a new conversation from that point and leaves the original as it was. In the conversation drawer, each conversation lists its forks and its side threads in two folders under it, **Forks** and **Side threads**; choosing a side thread opens its conversation with the thread reopened beside it, and a side thread can be deleted there on its own.
+- **Keep the conversation.** Below any assistant response, you can copy it, insert it into your active note, or create a new note from it, or highlight part of a reply to **Quote** it into chat, ask a **Side question** about it, or **Insert** the excerpt directly. You can also save a full conversation as a note, browse conversations grouped by recency or search them (press `/` inside the conversation list), and rewind the conversation to try again: **Rewind to before this message** (under any message you sent) drops that message and everything after it and puts the message back in the prompt bar. If those turns changed notes, a dialog lists the changes and lets you undo them too (**Conversation and changes**) or keep your notes as they are (**Conversation only**). The agent forgets the dropped turns but keeps everything before them, including the notes it read, and the conversation keeps its place and title in the list.
+- **Several conversations at once.** **New conversation tab** (the button right after the last tab, or the command) opens another conversation beside the current one. Each tab has its own answer, edits to review, and side questions, so one can work while you talk in another; the top bar lists every tab in place of the title, with a mark on those that need you: a question to answer (`?`), edits to review (a pencil), or an answer that came while you were elsewhere (a check); a pulsing dot means it is still answering. Middle-click a tab to close it; if it has edits to review, Antidian asks first, since closing rejects them (Obsidian's own ways to close a tab do not ask). Tabs are ordinary Obsidian tabs: drag one into the editor area or out into its own window. Each extra tab runs its own copy of the Antigravity CLI, and the model choice applies to all of them.
+- **Find in a conversation.** Press `Ctrl/Cmd+F` in Antidian to find text in your messages and the answers; `Enter` and `Shift+Enter` go to the next and previous match, and `Esc` closes the bar. Steps in the thinking trace are not searched; the trace window (the eye icon) has its own search.
+- **Pick up where you left off.** Conversation tabs come back with their conversation when you restart Obsidian, reopen a tab you closed with Obsidian's **Undo close tab** (`Ctrl/Cmd+Shift+T`), or change to another saved workspace. Edits that were still waiting for review do not come back.
+- **Desktop notifications.** While you are in another app, a system notification tells you when an answer ends, with edits to review if there are any, or when the agent asks you something; click it to go to that conversation. It shows the conversation's title, never its text. Turn it off in **Settings → Antidian → Desktop notifications**.
+- **Conversation list.** The sidebar button at the top left opens the list of your conversations. Where Antidian is at least 600 pixels wide, such as in the editor area, its own window, or a wide sidebar, the list is a column that stays beside the chat, in every tab, until you click the button again; drag its edge to resize it. In a narrower view it slides over the chat and closes when you choose. The list shows the same marks as the tabs. If you choose another conversation while the current one is still answering or has edits to review, it opens in a new tab, so nothing is stopped or rejected.
+- **Side questions and forks.** Select part of a response and choose **Side question** to ask about that passage in a side card without adding to the conversation, or type `/btw` and a question to ask about the conversation as a whole. Follow-ups stay in that side thread until you close it. Side threads are kept with their conversation: type `/btw` alone or pick it in the conversation list to reopen an earlier one and carry on where it left off. Side answers work like the conversation's: select text to **Quote** it into chat, ask a **Side question** about it, or **Insert** it, and hover an answer to copy it or insert it into the active note. Deleting the conversation deletes its side threads. **Fork conversation from here** on any response starts a new conversation from that point and leaves the original as it was. In the conversation list, each conversation has its forks and its side threads in two folders under it, **Forks** and **Side threads**; choosing a side thread opens its conversation with the thread reopened beside it, and a side thread can be deleted there on its own.
 - **Trace each turn.** The eye icon under an answer opens its trace: a timeline of the model's work, each tool call, and any wait for you, with how long each took, which was slowest, and which failed. Select a step to see exactly what the model received from it; the turn's own row shows what was sent with your message (the Obsidian context with the active note, selection, and folder rules, and attachments). Search the steps with `Ctrl/Cmd+F`, and copy what was sent as Markdown to keep a record. Each model call is shown with its model and token counts, read from the Antigravity CLI's own conversation log. Traces work for conversations reopened from history too: Antidian keeps a little about each turn in its plugin folder (its timing, the permission mode it ran in, whether you stopped it, and which tools were refused; no note text), so reopened traces keep their exact times, and a reopened conversation still shows **Stopped** answers, refused-tool notices, and its token totals. Turns recorded by older versions of Antidian are timed from the CLI's log, to the second.
 
 - **Charts.** When numbers read better as a chart, the agent can draw one in its answer: bar, line, pie, doughnut, radar, polar area, scatter, or bubble, in your theme's colors. Ask for one ("chart my spending by category") or let the agent choose. A chart is an ```` ```achart ```` code block holding a [Chart.js](https://www.chartjs.org/docs/latest/) config as JSON, so it still draws after you **Insert** the answer into a note or create a note from it, and you can change its numbers there. Add `"title"` for a heading and `"height"` (in pixels) for its size. If the JSON is wrong, the block says why and shows its text. The chart is drawn only while Antidian is on; without it you see the JSON. Diagrams (`mermaid`) and math (`$…$`) in answers are drawn by Obsidian.
@@ -113,7 +118,7 @@ Every applied change is recorded with a snapshot of the note before it, even aft
 | `Antidian: Open sidebar` | Open the chat sidebar and focus the composer |
 | `Antidian: New conversation` | Start a fresh conversation and focus the composer |
 | `Antidian: New conversation tab` | Open another conversation next to the current one |
-| `Antidian: Search conversations` | Open the conversation drawer with search focused |
+| `Antidian: Search conversations` | Open the conversation list with search focused |
 | `Antidian: Cycle permission mode` | Switch between Ask, Plan, and Auto |
 | `Antidian: Toggle active note context` | Turn automatic active-note context on or off |
 | `Antidian: Add selection to chat` | Send the selected text, with its note and line range |
@@ -136,6 +141,45 @@ To tell the agent how to work in your vault (how it is organized, naming and lin
 Rules for one part of the vault go in an `AGENTS.md` (or `GEMINI.md`) inside that folder, for example `Journal/AGENTS.md`. When the open note is in that folder or below it, Antidian sends the file with your message, once per conversation and again when it changes.
 
 The Antigravity CLI also loads lifecycle hooks (`.agents/hooks.json`) and agent plugins (`.agents/plugins/`) from the vault, and runs the commands they define as soon as a conversation starts. Because a vault you download or sync could carry them, Antidian lists them and asks before the first conversation, and again whenever they change. You can stop trusting them in **Settings → Antidian → Agent hooks and plugins**. The agent cannot create, change, move, or delete these files itself.
+
+## Hiding notes from the agent
+
+To keep files and folders from the agent, list them in a file named `.antidianignore` at the vault root. Obsidian does not show files whose name starts with a dot, so edit it in **Settings → Antidian → Ignored files**, which also counts how many files your patterns hide, or in any text editor. It is written like a `.gitignore`, one pattern per line:
+
+```gitignore
+# A folder and everything in it
+Journal/
+
+# One file in every client's folder
+Clients/*/contract.md
+
+# Every PDF
+*.pdf
+
+# Everything in Private except one note
+Private/*
+!Private/Reading list.md
+```
+
+Upper and lower case count as the same. To make an exception inside a folder, write the folder as `Private/*`, as above: with `Private/`, nothing in it can be let back in.
+
+The file follows your notes the way links do: when you rename or move a file or folder in Obsidian, or the agent moves one, the patterns that name it are updated and a notice says so. For example, renaming `Private` to `Personal` turns `Private/*` into `Personal/*`. Patterns that match by wildcard, such as `*.pdf`, stay as they are, and a note you move out of a hidden folder is no longer hidden, unless a pattern names the note itself. Obsidian does not report a rename made outside it, for example in your file manager, so update the file yourself then.
+
+The agent cannot read, search, list, edit, move, or delete a hidden file, or create one that a pattern matches. If it asks for one by its path, it is told that you keep it hidden. Links to and from hidden notes are left out of what it sees about links.
+
+Antidian does not send a hidden note for you either: when one is open, its name in the composer is struck through, and it is not used as context. Hidden notes are missing from the `@` menu, and adding a selection, attaching the file from the vault, or running an inline edit in it shows a notice instead.
+
+Changes to the file apply from your next message, or from the agent's next tool call in a running turn. If the file exists but cannot be read, everything is hidden until it can be.
+
+What it does not cover:
+
+- **Content already sent** stays in that conversation. Start a new one after hiding a note.
+- **Text in visible notes**: a note you did not hide is sent as written, including the name of a hidden note it links to or anything it quotes from it.
+- **Links when a note moves**: if the agent moves a visible note, Obsidian updates the links to it in hidden notes too. The agent may be told how many notes link to it, but not which hidden ones.
+- **Vault instructions, rules, and skills**: the Antigravity CLI reads the root `AGENTS.md` or `GEMINI.md`, and the rules and skills in `.agents/`, itself. If a pattern matches one of them, **Ignored files** in the settings names it.
+- **Your own MCP servers and companion plugins** have their own access to files.
+- **What you paste, or attach from outside Obsidian**, is sent, even if it is a copy of a hidden file.
+- **Other devices**: Obsidian Sync does not sync this file, so create it on each device.
 
 ## Slash commands and skills
 
@@ -179,6 +223,7 @@ In **Settings → Antidian** you can:
 - turn off **Inline editor diff** to review edits in the sidebar instead of inside the note;
 - turn on **Include open tabs** (see [Privacy](#privacy-and-network-use));
 - open or create your vault instructions;
+- choose the **Ignored files** the agent cannot see (see [Hiding notes from the agent](#hiding-notes-from-the-agent));
 - manage skills, MCP servers, and companion plugins, and check for updates to the Antigravity CLI;
 - under **Advanced**: use your own copy of the Antigravity CLI, trust a company certificate (for a corporate proxy or VPN), or show raw tool data for troubleshooting.
 
@@ -192,7 +237,7 @@ Antidian runs Google's official Antigravity CLI (`agy`) in the background. The a
 
 ## Privacy and network use
 
-- **What is sent to Google**: Antidian signs in with your Google account and sends your prompts, attached media, and the notes and files read during a conversation to Google's Antigravity backend through `agy`. It never uploads your whole vault. To see exactly what a turn sent, open its trace (the eye icon under its answer): your message, the attached Obsidian context, attachments, and every tool result the model received, with their sizes. Antidian keeps its own conversation data in the `sessions/` folder of its plugin folder, not in `data.json`: custom titles, forks, side-thread titles, pinned and deleted conversations, and a little about each turn for its trace (times, tool names, permission mode; no note text). With **Include open tabs** turned on (off by default), the names, headings, and tags of your other open notes are sent too, but not their text.
+- **What is sent to Google**: Antidian signs in with your Google account and sends your prompts, attached media, and the notes and files read during a conversation to Google's Antigravity backend through `agy`. It never uploads your whole vault, and it leaves out the files you list in `.antidianignore` (see [Hiding notes from the agent](#hiding-notes-from-the-agent) for what that does not cover). To see exactly what a turn sent, open its trace (the eye icon under its answer): your message, the attached Obsidian context, attachments, and every tool result the model received, with their sizes. Antidian keeps its own conversation data in the `sessions/` folder of its plugin folder, not in `data.json`: custom titles, forks, side-thread titles, pinned and deleted conversations, and a little about each turn for its trace (times, tool names, permission mode; no note text). With **Include open tabs** turned on (off by default), the names, headings, and tags of your other open notes are sent too, but not their text.
 - **Backend binary**: if `agy` is not installed, Antidian downloads the official Antigravity CLI from Google's release endpoint and verifies it before running it. You can point to your own binary in **Settings → Antidian → Advanced**.
 - **Undo history**: so changes can be undone after a restart, copies of notes as they were before each change are kept in the plugin folder (`change-history.json`, at most about 5 MB). They stay on your computer unless you sync your `.obsidian` folder. Clear them from the **Agent changes** window.
 - **Hooks and agent plugins in the vault**: these run commands on your computer outside Antidian's checks, so Antidian asks before a conversation starts whenever the vault has any you have not trusted as they are (see [Vault instructions](#vault-instructions)). Your choice is kept on this device, not in the vault.

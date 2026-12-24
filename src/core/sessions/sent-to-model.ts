@@ -1,4 +1,5 @@
 import type { AgentStepEvent } from '../agent';
+import type { MediaInput } from '../types/model';
 import type { ModelCallUsage } from '../types/sessions';
 
 /**
@@ -110,13 +111,16 @@ export function base64Bytes(data: string): number {
 /** Collects one turn's record, with the time of each step, as the agent runs it. */
 /** Attachments as the trace lists them: name, type, and size. */
 export function sentFilesFromMedia(
-	media: Array<{ type: string; mimeType?: string; data?: string; uri?: string }>,
+	media: MediaInput[],
 ): SentFile[] {
-	return media.map((m) => ({
-		...(m.uri ? { name: m.uri.split(/[\\/]/).pop() || m.uri } : {}),
-		mimeType: m.mimeType ?? m.type,
-		bytes: m.data ? base64Bytes(m.data) : 0,
-	}));
+	return media.map((m) => {
+		const name = m.name ?? m.uri?.split(/[\\/]/).pop();
+		return {
+			...(name ? { name } : {}),
+			mimeType: m.mimeType ?? m.type,
+			bytes: m.data ? base64Bytes(m.data) : (m.bytes ?? 0),
+		};
+	});
 }
 
 export class TurnSentRecorder {
@@ -127,7 +131,7 @@ export class TurnSentRecorder {
 
 	constructor(
 		userText: string,
-		media: Array<{ type: string; mimeType?: string; data?: string; uri?: string }> = [],
+		media: MediaInput[] = [],
 		options: TurnSentRecorderOptions = {},
 	) {
 		this.now = options.now ?? (() => Date.now());

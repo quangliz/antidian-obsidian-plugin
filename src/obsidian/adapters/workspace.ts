@@ -1,5 +1,6 @@
 import type { EditorView } from '@codemirror/view';
 import { FileView, MarkdownView, WorkspaceWindow, type App, type ItemView, type WorkspaceLeaf } from 'obsidian';
+import { IgnoreRules, withoutIgnoredContext, type IgnoreMatcher } from '../../core/ignore';
 import type {
 	ActiveContext,
 	CanvasSelectionContext,
@@ -67,6 +68,8 @@ const ANTIDIAN_FOCUS_SELECTOR = [
 export interface WorkspaceAdapterOptions {
 	/** Whether to list the other notes open in tabs (a user setting). */
 	includeOpenTabs?: () => boolean;
+	/** Files kept from the agent: nothing of them is in the context. */
+	ignored?: IgnoreMatcher;
 }
 
 interface DocumentBinding {
@@ -77,6 +80,7 @@ interface DocumentBinding {
 export class ObsidianWorkspaceAdapter implements ContextService {
 	private readonly app: App;
 	private readonly includeOpenTabs: () => boolean;
+	private readonly ignored: IgnoreMatcher;
 	private readonly listeners = new Set<(context: ActiveContext) => void>();
 	private readonly cleanups: (() => void)[] = [];
 	private readonly documents = new Map<Document, DocumentBinding>();
@@ -95,6 +99,7 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 	constructor(app: App, options: WorkspaceAdapterOptions = {}) {
 		this.app = app;
 		this.includeOpenTabs = options.includeOpenTabs ?? (() => false);
+		this.ignored = options.ignored ?? new IgnoreRules();
 		this.initListeners();
 	}
 
@@ -112,6 +117,11 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 			this.listeners.delete(callback);
 			if (this.listeners.size === 0) this.stopCanvasRefresh();
 		};
+	}
+
+	/** Tells listeners about the context again after the ignore rules changed. */
+	refresh(): void {
+		this.notify();
 	}
 
 	private get hostWindow(): Window | null {
@@ -156,14 +166,14 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 		this.cachedExcalidrawSelection = nextExcalidraw;
 		this.syncCanvasRefresh(Boolean(canvas || excalidraw));
 		return {
-			context: {
+			context: withoutIgnoredContext({
 				activeFile: path,
 				selection: this.cachedEditorSelection?.text,
 				cursor: ObsidianEditorAdapter.getCursor(markdown?.editor),
 				openFiles: withOpenFiles && this.includeOpenTabs() ? this.getOpenNotePaths(path) : undefined,
 				canvasSelection: nextCanvas,
 				excalidrawSelection: nextExcalidraw,
-			},
+			}, this.ignored),
 			selectionChanged: editorChanged || canvasChanged || excalidrawChanged,
 		};
 	}
@@ -180,6 +190,7 @@ export class ObsidianWorkspaceAdapter implements ContextService {
 		if (onlyWhenSelectionChanges && !selectionChanged) return;
 		const key = JSON.stringify([
 			context.activeFile,
+			context.ignoredFile,
 			context.selection,
 			canvasSelectionKey(context.canvasSelection),
 			excalidrawSelectionKey(context.excalidrawSelection),

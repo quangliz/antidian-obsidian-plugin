@@ -28,7 +28,7 @@ export interface SideChatCardDeps {
  * follow-up box. Closing it ends the thread. Opened by selecting part of an
  * answer and choosing **Side question** (the question is then about that
  * passage), or by typing `/btw`. Earlier threads of the conversation can be
- * reopened from the conversation drawer or the list `/btw` alone shows.
+ * reopened from the conversation list or the list `/btw` alone shows.
  */
 export class SideChatCardView {
 	private readonly slotEl: HTMLElement;

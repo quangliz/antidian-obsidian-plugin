@@ -28,11 +28,13 @@ export interface VaultToolDeps {
 	templates: NoteTemplateService;
 	/** Earlier conversations, for `read_conversation`; without it the tool is not offered. */
 	conversations?: ConversationReader;
+	/** Runs before every tool call, so the tools see the vault's ignore rules as they are now. */
+	beforeToolCall?: () => Promise<void>;
 }
 
 /** The tools that only read the vault. */
 export function createReadOnlyToolRegistry(deps: VaultToolDeps): ToolRegistry {
-	const registry = new ToolRegistry();
+	const registry = new ToolRegistry(deps.beforeToolCall);
 	registry.register(createGetVaultOverviewTool(deps.vault));
 	registry.register(createListNotesTool(deps.vault));
 	registry.register(createGetNoteOutlineTool(deps.vault));
@@ -52,7 +54,7 @@ export function createVaultToolRegistry(
 	deps: VaultToolDeps & { staging: ChangeStagingManager; overlay: StagedVaultOverlay },
 ): ToolRegistry {
 	const { vault, staging, overlay } = deps;
-	const registry = new ToolRegistry();
+	const registry = new ToolRegistry(deps.beforeToolCall);
 	registry.register(createGetVaultOverviewTool(vault));
 	registry.register(createListNotesTool(vault));
 	registry.register(createGetNoteOutlineTool(vault, overlay));

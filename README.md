@@ -75,6 +75,7 @@ The [user guide](GUIDE.md) covers the rest: conversation tabs, side questions an
 
 - **Sent to Google**: your messages, what you attach, and the notes the agent reads in that conversation, through the official Antigravity CLI.
 - **Stays on your computer**: every other note, undo snapshots, and your conversation titles and traces.
+- **Hidden from the agent**: the files and folders you list in [`.antidianignore`](GUIDE.md#hiding-notes-from-the-agent), written like a `.gitignore`.
 - **No telemetry**: Antidian has no analytics. Its only server is the vault tool server on `127.0.0.1`, which requires a token.
 
 Antidian runs the Antigravity CLI as a local process. The guide explains [what is sent and why it needs shell and file access](GUIDE.md#privacy-and-network-use).

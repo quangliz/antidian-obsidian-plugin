@@ -1,4 +1,5 @@
 import { App, moment } from 'obsidian';
+import { IgnoreRules, type IgnoreMatcher } from '../../core/ignore';
 import type {
 	DailyNotesConfig,
 	NoteTemplateService,
@@ -24,7 +25,14 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 
 /** Reads Daily notes and Templates settings and their files through Obsidian's APIs. */
 export class ObsidianNoteTemplateService implements NoteTemplateService {
-	constructor(private readonly app: App) {}
+	constructor(
+		private readonly app: App,
+		private readonly ignored: IgnoreMatcher = new IgnoreRules(),
+	) {}
+
+	isIgnored(path: string): boolean {
+		return this.ignored.ignores(path);
+	}
 
 	getDailyNotesConfig(): DailyNotesConfig {
 		const { enabled, options } = corePluginOptions(this.app, 'daily-notes');
@@ -56,7 +64,7 @@ export class ObsidianNoteTemplateService implements NoteTemplateService {
 		return this.app.vault
 			.getMarkdownFiles()
 			.map((f) => f.path)
-			.filter((p) => p.startsWith(prefix));
+			.filter((p) => p.startsWith(prefix) && !this.isIgnored(p));
 	}
 
 	exists(path: string): boolean {
@@ -64,7 +72,7 @@ export class ObsidianNoteTemplateService implements NoteTemplateService {
 	}
 
 	async read(path: string): Promise<string | null> {
-		const file = this.app.vault.getFileByPath(path);
+		const file = this.isIgnored(path) ? null : this.app.vault.getFileByPath(path);
 		return file ? this.app.vault.cachedRead(file) : null;
 	}
 }

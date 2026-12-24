@@ -100,9 +100,27 @@ export interface ToolDeclaration {
 
 export class ToolRegistry {
 	private tools = new Map<string, Tool>();
+	private readonly beforeCall?: () => Promise<void>;
+
+	/** `beforeCall` runs before every call of a registered tool. */
+	constructor(beforeCall?: () => Promise<void>) {
+		this.beforeCall = beforeCall;
+	}
 
 	register<I, O>(tool: Tool<I, O>): this {
-		this.tools.set(tool.name, tool);
+		const { beforeCall } = this;
+		this.tools.set(
+			tool.name,
+			beforeCall
+				? {
+						...tool,
+						execute: async (input: I, ctx?: ToolContext) => {
+							await beforeCall();
+							return tool.execute(input, ctx);
+						},
+					}
+				: tool,
+		);
 		return this;
 	}
 

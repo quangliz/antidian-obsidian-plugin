@@ -13,6 +13,7 @@ import { resolveAppDataDir } from '../models/app-data-dir';
 import { isVaultMcpServer } from '../models/tool-permissions';
 import { computeLineDiff, groupDiffHunks } from '../transactions/diff';
 import type { ChangeOperationType, DiffHunk, FileDiff } from '../types/changes';
+import { mediaKind } from '../files';
 import type { MediaInput } from '../types/model';
 import type {
 	ReplayedAgentEvent,
@@ -25,7 +26,7 @@ import type {
 } from '../types/sessions';
 import { compactTraceValue } from './trace';
 
-const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 interface TranscriptToolCall {
 	name?: unknown;
@@ -70,7 +71,7 @@ function extractRawUserPrompt(rawContent: string): string {
 	return (tagMatch?.[1] ?? rawContent).replace(CONTEXT_MENTION_PATTERN, '');
 }
 
-/** Attached images of a USER_INPUT step, as `uri` references (not yet read). */
+/** Attachments of a USER_INPUT step, as `uri` references (not yet read). */
 function parseTranscriptMedia(raw: unknown): MediaInput[] {
 	if (!Array.isArray(raw)) return [];
 	const out: MediaInput[] = [];
@@ -78,8 +79,8 @@ function parseTranscriptMedia(raw: unknown): MediaInput[] {
 		if (!isRecord(item)) continue;
 		const { mime_type: mimeType, uri } = item;
 		if (typeof mimeType !== 'string' || typeof uri !== 'string') continue;
-		if (!/^image\/[\w.+-]+$/.test(mimeType)) continue;
-		out.push({ type: 'image', mimeType, uri });
+		const type = /^[\w.+-]+\/[\w.+-]+$/.test(mimeType) ? mediaKind(mimeType) : undefined;
+		if (type) out.push({ type, mimeType, uri });
 	}
 	return out;
 }
@@ -657,8 +658,9 @@ function createScopedStepOutputReader(
 }
 
 /**
- * Reads attached images into data URLs. Only files in this session's own
- * `.user_uploaded` folder are read; unreadable ones keep `data` unset.
+ * Reads attached images into data URLs; other attachments show as a chip, so
+ * only their size is read. Only files in this session's own `.user_uploaded`
+ * folder are read; unreadable ones keep `data` unset.
  */
 async function loadTurnMedia(
 	turns: StoredTurnTrace[],
@@ -682,6 +684,10 @@ async function loadTurnMedia(
 				const resolved = path.resolve(item.uri ?? '');
 				if (!resolved.startsWith(allowedPrefix)) return;
 				try {
+					if (item.type !== 'image') {
+						item.bytes = (await fs.promises.stat(resolved)).size;
+						return;
+					}
 					const base64 = await fs.promises.readFile(resolved, 'base64');
 					item.data = `data:${item.mimeType};base64,${base64}`;
 				} catch {

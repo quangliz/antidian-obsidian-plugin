@@ -23,7 +23,7 @@ export interface ConversationIndex {
 	sessionTitles?: Record<string, string>;
 	/** Side threads of each conversation (by session ID), so they can be reopened. */
 	sideThreads?: SideThreadIndex;
-	/** Pinned session IDs, in the order shown at the top of the conversation drawer. */
+	/** Pinned session IDs, in the order shown at the top of the conversation list. */
 	pinnedSessions?: string[];
 	/** Session IDs deleted by the user (filtered from the conversation list). */
 	deletedSessions?: string[];

@@ -2,21 +2,39 @@
  * Pure helpers for attaching media to a prompt (no Obsidian imports, so they are unit-testable).
  */
 
-import { mediaMimeForName } from '../../core/files';
+import { mediaKind, mediaMimeForName } from '../../core/files';
+import type { MediaInput } from '../../core/types/model';
 
 export { mediaMimeForName };
-
-export type AttachmentKind = 'image' | 'video' | 'audio';
 
 /** Upper bound for attached media files to prevent out-of-memory base64 reads. */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
-export function isAttachableMime(mimeType: string): boolean {
-	return /^(image|video|audio)\//.test(mimeType);
+/**
+ * What to attach a file as; undefined when it cannot be attached. The extension
+ * decides first: the type a system reports for a known one varies
+ * (`video/quicktime`, `audio/x-m4a`), and `agy` does not take every variant.
+ */
+export function attachmentType(
+	name: string,
+	reported = '',
+): { type: MediaInput['type']; mimeType: string } | undefined {
+	const mimeType = mediaMimeForName(name) ?? reported;
+	const type = mediaKind(mimeType);
+	return type && { type, mimeType };
 }
 
-export function mediaKind(mimeType: string): AttachmentKind {
-	return mimeType.startsWith('video/') ? 'video' : mimeType.startsWith('audio/') ? 'audio' : 'image';
+const LABELS: Record<MediaInput['type'], string> = { image: 'Image', video: 'Video', audio: 'Audio', pdf: 'PDF' };
+const ICONS: Record<MediaInput['type'], string> = {
+	image: 'image',
+	video: 'video',
+	audio: 'audio-lines',
+	pdf: 'file-text',
+};
+
+/** How an attachment without a preview shows: its name, or what it is, with an icon. */
+export function attachmentLabel(item: MediaInput): { text: string; icon: string } {
+	return { text: item.name ?? LABELS[item.type], icon: ICONS[item.type] };
 }
 
 /**

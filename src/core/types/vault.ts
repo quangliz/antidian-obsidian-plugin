@@ -291,6 +291,11 @@ export interface VaultOverviewResult {
 export interface VaultInspectionService {
 	normalizePath(path: string): string;
 	isPathWithinVault(path: string): boolean;
+	/**
+	 * Whether the user's `.antidianignore` keeps this path from the agent. Such a
+	 * file reads as missing everywhere else in this service.
+	 */
+	isIgnored?(path: string): boolean;
 	fileExists(path: string): Promise<boolean>;
 	getFileMtime(path: string): Promise<number | null>;
 	headingExists(path: string, heading: string): Promise<boolean>;
@@ -316,7 +321,10 @@ export interface VaultService
 	readBinary?(path: string): Promise<BinaryContent | null>;
 	listNotes?(params?: ListNotesParams): Promise<NoteListItem[]>;
 	getNoteOutline?(path: string): Promise<NoteOutline | null>;
-	/** Paths of the notes that link to this file (resolved links only). */
+	/**
+	 * Paths of the notes that link to this file (resolved links only), ignored
+	 * ones too: a move rewrites their links, which the user approves. The model may get their number, never the paths.
+	 */
 	getBacklinks?(path: string): Promise<string[]>;
 	/** Inspects note-level or vault-level link graph structure. */
 	inspectLinks?(params: InspectLinksParams): Promise<InspectLinksResult | null>;

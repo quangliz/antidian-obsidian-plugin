@@ -24,10 +24,12 @@ export interface NoteTemplateService {
 	getTemplatesConfig(): TemplatesConfig;
 	/** Formats a `YYYY-MM-DD` date, at the current time of day, with a moment.js format. */
 	formatDate(isoDate: string, format: string): string;
-	/** Vault paths of the Markdown files in a folder and its subfolders. */
+	/** Whether the user's `.antidianignore` keeps this path from the agent. */
+	isIgnored?(path: string): boolean;
+	/** Vault paths of the Markdown files in a folder and its subfolders, without ignored ones. */
 	listMarkdownFiles(folder: string): string[];
 	/** Whether a file exists at this exact vault path. */
 	exists(path: string): boolean;
-	/** Text of the file at this exact vault path, or null. */
+	/** Text of the file at this exact vault path, or null (also when it is ignored). */
 	read(path: string): Promise<string | null>;
 }

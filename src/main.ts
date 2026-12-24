@@ -11,6 +11,7 @@ import {
 import type { SelectionSnippet } from './obsidian/views/prompt-bar-view';
 import { ObsidianWorkspaceAdapter } from './obsidian/adapters/workspace';
 import { ObsidianVaultAdapter } from './obsidian/adapters/vault';
+import { ObsidianIgnoreFile } from './obsidian/adapters/ignore-file';
 import { isCompanionMcpServerRunning } from './core/types/companion-mcp';
 import { discoverCompanionMcpServers } from './obsidian/adapters/companion-mcp';
 import type { AntigravityProvider } from './core/models/antigravity-provider';
@@ -57,6 +58,8 @@ import { ObsidianNoteTemplateService } from './obsidian/adapters/note-templates'
 export default class AntidianPlugin extends Plugin {
 	settings!: AntidianSettings;
 	workspaceAdapter!: ObsidianWorkspaceAdapter;
+	/** The files `.antidianignore` keeps from the agent. */
+	ignoreFile!: ObsidianIgnoreFile;
 	vaultAdapter!: ObsidianVaultAdapter;
 	validator!: ChangeSetValidator;
 	diffGenerator!: ChangeSetDiffGenerator;
@@ -104,10 +107,15 @@ export default class AntidianPlugin extends Plugin {
 	async onload(): Promise<void> {
 		await this.loadSettings();
 
+		this.ignoreFile = new ObsidianIgnoreFile(this.app, () => this.workspaceAdapter?.refresh());
+		await this.ignoreFile.refresh();
+		this.registerDomEvent(window, 'focus', () => void this.ignoreFile.refresh());
+		this.registerEvent(this.app.vault.on('rename', (file, oldPath) => this.ignoreFile.renamed(file, oldPath)));
 		this.workspaceAdapter = new ObsidianWorkspaceAdapter(this.app, {
 			includeOpenTabs: () => this.settings.includeOpenTabs === true,
+			ignored: this.ignoreFile,
 		});
-		this.vaultAdapter = new ObsidianVaultAdapter(this.app);
+		this.vaultAdapter = new ObsidianVaultAdapter(this.app, this.ignoreFile);
 		this.validator = new ChangeSetValidator(this.vaultAdapter);
 		this.diffGenerator = new ChangeSetDiffGenerator(this.vaultAdapter);
 		const pluginDir =
@@ -125,11 +133,12 @@ export default class AntidianPlugin extends Plugin {
 			changeHistory,
 		);
 
-		this.noteTemplates = new ObsidianNoteTemplateService(this.app);
+		this.noteTemplates = new ObsidianNoteTemplateService(this.app, this.ignoreFile);
 		this.conversationReader = new AgyConversationReader(() => this.conversations.data);
 		this.readOnlyTools = createReadOnlyToolRegistry({
 			vault: this.vaultAdapter,
 			templates: this.noteTemplates,
+			beforeToolCall: () => this.ignoreFile.refresh(),
 		});
 		this.trustGuard = createWorkspaceTrustGuard(this.app);
 		this.primaryRuntime = this.createRuntime();
@@ -153,6 +162,7 @@ export default class AntidianPlugin extends Plugin {
 		this.inlineEditController = new InlineEditController({
 			app: this.app,
 			service: this.inlineEditService,
+			ignored: this.ignoreFile,
 			getModelLabel: () => {
 				const cfg = this.antigravityProvider.getModelConfig();
 				const currentVal = this.settings.model || cfg?.model.current || '';
@@ -214,7 +224,7 @@ export default class AntidianPlugin extends Plugin {
 
 		this.addSettingTab(new AntidianSettingTab(this.app, this));
 		// No backend starts here: a conversation tab connects once it is shown
-		// (see AntidianView.connectWhenShown), so a vault where Antidian goes
+		// (see AntidianView.whenShown), so a vault where Antidian goes
 		// unused never runs `agy`.
 	}
 
@@ -246,6 +256,7 @@ export default class AntidianPlugin extends Plugin {
 			vault: this.vaultAdapter,
 			templates: this.noteTemplates,
 			conversations: this.conversationReader,
+			beforeToolCall: () => this.ignoreFile.refresh(),
 			validator: this.validator,
 			diffGenerator: this.diffGenerator,
 			applicator: this.applicator,
@@ -315,9 +326,16 @@ export default class AntidianPlugin extends Plugin {
 			.filter((view): view is AntidianView => view instanceof AntidianView);
 	}
 
-	/** Redraws every tab's list of conversation tabs (titles, running state). */
+	/** Redraws every tab's list of conversation tabs (titles, what they need) and conversation column. */
 	notifyTabsChanged(): void {
-		for (const view of this.listViews()) view.refreshTabStrip();
+		for (const view of this.listViews()) view.refreshTabs();
+	}
+
+	/** Turns the conversation column on or off in every tab, so it stays when going from one to another. */
+	setSessionColumn(on: boolean): void {
+		this.settings.sessionColumn = on || undefined;
+		void this.saveSettings();
+		for (const view of this.listViews()) view.updateSessionColumn();
 	}
 
 	/** The conversation tab used last (or the first one), without opening one. */
@@ -400,11 +418,13 @@ export default class AntidianPlugin extends Plugin {
 
 	/** Sends `/name` in the sidebar, with an editor selection as its input. */
 	async runSlashCommand(name: string, selection?: SelectionSnippet): Promise<void> {
+		if (this.ignoreFile.refuses(selection?.filePath)) return;
 		const view = await this.activateView();
 		await view?.runSlashCommand(name, selection);
 	}
 
 	async addSelectionToChat(snippet: SelectionSnippet): Promise<void> {
+		if (this.ignoreFile.refuses(snippet.filePath)) return;
 		const view = await this.activateView();
 		view?.addSelectionToPrompt(snippet);
 	}
