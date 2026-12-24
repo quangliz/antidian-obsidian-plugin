@@ -13,6 +13,8 @@ import {
 	searchSessions,
 } from './session-format';
 import { MenuGlider } from './menu-glider';
+import { renderTabMark } from './tab-mark';
+import { MIN_LIST_WIDTH, columnWidth, type TabActivity } from './tab-state';
 
 export interface SessionMenuOptions {
 	/** Heading of the session list: this vault's sessions. */
@@ -33,12 +35,20 @@ export interface SessionMenuOptions {
 	/** Remembered drawer width in px (null = default). */
 	loadDrawerWidth?: () => number | null;
 	saveDrawerWidth?: (width: number | null) => void;
+	getDeletedSessions: () => string[];
 	/** Pinned session IDs, in display order. */
 	getPinnedSessions?: () => string[];
 	setPinnedSessions?: (ids: string[]) => void;
+	/** Conversations open in tabs, by session ID: their title and what they need. */
+	getOpenTabs: () => Map<string, { title: string; activity: TabActivity }>;
+	/** Whether to show the list as a column where there is room. */
+	isColumnOn: () => boolean;
+	/** Keeps the user's choice and applies it in every tab (`updateColumn`). */
+	setColumnOn: (on: boolean) => void;
+	onColumnShown: (shown: boolean) => void;
+	focusPrompt: () => void;
 }
 
-const MIN_DRAWER_WIDTH = 200;
 /** Always leave this much of the sidebar visible next to the drawer. */
 const DRAWER_EDGE_GAP = 40;
 
@@ -63,12 +73,28 @@ const SUB_FOLDERS: Record<SubFolder, { label: string; icon: string; openByDefaul
 	sides: { label: 'Side threads', icon: 'message-circle-question', openByDefault: false },
 };
 
-/** Sessions shown under the vault folder before "See all". */
+/** Sessions shown under the vault folder before "See all": in the drawer, and in the taller column. */
 const COLLAPSED_SESSION_COUNT = 6;
+const COLUMN_SESSION_COUNT = 20;
+
+/** How long the column waits after a change before asking for the sessions again. */
+const RELOAD_DELAY_MS = 800;
+/** How often the column updates its relative times. */
+const CLOCK_MS = 60_000;
+
+/** Which row an item is, across renders. */
+function itemKey(item: DrawerItem | undefined): string | null {
+	if (!item) return null;
+	if (item.kind === 'new') return 'new';
+	if (item.kind === 'folder') return `folder:${item.key}`;
+	return item.kind === 'side' ? `side:${item.threadId}` : `session:${item.session.sessionId}`;
+}
 
 /**
- * Session drawer that slides in from the left of the sidebar: "New Conversation",
- * an optional search field, and this vault's stored sessions (newest first).
+ * The conversation list: "New Conversation", a search field, and this vault's
+ * stored sessions (newest first). It slides in over a narrow view as a drawer,
+ * which closes on a choice. A view with room for it shows it as a column beside
+ * the chat, which stays and follows changes until it is turned off.
  */
 export class SessionMenuController {
 	private rootEl: HTMLElement | null = null;
@@ -89,6 +115,14 @@ export class SessionMenuController {
 	private editingSessionId: string | null = null;
 	private confirmDeleteSessionId: string | null = null;
 	private triggerEl: HTMLElement | null = null;
+	/** Shown as a column. */
+	private docked = false;
+	/** What the column last showed, to tell when to draw it again. */
+	private shownKey = '';
+	/** The column missed changes while its view was out of sight. */
+	private stale = false;
+	private reloadTimer: number | null = null;
+	private clockTimer: number | null = null;
 
 	constructor(
 		private hostEl: HTMLElement,
@@ -100,7 +134,9 @@ export class SessionMenuController {
 	}
 
 	toggle(triggerEl: HTMLElement, opts: SessionDrawerOpenOptions = {}): void {
-		if (this.isOpen()) this.close();
+		if (this.docked && opts.search) this.focusSearch();
+		else if (this.docked) this.options.setColumnOn(false);
+		else if (this.isOpen()) this.close();
 		else this.open(triggerEl, opts);
 	}
 
@@ -121,6 +157,15 @@ export class SessionMenuController {
 	}
 
 	open(triggerEl: HTMLElement, opts: SessionDrawerOpenOptions = {}): void {
+		if (this.fittingWidth() !== null) {
+			this.options.setColumnOn(true);
+			// Until the backend is ready there is only the drawer, to say why.
+			if (this.docked) {
+				if (opts.search) this.focusSearch();
+				else this.rootEl?.querySelector<HTMLElement>('.antidian-session-drawer-panel')?.focus();
+				return;
+			}
+		}
 		this.close();
 		this.triggerEl = triggerEl;
 		triggerEl.setAttribute('aria-expanded', 'true');
@@ -132,9 +177,105 @@ export class SessionMenuController {
 		const backdrop = root.createDiv({ cls: 'antidian-session-drawer-backdrop' });
 		backdrop.addEventListener('click', () => this.close());
 
+		const panel = this.renderPanel(root, 'dialog');
+		this.searchWrapEl?.toggleClass('antidian-hidden', !opts.search);
+		this.renderList();
+		window.setTimeout(() => {
+			if (opts.search) this.searchEl?.focus();
+			else panel.focus();
+		}, 0);
+		void this.refresh();
+	}
+
+	/** The width the column would have in this view now; null when there is no room for one. */
+	private fittingWidth(): number | null {
+		return columnWidth(this.hostEl.clientWidth, this.options.loadDrawerWidth?.() ?? null);
+	}
+
+	/**
+	 * Shows, hides, or fits the column: when the view is resized or comes into
+	 * sight, and when the user turns the column on or off.
+	 */
+	updateColumn(): void {
+		// Out of sight, a view has no width to go by.
+		if (this.hostEl.clientWidth === 0) return;
+		const width = this.options.isColumnOn() ? this.fittingWidth() : null;
+		if (width === null) {
+			this.removeColumn();
+			return;
+		}
+		if (!this.docked) {
+			this.close();
+			this.docked = true;
+			this.rootEl = this.hostEl.createDiv({ cls: 'antidian-session-drawer is-column' });
+			this.renderPanel(this.rootEl, 'navigation');
+			this.hostEl.addClass('has-session-column');
+			this.options.onColumnShown(true);
+			this.clockTimer = window.setInterval(() => this.renderInPlace(), CLOCK_MS);
+			this.shownKey = this.contentKey();
+			this.stale = false;
+			void this.refresh();
+		}
+		this.hostEl.setCssProps({ '--antidian-session-column': `${width}px` });
+		if (this.stale) this.conversationsChanged();
+	}
+
+	/** Takes the column away without changing the user's choice, also as the view closes. */
+	removeColumn(): void {
+		if (!this.docked) return;
+		this.docked = false;
+		if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
+		if (this.clockTimer !== null) window.clearInterval(this.clockTimer);
+		this.reloadTimer = null;
+		this.clockTimer = null;
+		this.hostEl.removeClass('has-session-column');
+		this.options.onColumnShown(false);
+		this.rootEl?.remove();
+		this.reset();
+	}
+
+	/** Brings the column up to date with the open tabs and the conversation index. */
+	conversationsChanged(): void {
+		if (!this.docked) return;
+		if (this.hostEl.clientWidth === 0) {
+			this.stale = true;
+			return;
+		}
+		const key = this.contentKey();
+		if (key === this.shownKey && !this.stale) return;
+		this.shownKey = key;
+		this.stale = false;
+		this.renderInPlace();
+		// A turn may have made a session or moved one to the top, and the CLI names it later.
+		if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
+		this.reloadTimer = window.setTimeout(() => {
+			this.reloadTimer = null;
+			void this.refresh();
+		}, RELOAD_DELAY_MS);
+	}
+
+	private contentKey(): string {
+		const { options } = this;
+		return JSON.stringify([
+			options.getCurrentSessionId(),
+			[...options.getOpenTabs()],
+			options.getSessionTitles?.(),
+			options.getSessionForks?.(),
+			options.getSideThreads?.(),
+			options.getPinnedSessions?.(),
+			options.getDeletedSessions(),
+		]);
+	}
+
+	/** Draws the list again unless that would take a title being typed away. */
+	private renderInPlace(): void {
+		if (!this.editingSessionId) this.renderList();
+	}
+
+	private renderPanel(root: HTMLElement, role: 'dialog' | 'navigation'): HTMLElement {
 		const panel = root.createDiv({
 			cls: 'antidian-session-drawer-panel',
-			attr: { role: 'dialog', 'aria-label': 'Conversations' },
+			attr: { role, 'aria-label': 'Conversations', tabindex: '-1' },
 		});
 		panel.addEventListener('keydown', (e) => this.onKeyDown(e));
 		this.setupResize(panel);
@@ -170,7 +311,6 @@ export class SessionMenuController {
 			this.activeIndex = -1;
 			this.renderList();
 		});
-		this.searchWrapEl.toggleClass('antidian-hidden', !opts.search);
 
 		panel.createDiv({ cls: 'antidian-session-section-label', text: 'Conversations' });
 
@@ -192,19 +332,19 @@ export class SessionMenuController {
 				this.highlight();
 			}
 		});
-
-		this.renderList();
-		window.setTimeout(() => {
-			if (opts.search) this.searchEl?.focus();
-			else panel.focus();
-		}, 0);
-		panel.setAttribute('tabindex', '-1');
-		void this.refresh();
+		return panel;
 	}
 
+	/** Closes the drawer. The column stays: only the user's choice or a lack of room takes it away. */
 	close(): void {
-		this.loadToken++;
+		if (this.docked) return;
 		if (this.rootEl) this.animateOut(this.rootEl);
+		this.reset();
+	}
+
+	private reset(): void {
+		this.loadToken++;
+		this.loading = false;
 		this.rootEl = null;
 		this.listEl = null;
 		this.glider = null;
@@ -224,11 +364,16 @@ export class SessionMenuController {
 	/** Drag handle on the panel's right edge; double-click resets the width. */
 	private setupResize(panel: HTMLElement): void {
 		const clamp = (width: number) => {
-			const max = Math.max(MIN_DRAWER_WIDTH, this.hostEl.clientWidth - DRAWER_EDGE_GAP);
-			return Math.round(Math.min(Math.max(width, MIN_DRAWER_WIDTH), max));
+			if (this.docked) return columnWidth(this.hostEl.clientWidth, width) ?? MIN_LIST_WIDTH;
+			const max = Math.max(MIN_LIST_WIDTH, this.hostEl.clientWidth - DRAWER_EDGE_GAP);
+			return Math.round(Math.min(Math.max(width, MIN_LIST_WIDTH), max));
 		};
 		const apply = (width: number | null) => {
-			panel.setCssProps({ width: width === null ? '' : `${clamp(width)}px` });
+			if (this.docked) {
+				this.hostEl.setCssProps({ '--antidian-session-column': `${columnWidth(this.hostEl.clientWidth, width)}px` });
+			} else {
+				panel.setCssProps({ width: width === null ? '' : `${clamp(width)}px` });
+			}
 		};
 		apply(this.options.loadDrawerWidth?.() ?? null);
 
@@ -280,7 +425,7 @@ export class SessionMenuController {
 		const token = ++this.loadToken;
 		this.loading = true;
 		this.error = null;
-		this.renderList();
+		this.renderInPlace();
 		try {
 			const sessions = await this.options.listSessions();
 			if (token !== this.loadToken) return;
@@ -291,7 +436,7 @@ export class SessionMenuController {
 		} finally {
 			if (token === this.loadToken) {
 				this.loading = false;
-				this.renderList();
+				this.renderInPlace();
 			}
 		}
 	}
@@ -299,6 +444,9 @@ export class SessionMenuController {
 	private renderList(): void {
 		const list = this.listEl;
 		if (!list) return;
+		// The column is drawn again while in use: keep its place and the row under the cursor.
+		const { scrollTop } = list;
+		const activeKey = itemKey(this.items[this.activeIndex]);
 		list.empty();
 		this.glider = new MenuGlider(list);
 		// Keep the "New Conversation" item; session rows are rebuilt.
@@ -310,6 +458,7 @@ export class SessionMenuController {
 		const customTitles = this.options.getSessionTitles?.() ?? {};
 		const currentId = this.options.getCurrentSessionId();
 		const sideThreads = this.options.getSideThreads?.();
+		const openTabs = this.options.getOpenTabs();
 
 		const searchable = all.map((s) => ({
 			...s,
@@ -348,6 +497,7 @@ export class SessionMenuController {
 				hasChildren,
 				isExpanded,
 				isPinned: depth === 0 && pinnedSet.has(node.session.sessionId),
+				activity: openTabs.get(node.session.sessionId)?.activity,
 			});
 			if (!isExpanded) return;
 			if (children.length > 0 && this.renderSubFolder(list, node.session, 'forks', children.length, depth + 1)) {
@@ -398,15 +548,15 @@ export class SessionMenuController {
 					hasChildren: false,
 					isExpanded: false,
 					isPinned: storedPins.has(session.sessionId),
+					activity: openTabs.get(session.sessionId)?.activity,
 				});
 			}
 		} else {
 			const unpinned = roots.filter((r) => !pinnedSet.has(r.session.sessionId));
 			totalCount = unpinned.length;
-			collapsed = !this.showAll && unpinned.length > COLLAPSED_SESSION_COUNT;
-			const visibleRoots = collapsed
-				? unpinned.slice(0, COLLAPSED_SESSION_COUNT)
-				: unpinned;
+			const limit = this.docked ? COLUMN_SESSION_COUNT : COLLAPSED_SESSION_COUNT;
+			collapsed = !this.showAll && unpinned.length > limit;
+			const visibleRoots = collapsed ? unpinned.slice(0, limit) : unpinned;
 
 			const groups = groupSessionTreeByRecency(visibleRoots);
 			for (const group of groups) {
@@ -439,10 +589,12 @@ export class SessionMenuController {
 			});
 		}
 
+		this.activeIndex = activeKey ? this.items.findIndex((item) => itemKey(item) === activeKey) : -1;
 		// While searching, preselect the best match so Enter opens it.
 		if (query && this.activeIndex === -1 && this.items.length > 1) this.activeIndex = 1;
-		list.toggleClass('is-refreshing', this.loading && this.sessions !== null);
-		if (this.activeIndex >= this.items.length) this.activeIndex = this.items.length - 1;
+		// The column reloads on its own, so it does not dim for it.
+		list.toggleClass('is-refreshing', this.loading && this.sessions !== null && !this.docked);
+		list.scrollTop = scrollTop;
 		this.highlight();
 	}
 
@@ -457,6 +609,8 @@ export class SessionMenuController {
 			hasChildren: boolean;
 			isExpanded: boolean;
 			isPinned: boolean;
+			/** Set when the conversation is open in a tab. */
+			activity?: TabActivity;
 		},
 	): void {
 		const row = list.createDiv({
@@ -551,6 +705,8 @@ export class SessionMenuController {
 				});
 			}
 		}
+
+		if (opts.activity) renderTabMark(row, opts.activity);
 
 		const canRename = Boolean(this.options.onRenameSession);
 		const canDelete = Boolean(this.options.onDeleteSession);
@@ -861,10 +1017,7 @@ export class SessionMenuController {
 			// Toggling keeps the drawer open and the folder under the cursor.
 			if (this.toggledFolders.has(item.key)) this.toggledFolders.delete(item.key);
 			else this.toggledFolders.add(item.key);
-			const index = this.activeIndex;
 			this.renderList();
-			this.activeIndex = index;
-			this.highlight();
 			return;
 		}
 		this.close();
@@ -918,7 +1071,17 @@ export class SessionMenuController {
 			}
 		} else if (e.key === 'Escape') {
 			e.preventDefault();
+			// Out of the list only: the view stops the answer on Escape.
 			e.stopPropagation();
+			if (this.docked) {
+				if (this.searchEl?.value) {
+					this.searchEl.value = '';
+					this.renderList();
+				} else {
+					this.options.focusPrompt();
+				}
+				return;
+			}
 			const trigger = this.triggerEl;
 			this.close();
 			trigger?.focus();

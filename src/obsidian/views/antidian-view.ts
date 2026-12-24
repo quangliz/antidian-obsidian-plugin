@@ -69,6 +69,8 @@ import {
 import { segmentPrompt, type PromptChip } from './prompt-chips';
 import logoUrl from '../../../assets/logo-hero.png';
 import { formatForkedTitle, UNTITLED_SESSION } from './session-format';
+import { renderTabMark } from './tab-mark';
+import type { TabActivity } from './tab-state';
 import { rewindConversationIndex } from '../../core/sessions/conversation-index';
 import { chooseRewind } from './rewind-modal';
 import { summarizeHistoryEntry } from './rewind-format';
@@ -217,12 +219,21 @@ export class AntidianView extends ItemView implements HoverParent {
 	private set isRunning(value: boolean) {
 		if (this.running === value) return;
 		this.running = value;
+		if (!value && !this.isOnScreen()) this.unseen = true;
 		this.plugin.notifyTabsChanged();
 	}
+	/** An answer ended while this tab was out of sight. */
+	private unseen = false;
+	/** Questions and permission requests open in this tab. */
+	private asking = 0;
+	/** A tab is being opened for a conversation chosen here. */
+	private openingTab = false;
+	/** Edits waiting for review, as the tab lists last showed it. */
+	private shownPendingEdits = 0;
 	private turnToken = 0;
 	/** Counts sent messages: a message sent into a running turn (steer) takes the turn over. */
 	private turnSeq = 0;
-	/** Set once this tab has asked the backend to start (see connectWhenShown). */
+	/** Set once this tab has asked the backend to start (see whenShown). */
 	private connectRequested = false;
 	/**
 	 * Owns what the messages on screen render and register (Markdown children,
@@ -283,9 +294,9 @@ export class AntidianView extends ItemView implements HoverParent {
 		return this.runtime.provider;
 	}
 
-	/** The conversation open in this tab, once it has started. */
+	/** The conversation open in this tab, or opening; null for a new one that has not started. */
 	public getSessionId(): string | null {
-		return this.provider.getSessionId();
+		return this.loadingSession?.sessionId ?? this.provider.getSessionId();
 	}
 
 	getIcon(): string {
@@ -351,7 +362,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.promptBar?.focus();
 	}
 
-	/** Opens the conversation drawer with search focused. */
+	/** Opens the conversation list with search focused. */
 	public openSessionSearch(): void {
 		if (!this.sessionMenu || !this.sessionSearchBtnEl) return;
 		this.modelMenuController.closeMenu();
@@ -453,26 +464,41 @@ export class AntidianView extends ItemView implements HoverParent {
 		});
 
 		// Obsidian restores tabs out of sight too; those connect once shown.
-		this.registerEvent(this.app.workspace.on('layout-change', () => this.connectWhenShown()));
-		this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.connectWhenShown()));
-		this.connectWhenShown();
-		window.requestAnimationFrame(() => this.connectWhenShown());
+		this.registerEvent(this.app.workspace.on('layout-change', () => this.whenShown()));
+		this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.whenShown()));
+		this.whenShown();
+		window.requestAnimationFrame(() => this.whenShown());
 	}
 
 	onResize(): void {
-		this.connectWhenShown();
+		this.whenShown();
+	}
+
+	private isOnScreen(): boolean {
+		const el = this.containerEl;
+		return el.isConnected && el.isShown() && el.clientWidth > 0 && el.clientHeight > 0;
 	}
 
 	/**
-	 * Starts the backend the first time this tab is on screen. The `agy` process
-	 * holds a few hundred MB, so it does not start for a tab nobody looks at.
+	 * Runs whenever this tab may have come into sight or changed size. The first
+	 * time it is on screen, it starts the backend: the `agy` process holds a few
+	 * hundred MB, so it does not start for a tab nobody looks at.
 	 */
-	private connectWhenShown(): void {
-		if (this.connectRequested || !this.rootEl) return;
-		const el = this.containerEl;
-		if (!el.isConnected || !el.isShown() || el.clientWidth === 0 || el.clientHeight === 0) return;
+	private whenShown(): void {
+		if (!this.rootEl || !this.isOnScreen()) return;
+		if (this.unseen) {
+			this.unseen = false;
+			this.plugin.notifyTabsChanged();
+		}
+		this.updateSessionColumn();
+		if (this.connectRequested) return;
 		this.connectRequested = true;
 		void this.connect();
+	}
+
+	/** Fits the conversation column to this tab's width and the user's choice. */
+	public updateSessionColumn(): void {
+		this.sessionMenu?.updateColumn();
 	}
 
 	async onClose(): Promise<void> {
@@ -494,6 +520,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.unsubscribeConnection?.();
 		this.unsubscribeConnection = null;
 		this.sessionMenu?.close();
+		this.sessionMenu?.removeColumn();
 		this.sessionSearchBtnEl = null;
 		this.messagesResizeObserver?.disconnect();
 		this.messagesResizeObserver = null;
@@ -519,13 +546,13 @@ export class AntidianView extends ItemView implements HoverParent {
 			getVaultName: () => vaultName,
 			listSessions: async () => {
 				const deleted = new Set(this.plugin.conversations.data.deletedSessions ?? []);
-				const sessions = await this.agent.listSessions();
+				// The same list from any backend: ask the one already running, not this tab's own.
+				const sessions = await this.plugin.antigravityProvider.listSessions();
 				return deleted.size > 0
 					? sessions.filter((s) => !deleted.has(s.sessionId))
 					: sessions;
 			},
-			getCurrentSessionId: () =>
-				this.provider.getSessionId(),
+			getCurrentSessionId: () => this.getSessionId(),
 			getSessionForks: () => this.plugin.conversations.data.sessionForks ?? {},
 			getSessionTitles: () => this.plugin.conversations.data.sessionTitles ?? {},
 			getSideThreads: () => parseSideThreadIndex(this.plugin.conversations.data.sideThreads),
@@ -539,13 +566,37 @@ export class AntidianView extends ItemView implements HoverParent {
 				this.plugin.settings.sessionDrawerWidth = width ?? undefined;
 				void this.plugin.saveSettings();
 			},
+			getDeletedSessions: () => this.plugin.conversations.data.deletedSessions ?? [],
 			getPinnedSessions: () => this.plugin.conversations.data.pinnedSessions ?? [],
 			setPinnedSessions: (ids) => {
 				this.plugin.conversations.data.pinnedSessions = ids.length > 0 ? ids : undefined;
 				this.plugin.conversations.saveSoon();
+				this.plugin.notifyTabsChanged();
 			},
-			onSelectSession: (session) => void this.switchSession(session),
-			onNewSession: () => this.startNewSession(),
+			getOpenTabs: () => {
+				const open = new Map<string, { title: string; activity: TabActivity }>();
+				for (const view of this.plugin.listViews()) {
+					const id = view.getSessionId();
+					if (id) open.set(id, { title: view.tabTitle(), activity: view.activity() });
+				}
+				return open;
+			},
+			isColumnOn: () =>
+				this.plugin.settings.sessionColumn === true &&
+				// Listing conversations would install the CLI; once shown, the column stays.
+				(this.plugin.antigravityProvider.getConnection().status === 'ready' ||
+					this.rootEl?.hasClass('has-session-column') === true),
+			setColumnOn: (on) => this.plugin.setSessionColumn(on),
+			onColumnShown: (shown) => {
+				listBtn.toggleClass('is-active', shown);
+				listBtn.setAttribute('aria-expanded', String(shown));
+			},
+			focusPrompt: () => this.focusPrompt(),
+			onSelectSession: (session) => void this.showSession(session),
+			onNewSession: () => {
+				if (this.isBusy()) void this.plugin.openConversationTab(this);
+				else this.startNewSession();
+			},
 			onRenameSession: (sessionId, newTitle) =>
 				this.renameSession(sessionId, newTitle),
 			onDeleteSession: (sessionId) => void this.deleteSession(sessionId),
@@ -566,7 +617,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			};
 			return btn;
 		};
-		addDrawerButton('panel-left', `Conversations in ${vaultName}`, false);
+		const listBtn = addDrawerButton('panel-left', `Conversations in ${vaultName}`, false);
 		this.sessionSearchBtnEl = addDrawerButton(
 			'search',
 			'Search conversations',
@@ -683,11 +734,60 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.plugin.notifyTabsChanged();
 	}
 
+	/** Shows changes in any open tab: in the tab list, and in the conversation column. */
+	public refreshTabs(): void {
+		this.refreshTabStrip();
+		this.sessionMenu?.conversationsChanged();
+	}
+
+	/** What this tab needs from the user; the other tabs show it. */
+	public activity(): TabActivity {
+		return {
+			asking: this.asking > 0,
+			pendingEdits: this.pendingApprovalCount(),
+			answering: this.isRunning,
+			unseen: this.unseen,
+		};
+	}
+
+	/** Whether leaving this conversation would stop an answer or reject edits still to review. */
+	private isBusy(): boolean {
+		return this.isRunning || this.pendingApprovalCount() > 0;
+	}
+
+	/** Marks this tab as waiting for the user while `ask` is open. */
+	private async whileAsking<T>(ask: () => Promise<T>): Promise<T> {
+		this.asking++;
+		this.plugin.notifyTabsChanged();
+		try {
+			return await ask();
+		} finally {
+			this.asking--;
+			this.plugin.notifyTabsChanged();
+		}
+	}
+
+	/** Closes this tab, asking first when that would reject edits the user has not decided on. */
+	private async closeTab(): Promise<void> {
+		const count = this.pendingApprovalCount();
+		if (
+			count > 0 &&
+			!(await confirmAction(this.app, {
+				title: 'Close this conversation tab?',
+				message: `${count === 1 ? '1 edit still waits' : `${count} edits still wait`} for your review in "${this.tabTitle()}". Closing the tab rejects ${count === 1 ? 'it' : 'them'}.`,
+				cta: 'Close and reject',
+			}))
+		) {
+			return;
+		}
+		this.leaf.detach();
+	}
+
 	/**
 	 * Lists the open conversation tabs under the nav bar when there is more
-	 * than one: their titles, which ones are answering, and a way to close them.
+	 * than one: their titles, what each one needs, and a way to close them.
 	 */
-	public refreshTabStrip(): void {
+	private refreshTabStrip(): void {
 		const strip = this.tabStripEl;
 		if (!strip) return;
 		const views = this.plugin.listViews();
@@ -709,11 +809,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				},
 			});
 			if (view.loadingSession) tab.addClass('is-loading');
-			if (view.isAnswering()) {
-				tab.addClass('is-running');
-				const dot = tab.createSpan({ cls: 'antidian-tab-running' });
-				setTooltip(dot, 'Answering');
-			}
+			renderTabMark(tab, view.activity());
 			tab.createSpan({ cls: 'antidian-tab-title', text: title });
 			setTooltip(tab, isSelf ? title : `${title} (middle-click to close)`);
 			if (!isSelf) {
@@ -730,7 +826,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			tab.addEventListener('auxclick', (evt) => {
 				if (evt.button !== 1) return;
 				evt.preventDefault();
-				view.leaf.detach();
+				void view.closeTab();
 			});
 			if (!isSelf) return;
 			const close = tab.createEl('button', {
@@ -740,7 +836,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			setIcon(close, 'x');
 			close.addEventListener('click', (evt) => {
 				evt.stopPropagation();
-				view.leaf.detach();
+				void view.closeTab();
 			});
 		});
 	}
@@ -762,22 +858,13 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.resumedTitle = trimmed;
 			this.updateSessionTitle();
 		}
+		this.plugin.notifyTabsChanged();
 	}
 
 	/** Opens conversation `session` (or the tab that has it), then its side thread. */
 	private async openSideThread(session: AcpSessionSummary, threadId: string): Promise<void> {
-		if (this.provider.getSessionId() !== session.sessionId) {
-			const openIn = this.plugin.findViewWithSession(session.sessionId, this);
-			if (openIn) {
-				await this.plugin.revealView(openIn);
-				await openIn.reopenSideThread(threadId);
-				return;
-			}
-			await this.switchSession(session);
-			// Refused (a response is running) or failed to load.
-			if (this.provider.getSessionId() !== session.sessionId) return;
-		}
-		await this.reopenSideThread(threadId);
+		const view = await this.showSession(session);
+		await view?.reopenSideThread(threadId);
 	}
 
 	public async reopenSideThread(threadId: string): Promise<void> {
@@ -793,6 +880,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		for (const view of this.plugin.listViews()) {
 			if (view.sideChatCard?.shownThreadId() === threadId) view.sideChatCard.close();
 		}
+		this.plugin.notifyTabsChanged();
 		void deleteAgySessionData(threadId, resolveAuxAppDataDir());
 	}
 
@@ -804,6 +892,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.plugin.conversations.data.sideThreads = index;
 		this.plugin.conversations.saveSoon();
 		for (const id of dropped) void deleteAgySessionData(id, resolveAuxAppDataDir());
+		this.plugin.notifyTabsChanged();
 	}
 
 	private async deleteSession(sessionId: string): Promise<void> {
@@ -835,27 +924,38 @@ export class AntidianView extends ItemView implements HoverParent {
 		void this.plugin.savedTurns.remove(sessionId);
 		for (const id of sides.dropped) void deleteAgySessionData(id, resolveAuxAppDataDir());
 
-		if (this.provider.getSessionId() === sessionId) {
-			this.startNewSession();
+		for (const view of this.plugin.listViews()) {
+			if (view.getSessionId() === sessionId) view.startNewSession();
 		}
+		this.plugin.notifyTabsChanged();
 		new Notice('Conversation deleted.');
 	}
 
-	private async switchSession(session: AcpSessionSummary): Promise<void> {
-		if (session.sessionId === this.provider.getSessionId()) {
-			return;
-		}
+	/**
+	 * Shows a stored conversation: in the tab that has it, in this one, or in a
+	 * new one while leaving this conversation would stop its answer or reject
+	 * edits. Returns the tab that shows it, or null when it could not be opened.
+	 */
+	private async showSession(session: AcpSessionSummary): Promise<AntidianView | null> {
+		const { sessionId } = session;
+		if (sessionId === this.getSessionId()) return this;
 		// Two `agy` processes must not continue one session: show the tab that has it.
-		const openIn = this.plugin.findViewWithSession(session.sessionId, this);
+		const openIn = this.plugin.findViewWithSession(sessionId, this);
 		if (openIn) {
 			this.sessionMenu?.close();
 			await this.plugin.revealView(openIn);
-			return;
+			return openIn;
 		}
-		if (this.isRunning) {
-			new Notice('Stop the current response before switching sessions.');
-			return;
-		}
+		// A double click must not open it in two tabs.
+		if (this.openingTab) return null;
+		if (!this.isBusy()) return (await this.switchSession(session)) ? this : null;
+		this.openingTab = true;
+		const view = await this.plugin.openConversationTab(this).finally(() => (this.openingTab = false));
+		return (await view?.switchSession(session)) ? view : null;
+	}
+
+	/** Loads a stored conversation into this tab; resolves whether it is open now. */
+	private async switchSession(session: AcpSessionSummary): Promise<boolean> {
 		const myToken = ++this.turnToken;
 		this.clearQueuedPrompt();
 		this.promptBar?.resetPromptHistory();
@@ -884,7 +984,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				loadAgyTranscriptTurns(session.sessionId).catch(() => []),
 				this.plugin.savedTurns.load(session.sessionId),
 			]);
-			if (myToken !== this.turnToken) return;
+			if (myToken !== this.turnToken) return false;
 			this.replaySavedTurns = timings;
 			this.replayedMentions = stored.flatMap((t) => parseMentionedConversations(t.timeline?.contextText));
 			this.agent.rememberMentionedConversations(this.replayedMentions);
@@ -893,7 +993,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				session.sessionId,
 				stored,
 			);
-			if (myToken !== this.turnToken) return;
+			if (myToken !== this.turnToken) return false;
 			loadingEl?.remove();
 			this.history = [];
 			this.resetSessionStats();
@@ -918,13 +1018,15 @@ export class AntidianView extends ItemView implements HoverParent {
 							? nativeForkDividerIndex(childMessages, fork.parentTurnCount)
 							: undefined,
 			});
+			return myToken === this.turnToken;
 		} catch (err) {
-			if (myToken !== this.turnToken) return;
+			if (myToken !== this.turnToken) return false;
 			loadingEl?.remove();
 			this.resetEmptyState();
 			new Notice(
 				`Could not open session: ${err instanceof Error ? err.message : String(err)}`,
 			);
+			return false;
 		} finally {
 			if (myToken === this.turnToken) {
 				this.loadingSession = null;
@@ -1510,6 +1612,10 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.lastReviewedCallId = null;
 		}
 		this.pendingChangesBar?.update(items, this.lastReviewedCallId);
+		if (items.length !== this.shownPendingEdits) {
+			this.shownPendingEdits = items.length;
+			this.plugin.notifyTabsChanged();
+		}
 	}
 
 	/** Approves or rejects every write still waiting; returns how many were decided. */
@@ -1610,6 +1716,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.plugin.antigravityProvider.getConnection().status === 'ready';
 		this.rootEl?.toggleClass('needs-sign-in', !ready);
 		this.signInView?.render();
+		this.updateSessionColumn();
 	}
 
 	/** Reloads the conversations `@` offers; resolves whether the list changed. */
@@ -1654,7 +1761,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			new Notice(`"${title}" no longer exists.`);
 			return;
 		}
-		await this.switchSession(session);
+		await this.showSession(session);
 	}
 
 	private buildTurnActiveContext(queuedSelections?: VisibleSelectionContext): ActiveContext {
@@ -1969,7 +2076,8 @@ export class AntidianView extends ItemView implements HoverParent {
 						return { action: 'cancel' };
 					}
 					this.scrollToBottom();
-					return await this.elicitationCard.show(request);
+					const card = this.elicitationCard;
+					return await this.whileAsking(() => card.show(request));
 				},
 				async (request) => {
 					if (myToken !== this.turnToken || !this.permissionCard) {
@@ -1977,8 +2085,9 @@ export class AntidianView extends ItemView implements HoverParent {
 					}
 					this.scrollToBottom();
 					const askedAt = Date.now();
+					const card = this.permissionCard;
 					try {
-						return await this.permissionCard.show(request);
+						return await this.whileAsking(() => card.show(request));
 					} finally {
 						sentRecorder.addWaiting(`Permission: ${request.toolName}`, askedAt);
 					}

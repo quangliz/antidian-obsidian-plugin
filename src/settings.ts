@@ -60,8 +60,10 @@ export interface AntidianSettings {
 	showRawToolData?: boolean;
 	/** Persisted models/tier/quota snapshot for instant startup rendering. */
 	cachedMetadata?: CachedProviderMetadata;
-	/** Width in px of the conversation drawer, when the user resized it. */
+	/** Width in px of the conversation list, when the user resized it. */
 	sessionDrawerWidth?: number;
+	/** Show the conversation list as a column beside the chat in views with room for it. */
+	sessionColumn?: boolean;
 	/** Companion `*-antidian` plugin IDs whose auto-detected MCP server is disabled. */
 	disabledCompanionMcps?: string[];
 }

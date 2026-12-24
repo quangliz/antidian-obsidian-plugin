@@ -40,7 +40,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 			send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used, size: 1000 } } });
 		usage(params.sessionId, 420);
 		usage('another', 0);
-		return send({ id, result: {} });
+		const said = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'said in ' + params.sessionId } };
+		// Slow enough for another conversation to be chosen meanwhile.
+		return setTimeout(() => {
+			send({ method: 'session/update', params: { sessionId: params.sessionId, update: said } });
+			send({ id, result: {} });
+		}, 50);
 	}
 	if (method === 'session/resume' && fs.existsSync(${JSON.stringify(gone)})) {
 		return send({ id, error: { code: -32603, message: 'Failed to read session' } });
@@ -158,6 +163,45 @@ test('AntigravityAcpClient keeps the context usage reported while a session load
 		agy.requests();
 		await client.prompt('hi');
 		assert.deepEqual(agy.requests(), ['new', `prompt ${client.getSessionId()}`]);
+	});
+});
+
+test('AntigravityAcpClient ends up in the conversation chosen last', async () => {
+	await withClient(async (client, agy) => {
+		const text = (replayed) => replayed.map((m) => m.text).join();
+		const settled = (loads) => Promise.allSettled(loads).then((all) => all.map((r) => (r.status === 'fulfilled' ? text(r.value) : null)));
+		/** Chooses the conversations one after another, the later ones while the first still loads. */
+		const choose = async (ids) => {
+			const loads = [];
+			for (const id of ids) {
+				loads.push(client.loadSession(id));
+				loads.at(-1).catch(() => undefined);
+				await delay(15);
+			}
+			return settled(loads);
+		};
+		await client.fetchModelConfig();
+		agy.requests();
+
+		// The one in between never loads.
+		assert.deepEqual(await choose(['a', 'b', 'c']), [null, null, 'said in c']);
+		assert.equal(client.getSessionId(), 'c');
+		assert.deepEqual(agy.requests(), ['load a', 'load c']);
+
+		// Back to the first one, which must come with its messages again.
+		assert.deepEqual(await choose(['a', 'b', 'a']), [null, null, 'said in a']);
+		assert.equal(client.getSessionId(), 'a');
+		agy.requests();
+
+		// A new conversation while one loads.
+		const loading = settled([client.loadSession('b')]);
+		await delay(20);
+		await client.resetSession();
+		assert.equal(client.getSessionId(), null);
+		await client.prompt('hi');
+		assert.deepEqual(await loading, [null]);
+		assert.match(client.getSessionId(), /^new-/);
+		assert.deepEqual(agy.requests(), ['load b', 'new', `prompt ${client.getSessionId()}`]);
 	});
 });
 

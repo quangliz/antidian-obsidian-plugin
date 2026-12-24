@@ -261,6 +261,13 @@ export interface BackendConnection {
 	message?: string;
 }
 
+/** A conversation stopped loading because the user chose another one, or a new one. */
+class ConversationLeftError extends Error {
+	constructor() {
+		super('Another conversation was opened meanwhile.');
+	}
+}
+
 class AcpRequestError extends Error {
 	readonly code?: number;
 
@@ -648,6 +655,8 @@ export class AntigravityAcpClient {
 	private activeUserPromptCancels = new Set<() => void>();
 	private elicitationOutcomes = new Map<string, Record<string, unknown>>();
 	private startPromise: Promise<void> | null = null;
+	/** Counts the conversations asked for, so a load notices that the user has moved on. */
+	private sessionChoice = 0;
 	private sessionTitle: string | null = null;
 	private sessionInfoListeners = new Set<() => void>();
 	private commandListeners = new Set<(commands: AvailableCommand[]) => void>();
@@ -1132,17 +1141,24 @@ export class AntigravityAcpClient {
 		if (this.promptInFlight) {
 			throw new Error('Cannot switch sessions while a response is running.');
 		}
-		if (this.startPromise) {
+		const choice = ++this.sessionChoice;
+		// One at a time: loads that overlap mix up their messages, and the one
+		// that ends last would decide which conversation is open.
+		while (this.startPromise) {
 			await this.startPromise.catch(() => undefined);
 		}
-		if (this.sessionId === sessionId) {
-			return [];
-		}
-		await this.resetSession();
+		const checkStillWanted = () => {
+			if (choice !== this.sessionChoice) throw new ConversationLeftError();
+		};
+		checkStillWanted();
+		// Nothing is left to cancel, and the cancel's safety net would end this load.
+		this.clearCancel();
 
 		let replayed: ReplayedMessage[] = [];
 		const loading = (async () => {
+			await this.closeSession();
 			await this.ensureInitialized();
+			checkStillWanted();
 			this.replayBuffer = [];
 			this.conversationId = sessionId;
 			try {
@@ -1150,6 +1166,10 @@ export class AntigravityAcpClient {
 					...(await this.buildSessionParams()),
 					sessionId,
 				})) as Partial<AcpSessionNewResult> | null;
+				if (choice !== this.sessionChoice) {
+					void this.sendRequest('session/close', { sessionId }).catch(() => undefined);
+				}
+				checkStillWanted();
 				replayed = this.replayBuffer;
 				await this.applySessionResult(sessionId, res ?? {});
 			} catch (err) {
@@ -1168,7 +1188,13 @@ export class AntigravityAcpClient {
 		return replayed;
 	}
 
+	/** Leaves the open conversation, or the one being loaded, for a new one. */
 	async resetSession(): Promise<void> {
+		this.sessionChoice++;
+		await this.closeSession();
+	}
+
+	private async closeSession(): Promise<void> {
 		const hadSession = this.getSessionId() !== null || this.sessionTitle !== null;
 		this.sessionAllowedTools.clear();
 		this.sessionTitle = null;
@@ -1260,6 +1286,13 @@ export class AntigravityAcpClient {
 				}
 			}, 3000);
 		}
+	}
+
+	/** Forgets a cancel once there is nothing left for it to end. */
+	private clearCancel(): void {
+		if (this.cancelFallbackTimer) nodeClearTimeout(this.cancelFallbackTimer);
+		this.cancelFallbackTimer = null;
+		this.turnCancelled = false;
 	}
 
 	/**
@@ -1434,12 +1467,8 @@ export class AntigravityAcpClient {
 			turn.done.resolve();
 			// A steered prompt hands the turn on; only the last one closes it.
 			if (this.activeTurn === turn) {
-				if (this.cancelFallbackTimer) {
-					nodeClearTimeout(this.cancelFallbackTimer);
-					this.cancelFallbackTimer = null;
-				}
+				this.clearCancel();
 				this.activeTurn = null;
-				this.turnCancelled = false;
 				this.toolOwners.clear();
 				this.activeToolNames.clear();
 				this.activeToolMeta.clear();
@@ -1464,7 +1493,13 @@ export class AntigravityAcpClient {
 		}
 
 		if (this.startPromise) {
-			return this.startPromise;
+			try {
+				return await this.startPromise;
+			} catch (err) {
+				if (!(err instanceof ConversationLeftError)) throw err;
+				// The user went on to a new conversation while one loaded: start it.
+				return this.ensureSession();
+			}
 		}
 
 		this.startPromise = this.startAndCreateSession();

@@ -224,7 +224,7 @@ export default class AntidianPlugin extends Plugin {
 
 		this.addSettingTab(new AntidianSettingTab(this.app, this));
 		// No backend starts here: a conversation tab connects once it is shown
-		// (see AntidianView.connectWhenShown), so a vault where Antidian goes
+		// (see AntidianView.whenShown), so a vault where Antidian goes
 		// unused never runs `agy`.
 	}
 
@@ -326,9 +326,16 @@ export default class AntidianPlugin extends Plugin {
 			.filter((view): view is AntidianView => view instanceof AntidianView);
 	}
 
-	/** Redraws every tab's list of conversation tabs (titles, running state). */
+	/** Redraws every tab's list of conversation tabs (titles, what they need) and conversation column. */
 	notifyTabsChanged(): void {
-		for (const view of this.listViews()) view.refreshTabStrip();
+		for (const view of this.listViews()) view.refreshTabs();
+	}
+
+	/** Turns the conversation column on or off in every tab, so it stays when going from one to another. */
+	setSessionColumn(on: boolean): void {
+		this.settings.sessionColumn = on || undefined;
+		void this.saveSettings();
+		for (const view of this.listViews()) view.updateSessionColumn();
 	}
 
 	/** The conversation tab used last (or the first one), without opening one. */

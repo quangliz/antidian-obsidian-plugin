@@ -241,7 +241,9 @@ export class ResponseQuotePopover {
 
 		const idealLeft = lastRect.left + lastRect.width / 2 - rootRect.left - popWidth / 2;
 		const maxLeft = Math.max(EDGE_PADDING_PX, rootRect.width - popWidth - EDGE_PADDING_PX);
-		const left = Math.min(Math.max(EDGE_PADDING_PX, idealLeft), maxLeft);
+		// Not over the conversation column beside the messages.
+		const minLeft = Math.max(EDGE_PADDING_PX, msgRect.left - rootRect.left);
+		const left = Math.min(Math.max(minLeft, idealLeft), maxLeft);
 
 		this.popoverEl.setCssProps({
 			left: `${Math.round(left)}px`,
