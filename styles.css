@@ -5589,6 +5589,40 @@ body .antidian-side-chat-list button.antidian-side-chat-list-item:hover {
 	background-color: var(--text-selection);
 }
 
+/* ── Find in conversation ─────────────────────────────────────────────────── */
+
+.antidian-find-bar {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	gap: 2px;
+	padding: 6px 0;
+}
+
+.antidian-find-bar .antidian-session-search {
+	flex: 1;
+	min-width: 0;
+	margin: 0 4px 0 0;
+}
+
+.antidian-find-count {
+	flex-shrink: 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+:root::highlight(antidian-find),
+::highlight(antidian-find) {
+	background-color: var(--text-highlight-bg);
+}
+
+:root::highlight(antidian-find-current),
+::highlight(antidian-find-current) {
+	background-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
 /* ── Skill and ignored files modals (Settings) ───────────────────────────── */
 
 /* These text fields run the modal's full width under their label, so a long

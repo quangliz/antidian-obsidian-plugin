@@ -71,6 +71,7 @@ import { segmentPrompt, type PromptChip } from './prompt-chips';
 import logoUrl from '../../../assets/logo-hero.png';
 import { formatForkedTitle, UNTITLED_SESSION } from './session-format';
 import { attachmentLabel } from './attachments';
+import { FindBar } from './find-bar-view';
 import { renderTabMark } from './tab-mark';
 import { describeTab, savedConversation, type TabActivity } from './tab-state';
 import { notifyAway } from '../desktop-notification';
@@ -215,6 +216,7 @@ export class AntidianView extends ItemView implements HoverParent {
 	private messagesEl: HTMLElement | null = null;
 	private jumpToLatestBtnEl: HTMLButtonElement | null = null;
 	private scrollAnchor = new ScrollAnchor();
+	private findBar: FindBar | null = null;
 	private messagesResizeObserver: ResizeObserver | null = null;
 
 	private history: Message[] = [];
@@ -421,6 +423,25 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.promptBar?.focus();
 	}
 
+	/** Finds text in this conversation. Obsidian's **Search current file** (Ctrl/Cmd+F) calls it on the active view. */
+	public showSearch(): void {
+		if (this.renderedTurns.length > 0) this.findBar?.open();
+	}
+
+	private scrollToMatch(match: Range): void {
+		const el = this.messagesEl;
+		if (!el) return;
+		// A long message of the user's shows only its first lines.
+		const message = match.startContainer.parentElement?.closest('.antidian-message-user-text.is-clamped');
+		message?.parentElement?.querySelector<HTMLElement>('.antidian-user-expand-btn')?.click();
+		// Stay here while an answer streams in below.
+		this.scrollAnchor.detach();
+		const at = match.getBoundingClientRect();
+		const view = el.getBoundingClientRect();
+		if (at.top < view.top || at.bottom > view.bottom) el.scrollTop += at.top - view.top - view.height / 3;
+		this.updateJumpToLatestVisibility();
+	}
+
 	/** Opens the conversation list with search focused. */
 	public openSessionSearch(): void {
 		if (!this.sessionMenu || !this.sessionSearchBtnEl) return;
@@ -584,6 +605,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.sessionSearchBtnEl = null;
 		this.messagesResizeObserver?.disconnect();
 		this.messagesResizeObserver = null;
+		this.findBar?.close();
+		this.findBar = null;
 		this.scrollAnchor.reset();
 		this.jumpToLatestBtnEl = null;
 		this.responseQuotePopover?.destroy();
@@ -1424,6 +1447,10 @@ export class AntidianView extends ItemView implements HoverParent {
 			});
 			this.messagesResizeObserver.observe(this.messagesEl);
 		}
+		this.findBar = new FindBar(this.messagesEl, {
+			reveal: (match) => this.scrollToMatch(match),
+			onLeave: () => this.focusPrompt(),
+		});
 		// Wikilinks in rendered answers and thoughts open notes like in the editor.
 		registerInternalLinkHandlers(this, this.app, this.messagesEl, () => '', this);
 		this.responseQuotePopover = new ResponseQuotePopover(
@@ -1763,6 +1790,7 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	public startNewSession(): void {
 		this.sessionMenu?.close();
+		this.findBar?.close();
 		this.modelMenuController.closeMenu();
 		// A side thread is about the conversation being left.
 		if (this.sideChatCard?.isOpen()) this.sideChatCard.close();
