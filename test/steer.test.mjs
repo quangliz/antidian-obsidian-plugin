@@ -123,12 +123,26 @@ test('recognizes agy refusing a steer', () => {
 	assert.equal(isSteerRefusal(undefined), false);
 });
 
-test('builds prompt blocks: context, text, then images', () => {
+test('builds prompt blocks: context, text, then attachments of every kind', () => {
 	assert.deepEqual(buildPromptBlocks('hi', [{ type: 'image', data: 'data:image/jpeg;base64,QUJD' }], 'ctx'), [
 		{ type: 'resource', resource: { uri: 'file:///antidian/obsidian-context.md', mimeType: 'text/markdown', text: 'ctx' } },
 		{ type: 'text', text: 'hi' },
 		{ type: 'image', mimeType: 'image/jpeg', data: 'QUJD' },
 	]);
+	const data = 'data:x/y;base64,QUJD';
+	assert.deepEqual(
+		buildPromptBlocks('', [
+			{ type: 'audio', mimeType: 'audio/wav', data },
+			{ type: 'video', mimeType: 'video/mp4', data },
+			{ type: 'pdf', mimeType: 'application/pdf', name: 'My paper.pdf', data },
+			{ type: 'pdf', mimeType: 'application/pdf', name: 'gone.pdf' },
+		]),
+		[
+			{ type: 'audio', mimeType: 'audio/wav', data: 'QUJD' },
+			{ type: 'resource', resource: { uri: 'attachment:///video', mimeType: 'video/mp4', blob: 'QUJD' } },
+			{ type: 'resource', resource: { uri: 'attachment:///My%20paper.pdf', mimeType: 'application/pdf', blob: 'QUJD' } },
+		],
+	);
 	assert.deepEqual(buildPromptBlocks('', undefined, undefined), []);
 });
 

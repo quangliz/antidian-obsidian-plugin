@@ -545,7 +545,7 @@ function messageIdOf(turn: PromptTurn): { messageId?: string } {
 	return turn.messageId ? { messageId: turn.messageId } : {};
 }
 
-/** The `session/prompt` content: Obsidian context, the text, then images. */
+/** The `session/prompt` content: Obsidian context, the text, then attachments. */
 export function buildPromptBlocks(
 	text: string,
 	media?: MediaInput[],
@@ -566,18 +566,19 @@ export function buildPromptBlocks(
 		promptBlocks.push({ type: 'text', text });
 	}
 	for (const m of media ?? []) {
-		if (m.type === 'image' && m.data) {
-			const mimeType =
-				m.mimeType ??
-				(m.data.startsWith('data:')
-					? m.data.split(';')[0]?.slice(5) || 'image/png'
-					: 'image/png');
-			const base64Data = m.data.includes(',') ? m.data.split(',')[1] || '' : m.data;
-			promptBlocks.push({
-				type: 'image',
-				mimeType,
-				data: base64Data,
-			});
+		if (!m.data) continue;
+		const mimeType =
+			m.mimeType ??
+			(m.data.startsWith('data:')
+				? m.data.split(';')[0]?.slice(5) || 'image/png'
+				: 'image/png');
+		const data = m.data.includes(',') ? m.data.split(',')[1] || '' : m.data;
+		if (m.type === 'image' || m.type === 'audio') {
+			promptBlocks.push({ type: m.type, mimeType, data });
+		} else {
+			// ACP has no block for video or PDF; agy takes both as embedded files.
+			const uri = `attachment:///${encodeURIComponent(m.name ?? m.type)}`;
+			promptBlocks.push({ type: 'resource', resource: { uri, mimeType, blob: data } });
 		}
 	}
 	return promptBlocks;

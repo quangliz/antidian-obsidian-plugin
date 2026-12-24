@@ -1,6 +1,8 @@
 /** File-type facts shared by the read tools, write validation, and the prompt bar. */
 
-/** File extensions that can be attached as media, with their MIME types. */
+import type { MediaInput } from './types/model';
+
+/** File extensions that can be attached to a prompt, with their MIME types. */
 export const MEDIA_TYPES_BY_EXTENSION: Record<string, string> = {
 	png: 'image/png',
 	jpg: 'image/jpeg',
@@ -21,11 +23,11 @@ export const MEDIA_TYPES_BY_EXTENSION: Record<string, string> = {
 	m4a: 'audio/mp4',
 	ogg: 'audio/ogg',
 	flac: 'audio/flac',
+	pdf: 'application/pdf',
 };
 
 /** Non-text files that can be read from the vault but not attached to a prompt. */
 const READ_ONLY_TYPES_BY_EXTENSION: Record<string, string> = {
-	pdf: 'application/pdf',
 	tif: 'image/tiff',
 	tiff: 'image/tiff',
 	aac: 'audio/aac',
@@ -84,7 +86,27 @@ function extensionOf(path: string): string {
 	return /\.([^./\\]+)$/.exec(path.trim())?.[1]?.toLowerCase() ?? '';
 }
 
-/** MIME type for a file name or path by extension, if it is attachable media. */
+/** What an attachment is, by MIME type; undefined for what cannot be attached. */
+export function mediaKind(mimeType: string): MediaInput['type'] | undefined {
+	const kind = mimeType.split('/')[0];
+	if (kind === 'image' || kind === 'video' || kind === 'audio') return kind;
+	return mimeType === 'application/pdf' ? 'pdf' : undefined;
+}
+
+/**
+ * Tells the model the names of attached files, which `agy` leaves out: the
+ * user may ask about one by name, and a vault file can be linked by its path.
+ */
+export function describeAttachments(media: MediaInput[] = []): string | undefined {
+	if (!media.some((m) => m.name)) return undefined;
+	const lines = media.map((m, i) => {
+		const where = m.vaultPath ? ` (in the vault: ${m.vaultPath})` : '';
+		return `${i + 1}. ${m.type}: ${m.name ?? 'unnamed'}${where}`;
+	});
+	return `Files attached to this message, in order:\n${lines.join('\n')}`;
+}
+
+/** MIME type for a file name or path by extension, if it can be attached. */
 export function mediaMimeForName(name: string): string | undefined {
 	return MEDIA_TYPES_BY_EXTENSION[extensionOf(name)];
 }

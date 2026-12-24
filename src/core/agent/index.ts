@@ -18,6 +18,7 @@ import {
 	stripCompiledContext,
 } from '../context/compiler';
 import { CHART_PROMPT } from '../charts/spec';
+import { describeAttachments } from '../files';
 import { VAULT_TOOL_GUIDE } from '../tools/guide';
 import type { AntigravityProvider } from '../models/antigravity-provider';
 import type {
@@ -299,7 +300,7 @@ export class Agent {
 				? undefined
 				: this.mutationGate?.takeReviewNotes({ includeAwaiting: true });
 		const turnContextText =
-			[compiled.context, reviewNotes].filter(Boolean).join('\n\n') || undefined;
+			[compiled.context, describeAttachments(media), reviewNotes].filter(Boolean).join('\n\n') || undefined;
 
 		const currentMessages: Message[] = [
 			...history,

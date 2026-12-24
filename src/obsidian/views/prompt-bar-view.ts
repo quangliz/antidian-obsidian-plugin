@@ -33,8 +33,8 @@ import { MenuGlider, attachNativeMenuGlider } from './menu-glider';
 import { MediaPreviewModal } from './media-preview-modal';
 import {
 	MAX_ATTACHMENT_BYTES,
-	isAttachableMime,
-	mediaKind,
+	attachmentLabel,
+	attachmentType,
 	mediaMimeForName,
 	parseClipboardFilePaths,
 	parseFileUriList,
@@ -755,17 +755,14 @@ export class PromptBarView {
 		this.fileInputEl = this.composerAnchorEl.createEl('input', {
 			attr: {
 				type: 'file',
-				accept: 'image/*,video/*,audio/*',
+				accept: 'image/*,video/*,audio/*,application/pdf',
 				multiple: 'true',
 				style: 'display: none;',
 			},
 		});
 		this.fileInputEl.onchange = () => {
 			if (this.fileInputEl?.files) {
-				for (let i = 0; i < this.fileInputEl.files.length; i++) {
-					const file = this.fileInputEl.files[i];
-					if (file) void this.addMediaFile(file);
-				}
+				this.addDroppedFiles(Array.from(this.fileInputEl.files));
 				this.fileInputEl.value = '';
 			}
 		};
@@ -1511,11 +1508,12 @@ export class PromptBarView {
 	private addDroppedFiles(files: File[]): void {
 		let skipped = 0;
 		for (const file of files) {
-			if (isAttachableMime(file.type || mediaMimeForName(file.name) || '')) void this.addMediaFile(file);
+			const as = attachmentType(file.name, file.type);
+			if (as) void this.addMediaFile(file, as);
 			else skipped++;
 		}
 		if (skipped > 0) {
-			new Notice(`Only images, video and audio can be attached (${skipped} skipped).`);
+			new Notice(`Only images, video, audio, and PDFs can be attached (${skipped} skipped).`);
 		}
 	}
 
@@ -1542,8 +1540,8 @@ export class PromptBarView {
 	private async addLocalPaths(paths: string[]): Promise<void> {
 		let skipped = 0;
 		for (const path of paths) {
-			const mimeType = mediaMimeForName(path);
-			if (!mimeType) {
+			const as = attachmentType(path);
+			if (!as) {
 				skipped++;
 				continue;
 			}
@@ -1555,9 +1553,9 @@ export class PromptBarView {
 				}
 				const bytes = await fsp.readFile(path);
 				this.stagedMedia.push({
-					type: mediaKind(mimeType),
-					mimeType,
-					data: `data:${mimeType};base64,${bytes.toString('base64')}`,
+					...as,
+					name: nodePath.basename(path),
+					data: `data:${as.mimeType};base64,${bytes.toString('base64')}`,
 				});
 			} catch {
 				new Notice(`Could not read ${nodePath.basename(path)}.`);
@@ -1566,7 +1564,7 @@ export class PromptBarView {
 		this.renderMediaTray();
 		this.updateSendButtonState();
 		if (skipped > 0) {
-			new Notice(`Only images, video and audio can be attached (${skipped} skipped).`);
+			new Notice(`Only images, video, audio, and PDFs can be attached (${skipped} skipped).`);
 		}
 	}
 
@@ -1582,8 +1580,8 @@ export class PromptBarView {
 				this.updateSendButtonState();
 				continue;
 			}
-			const mimeType = mediaMimeForName(file.name);
-			if (!mimeType) {
+			const as = attachmentType(file.name);
+			if (!as) {
 				skipped++;
 				continue;
 			}
@@ -1591,18 +1589,18 @@ export class PromptBarView {
 				new Notice(`${file.name} exceeds the 25 MB attachment limit.`);
 				continue;
 			}
-			const data = `data:${mimeType};base64,${arrayBufferToBase64(await this.app.vault.readBinary(file))}`;
-			this.stagedMedia.push({ type: mediaKind(mimeType), mimeType, data });
+			const data = `data:${as.mimeType};base64,${arrayBufferToBase64(await this.app.vault.readBinary(file))}`;
+			this.stagedMedia.push({ ...as, name: file.name, vaultPath: file.path, data });
 			this.renderMediaTray();
 			this.updateSendButtonState();
 		}
 		if (skipped > 0) {
-			new Notice(`Only notes, images, video and audio can be added (${skipped} skipped).`);
+			new Notice(`Only notes, images, video, audio, and PDFs can be added (${skipped} skipped).`);
 		}
 		this.focus();
 	}
 
-	private async addMediaFile(file: File): Promise<void> {
+	private async addMediaFile(file: File, as: Pick<MediaInput, 'type' | 'mimeType'>): Promise<void> {
 		if (file.size > MAX_ATTACHMENT_BYTES) {
 			new Notice(`${file.name} exceeds the 25 MB attachment limit.`);
 			return;
@@ -1614,14 +1612,10 @@ export class PromptBarView {
 			reader.readAsDataURL(file);
 		});
 
-		// Some files (e.g. .mkv, .flac) come without a MIME type; fall back to the extension.
-		const mimeType = file.type || mediaMimeForName(file.name) || 'image/png';
-		const dataUrl = data.replace(/^data:[^;,]*;/, `data:${mimeType};`);
-
 		this.stagedMedia.push({
-			type: mediaKind(mimeType),
-			mimeType,
-			data: dataUrl,
+			...as,
+			name: file.name,
+			data: data.replace(/^data:[^;,]*;/, `data:${as.mimeType};`),
 		});
 
 		this.renderMediaTray();
@@ -1878,11 +1872,10 @@ export class PromptBarView {
 			const iconSpan = chip.createSpan({
 				cls: 'antidian-promptbar-chip-icon',
 			});
-			setIcon(iconSpan, item.type === 'video' ? 'video' : item.type === 'audio' ? 'audio-lines' : 'file');
-			chip.createSpan({
-				cls: 'antidian-promptbar-chip-name',
-				text: item.type === 'image' ? 'Image' : item.type,
-			});
+			const { text, icon } = attachmentLabel(item);
+			setIcon(iconSpan, icon);
+			chip.createSpan({ cls: 'antidian-promptbar-chip-name', text });
+			setTooltip(chip, text);
 			this.createMediaRemoveButton(chip, 'antidian-promptbar-chip-remove', remove);
 		}
 	}

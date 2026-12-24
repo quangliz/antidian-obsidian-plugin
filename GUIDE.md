@@ -38,7 +38,7 @@ Up to 1.0.1 the plugin was listed as Anti-dian (id `anti-dian`). Obsidian treats
 
 ## Chat
 
-Type in the prompt bar at the bottom of the sidebar. Ask about the open note, use `@` to mention other notes or attach images, video, audio, or files, `/` for slash commands and skills, and `Shift+Tab` to cycle permission modes (`Ask → Plan → Auto`). Pick the model and thinking level per conversation.
+Type in the prompt bar at the bottom of the sidebar. Ask about the open note, use `@` to mention other notes or attach images, video, audio, or PDFs (up to 25 MB each), `/` for slash commands and skills, and `Shift+Tab` to cycle permission modes (`Ask → Plan → Auto`). Pick the model and thinking level per conversation.
 
 <p align="center">
   <picture>

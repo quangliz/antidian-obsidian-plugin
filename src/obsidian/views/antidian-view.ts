@@ -69,6 +69,7 @@ import {
 import { segmentPrompt, type PromptChip } from './prompt-chips';
 import logoUrl from '../../../assets/logo-hero.png';
 import { formatForkedTitle, UNTITLED_SESSION } from './session-format';
+import { attachmentLabel } from './attachments';
 import { renderTabMark } from './tab-mark';
 import type { TabActivity } from './tab-state';
 import { rewindConversationIndex } from '../../core/sessions/conversation-index';
@@ -2481,14 +2482,18 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	/** Attached images above a user message's text. */
 	private renderUserMedia(userMsg: HTMLElement, media: MediaInput[]): void {
-		const images = media.filter((m) => m.type === 'image');
-		if (images.length === 0) return;
+		if (media.length === 0) return;
 		const row = userMsg.createDiv({ cls: 'antidian-user-media-row' });
-		for (const image of images) {
-			if (image.data) {
+		for (const item of media) {
+			if (item.type !== 'image') {
+				const { text, icon } = attachmentLabel(item);
+				const file = row.createDiv({ cls: 'antidian-user-media-file' });
+				setIcon(file.createSpan(), icon);
+				file.createSpan({ cls: 'antidian-user-media-file-name', text });
+			} else if (item.data) {
 				row.createEl('img', {
 					cls: 'antidian-user-media-img',
-					attr: { src: image.data, alt: 'Attached image' },
+					attr: { src: item.data, alt: 'Attached image' },
 				});
 			} else {
 				row.createSpan({ text: 'Image unavailable' });

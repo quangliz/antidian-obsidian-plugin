@@ -13,11 +13,19 @@ export interface ToolResult {
 	output: unknown;
 }
 
+/** A file attached to a prompt. */
 export interface MediaInput {
-	type: 'video' | 'image' | 'audio';
+	type: 'video' | 'image' | 'audio' | 'pdf';
 	uri?: string;
 	mimeType?: string;
+	/** A base64 data URL. */
 	data?: string;
+	/** File name, when it has one. */
+	name?: string;
+	/** Where the file is, when it was attached from the vault. */
+	vaultPath?: string;
+	/** Size in bytes, when `data` was left on disk. */
+	bytes?: number;
 }
 
 export interface Message {

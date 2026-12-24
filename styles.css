@@ -3438,6 +3438,29 @@ button.antidian-rdiff-toggle-btn.is-active {
 	border: 1px solid var(--background-modifier-border);
 }
 
+.antidian-user-media-file {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 100%;
+	padding: 2px 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	font-size: var(--font-ui-smaller);
+	--icon-size: 14px;
+}
+
+.antidian-user-media-file > span:first-child {
+	display: inline-flex;
+	flex-shrink: 0;
+}
+
+.antidian-user-media-file-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 /* Doubled class: must outrank the display of the element it hides. */
 .antidian-hidden.antidian-hidden {
 	display: none;
