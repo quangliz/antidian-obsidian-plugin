@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { columnWidth, describeTab } from '../src/obsidian/views/tab-state.ts';
+import { columnWidth, describeTab, savedConversation } from '../src/obsidian/views/tab-state.ts';
 
 const tab = (over = {}) => ({ asking: false, pendingEdits: 0, answering: false, unseen: false, ...over });
 
@@ -28,4 +28,13 @@ test('the column needs a wide view and always leaves room for the chat', () => {
 	// A width set in a wider view does not squeeze the chat in this one.
 	assert.equal(columnWidth(700, 500), 360);
 	assert.equal(columnWidth(1200, 5000), 860);
+});
+
+test('a saved tab gives its conversation back, unless its ID is not one', () => {
+	const sessionId = '77dbe934-f05f-4ed8-ae63-a70692181c55';
+	assert.deepEqual(savedConversation({ sessionId, title: 'Notes', other: 1 }), { sessionId, title: 'Notes' });
+	assert.deepEqual(savedConversation({ sessionId, title: 3 }), { sessionId });
+	for (const state of [undefined, null, {}, 'x', { sessionId: 42 }, { sessionId: '' }, { sessionId: '../../notes' }]) {
+		assert.equal(savedConversation(state), null);
+	}
 });

@@ -1,7 +1,10 @@
 /**
- * What an open conversation needs from the user, and how wide its list of
- * conversations may be (no Obsidian imports, so both are unit-testable).
+ * What an open conversation needs from the user, which one a saved tab had, and
+ * how wide its list of conversations may be (no Obsidian imports, so all are
+ * unit-testable).
  */
+import type { AcpSessionSummary } from '../../core/models/antigravity-acp';
+import { SESSION_ID_PATTERN } from '../../core/sessions/transcript';
 
 /** What is going on in one conversation tab. */
 export interface TabActivity {
@@ -28,6 +31,13 @@ export function describeTab(activity: TabActivity): { state: TabState; label: st
 	}
 	if (answering) return { state: 'answering', label: 'Answering' };
 	return unseen ? { state: 'unseen', label: 'New answer' } : null;
+}
+
+/** The conversation in a tab's saved state, which comes from a file anything may have changed. */
+export function savedConversation(state: unknown): AcpSessionSummary | null {
+	const { sessionId, title } = (state ?? {}) as { sessionId?: unknown; title?: unknown };
+	if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return null;
+	return typeof title === 'string' ? { sessionId, title } : { sessionId };
 }
 
 export const DEFAULT_LIST_WIDTH = 260;

@@ -26,7 +26,7 @@ import type {
 } from '../types/sessions';
 import { compactTraceValue } from './trace';
 
-const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 interface TranscriptToolCall {
 	name?: unknown;

@@ -7,6 +7,7 @@ import {
 	Notice,
 	Scope,
 	TFile,
+	ViewStateResult,
 	WorkspaceLeaf,
 	setIcon,
 	setTooltip,
@@ -71,7 +72,7 @@ import logoUrl from '../../../assets/logo-hero.png';
 import { formatForkedTitle, UNTITLED_SESSION } from './session-format';
 import { attachmentLabel } from './attachments';
 import { renderTabMark } from './tab-mark';
-import type { TabActivity } from './tab-state';
+import { savedConversation, type TabActivity } from './tab-state';
 import { rewindConversationIndex } from '../../core/sessions/conversation-index';
 import { chooseRewind } from './rewind-modal';
 import { summarizeHistoryEntry } from './rewind-format';
@@ -170,6 +171,12 @@ export class AntidianView extends ItemView implements HoverParent {
 	private sessionTitleEl: HTMLElement | null = null;
 	/** Session being loaded; its title is shown until the CLI confirms the switch. */
 	private loadingSession: AcpSessionSummary | null = null;
+	/** Settles once `loadingSession` is open (true), or failed or was left (false). */
+	private sessionLoad: Promise<boolean> | null = null;
+	/** The conversation Obsidian saved for this tab, until the tab is shown and the backend ready. */
+	private savedSession: AcpSessionSummary | null = null;
+	/** What this tab last asked Obsidian to save (see getState). */
+	private savedState = '';
 	/** Title of a resumed session, kept until the CLI reports one of its own. */
 	private resumedTitle: string | null = null;
 	private promptBar!: PromptBarView;
@@ -221,6 +228,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		if (this.running === value) return;
 		this.running = value;
 		if (!value && !this.isOnScreen()) this.unseen = true;
+		this.saveState();
 		this.plugin.notifyTabsChanged();
 	}
 	/** An answer ended while this tab was out of sight. */
@@ -297,7 +305,52 @@ export class AntidianView extends ItemView implements HoverParent {
 
 	/** The conversation open in this tab, or opening; null for a new one that has not started. */
 	public getSessionId(): string | null {
-		return this.loadingSession?.sessionId ?? this.provider.getSessionId();
+		return this.openingSession()?.sessionId ?? this.provider.getSessionId();
+	}
+
+	private openingSession(): AcpSessionSummary | null {
+		return this.loadingSession ?? this.savedSession;
+	}
+
+	/**
+	 * Obsidian keeps this with the tab, so the conversation is open again after
+	 * a restart, "Undo close tab", or a change of workspace layout.
+	 */
+	getState(): Record<string, unknown> {
+		const state = super.getState();
+		if (!this.runtime) return state;
+		// A session nobody has written in is not worth coming back to.
+		const written = this.openingSession() !== null || this.renderedTurns.length > 0;
+		const sessionId = written ? this.getSessionId() : null;
+		return sessionId ? { ...state, sessionId, title: this.currentTitle() } : state;
+	}
+
+	async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		await super.setState(state, result);
+		const saved = savedConversation(state);
+		if (!saved || saved.sessionId === this.getSessionId() || this.isBusy()) return;
+		if (this.plugin.conversations.data.deletedSessions?.includes(saved.sessionId)) return;
+		// A copy of a tab ("Split right") starts empty: a conversation is open once.
+		if (this.plugin.findViewWithSession(saved.sessionId, this)) return;
+		this.savedSession = saved;
+		this.updateSessionTitle();
+		this.whenShown();
+	}
+
+	/** Opens the conversation Obsidian saved for this tab, once it can be loaded and seen. */
+	private openSavedSession(): void {
+		if (!this.savedSession || !this.isOnScreen()) return;
+		if (this.plugin.antigravityProvider.getConnection().status !== 'ready') return;
+		void this.switchSession(this.savedSession);
+	}
+
+	/** Has Obsidian save the tab when the conversation in it, or its title, changed. */
+	private saveState(): void {
+		const { sessionId, title } = this.getState();
+		const state = JSON.stringify([sessionId, title]);
+		if (state === this.savedState) return;
+		this.savedState = state;
+		this.app.workspace.requestSaveLayout();
 	}
 
 	getIcon(): string {
@@ -337,6 +390,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			throw new Error('Antidian is still answering. Try again when it finishes.');
 		}
 		if (options.newConversation) this.startNewSession();
+		else if (!(await this.sessionOpened())) throw new Error('The conversation could not be opened.');
 		const before = this.renderedTurns.length;
 		await this.handleSend(text, []);
 		const turn = this.renderedTurns.length > before ? this.renderedTurns[before] : undefined;
@@ -492,6 +546,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			this.plugin.notifyTabsChanged();
 		}
 		this.updateSessionColumn();
+		this.openSavedSession();
 		if (this.connectRequested) return;
 		this.connectRequested = true;
 		void this.connect();
@@ -708,14 +763,13 @@ export class AntidianView extends ItemView implements HoverParent {
 	/** The title shown for this conversation in the nav bar and the tab list. */
 	private currentTitle(): string {
 		const provider = this.provider;
-		const currentId = provider.getSessionId();
+		const opening = this.openingSession();
+		const currentId = this.getSessionId();
 		const customTitle = currentId
 			? this.plugin.conversations.data.sessionTitles?.[currentId]?.trim()
 			: undefined;
-		return this.loadingSession
-			? (this.plugin.conversations.data.sessionTitles?.[this.loadingSession.sessionId]?.trim() ||
-				this.loadingSession.title ||
-				UNTITLED_SESSION)
+		return opening
+			? (customTitle || opening.title || UNTITLED_SESSION)
 			: (customTitle ||
 				provider.getSessionTitle() ||
 				this.resumedTitle ||
@@ -732,6 +786,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.sessionTitleEl.toggleClass('is-loading', !!this.loadingSession);
 		// Obsidian's tab header and tooltip read getDisplayText(); it has no public refresh.
 		(this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
+		this.saveState();
 		this.plugin.notifyTabsChanged();
 	}
 
@@ -956,7 +1011,16 @@ export class AntidianView extends ItemView implements HoverParent {
 	}
 
 	/** Loads a stored conversation into this tab; resolves whether it is open now. */
-	private async switchSession(session: AcpSessionSummary): Promise<boolean> {
+	private switchSession(session: AcpSessionSummary): Promise<boolean> {
+		this.savedSession = null;
+		const load = this.loadStoredSession(session).finally(() => {
+			if (this.sessionLoad === load) this.sessionLoad = null;
+		});
+		this.sessionLoad = load;
+		return load;
+	}
+
+	private async loadStoredSession(session: AcpSessionSummary): Promise<boolean> {
 		const myToken = ++this.turnToken;
 		this.clearQueuedPrompt();
 		this.promptBar?.resetPromptHistory();
@@ -1693,6 +1757,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.rejectAllPendingApprovals();
 		this.history = [];
 		this.loadingSession = null;
+		this.savedSession = null;
 		this.resumedTitle = null;
 		this.pendingForkParent = null;
 		this.replayedMentions = [];
@@ -1718,6 +1783,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		this.rootEl?.toggleClass('needs-sign-in', !ready);
 		this.signInView?.render();
 		this.updateSessionColumn();
+		this.openSavedSession();
 	}
 
 	/** Reloads the conversations `@` offers; resolves whether the list changed. */
@@ -1783,6 +1849,12 @@ export class AntidianView extends ItemView implements HoverParent {
 		};
 	}
 
+	/** Waits for the conversation this tab is opening, if any; resolves false when it did not open. */
+	private async sessionOpened(): Promise<boolean> {
+		if (this.savedSession) void this.switchSession(this.savedSession);
+		return (await this.sessionLoad) ?? true;
+	}
+
 	private async handleSend(
 		text: string,
 		mediaToSend: MediaInput[],
@@ -1790,6 +1862,11 @@ export class AntidianView extends ItemView implements HoverParent {
 		queuedSelections?: VisibleSelectionContext,
 		options: { steer?: boolean } = {},
 	): Promise<void> {
+		// A message sent while the conversation loads goes after the ones it holds.
+		if (this.openingSession() && (!(await this.sessionOpened()) || this.isRunning)) {
+			this.promptBar.restoreDraft({ text, rawDraft: text, media: mediaToSend, chips, selections: [] });
+			return;
+		}
 		// A steer joins the running turn (see steerQueuedPrompt); otherwise one turn at a time.
 		const steer = options.steer === true && this.isRunning;
 		if (!this.messagesEl || (this.isRunning && !steer)) {
