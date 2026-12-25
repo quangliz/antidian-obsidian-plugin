@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Free AI agent for Obsidian, powered by Gemini and Google Antigravity.</strong><br>
-  It works on your notes through Obsidian itself, and every edit waits for your review.<br>
+  It works on your notes through Obsidian itself, and you can review and undo every edit.<br>
   Sign in with Google, no API key needed.
 </p>
 
