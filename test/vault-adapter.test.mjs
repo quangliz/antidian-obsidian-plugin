@@ -322,3 +322,16 @@ test('a write is worked out from what the file holds at that moment', async () =
 		/oldText was not found/,
 	);
 });
+
+test('undo keeps what the user saved just before the agent\'s change was written', async () => {
+	const { app, applicator, contentOf, conversations } = createConversations({ 'Projects/Foo.md': 'alpha\nbeta\n' });
+	const { process } = app.vault;
+	app.vault.process = async (file, fn) => {
+		await app.vault.modify(file, 'alpha\nbeta\nuser line\n');
+		return process(file, fn);
+	};
+	const result = await conversations[0].write({ type: 'replace-block', path: 'Foo', oldText: 'alpha', newText: 'ALPHA' });
+	assert.equal(contentOf('Projects/Foo.md'), 'ALPHA\nbeta\nuser line\n');
+	assert.equal((await applicator.rollback(result.appliedChangeSetId)).success, true);
+	assert.equal(contentOf('Projects/Foo.md'), 'alpha\nbeta\nuser line\n');
+});

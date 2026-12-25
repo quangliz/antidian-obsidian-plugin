@@ -292,6 +292,13 @@ export class ChangeSetApplicator {
 
 		// 2. Apply the operations to vault
 		const applied = await this.mutationService.apply(changeSet);
+		// The user may have saved the file after the snapshot. Undo goes back to what the
+		// write replaced. Later operations build on the first, so they are no baseline.
+		const first = applied.operations[0];
+		const baseline = snapshot.files[0];
+		if (first?.previousContent !== undefined && first.operation.type !== 'move' && baseline?.existed) {
+			baseline.content = first.previousContent;
+		}
 
 		// 3. Capture post-apply content hashes (including link-rewritten notes after moves)
 		let afterStates: Map<string, CurrentFileState> | undefined;
