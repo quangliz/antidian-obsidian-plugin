@@ -3,6 +3,7 @@ import type { ChangeOperation, ChangeSet, FileDiff, ValidationError } from '../t
 import type { VaultService } from '../types/vault';
 import type { ChangeSetApplicator } from './applicator';
 import type { ChangeSetDiffGenerator } from './diff';
+import { FileQueue } from './file-queue';
 import type { ChangeStagingManager } from './index';
 import type { ChangeSetValidator } from './validator';
 import { assessChangeRisk, type ChangeRisk } from './risk';
@@ -61,6 +62,8 @@ export interface MutationGateDeps {
 	diffGenerator: ChangeSetDiffGenerator;
 	applicator: ChangeSetApplicator;
 	vault: Pick<VaultService, 'readNote' | 'normalizePath' | 'resolveFilePath'>;
+	/** Shared by every conversation, so their changes to one file wait for each other too. */
+	queue?: FileQueue;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -81,9 +84,11 @@ export class MutationGate {
 	/** Normalized path → id of its change awaiting the user's decision. */
 	private awaiting = new Map<string, string>();
 	private decisions: ReviewDecision[] = [];
+	private queue: FileQueue;
 
 	constructor(deps: MutationGateDeps) {
 		this.deps = deps;
+		this.queue = deps.queue ?? new FileQueue();
 	}
 
 	async review(call: MutationCall, opts: MutationReviewOptions): Promise<unknown> {
@@ -103,8 +108,26 @@ export class MutationGate {
 		if (!operation) return output;
 
 		// The file the change hits, however the model spelled its path.
-		const existing = this.deps.vault.resolveFilePath?.(operation.path) ?? null;
-		const path = existing ?? this.deps.vault.normalizePath(operation.path);
+		const path =
+			this.deps.vault.resolveFilePath?.(operation.path) ??
+			this.deps.vault.normalizePath(operation.path);
+		// What the model had read when it made the call, before any change ahead in the queue.
+		if (operation.type !== 'create') operation.baseMtime ??= opts.getReadMtime?.(path);
+
+		// The model can call several tools at once. Each change to a file is checked
+		// and written before the next one is, or the last write would undo the others.
+		return this.queue.run(path, () =>
+			this.reviewOperation(call, operation, path, `${changeSetId}:${operationId}`, opts),
+		);
+	}
+
+	private async reviewOperation(
+		call: MutationCall,
+		operation: ChangeOperation,
+		path: string,
+		changeId: string,
+		opts: MutationReviewOptions,
+	): Promise<unknown> {
 		if (this.awaiting.has(path)) {
 			return {
 				applied: false,
@@ -113,13 +136,19 @@ export class MutationGate {
 		}
 
 		if (opts.getReadMtime && operation.type !== 'create') {
-			if (operation.baseMtime === undefined) {
+			if (operation.type !== 'edit') {
+				// It is worked out from the file as it is now, so this session's own
+				// change ahead in the queue does not make it stale.
 				const readMtime = opts.getReadMtime(path);
-				if (readMtime !== undefined) operation.baseMtime = readMtime;
-			}
-			// A whole-file rewrite needs a read to compare against, or it would
-			// silently replace whatever the user wrote since the model last saw it.
-			if (operation.type === 'edit' && operation.baseMtime === undefined && existing) {
+				if (readMtime !== undefined && readMtime > (operation.baseMtime ?? 0)) {
+					operation.baseMtime = readMtime;
+				}
+			} else if (
+				// A whole-file rewrite needs a read to compare against, or it would
+				// silently replace whatever the user wrote since the model last saw it.
+				operation.baseMtime === undefined &&
+				this.deps.vault.resolveFilePath?.(operation.path)
+			) {
 				return {
 					applied: false,
 					error: `Read "${path}" with read_note before replacing it with edit_note: it may have changed since you last saw it. Prefer replace_block or patch_note for partial edits.`,
@@ -128,7 +157,7 @@ export class MutationGate {
 		}
 
 		const single: ChangeSet = {
-			id: `${changeSetId}:${operationId}`,
+			id: changeId,
 			operations: [operation],
 			createdAt: Date.now(),
 			status: 'staged',
@@ -226,18 +255,20 @@ export class MutationGate {
 				};
 			}
 
-			// The note may have changed while the user was deciding.
-			const validation = await this.deps.validator.validate(single);
-			if (!validation.valid) {
-				const detail = `the note changed before it was approved: ${formatErrors(validation.errors)}`;
-				record('failed', detail);
-				return { applied: false, _diff: diff, error: `Approved but not applied: ${detail}` };
-			}
+			return await this.queue.run(path, async () => {
+				// The note may have changed while the user was deciding.
+				const validation = await this.deps.validator.validate(single);
+				if (!validation.valid) {
+					const detail = `the note changed before it was approved: ${formatErrors(validation.errors)}`;
+					record('failed', detail);
+					return { applied: false, _diff: diff, error: `Approved but not applied: ${detail}` };
+				}
 
-			const output = await this.apply(single, diff, opts, true);
-			if (isRecord(output) && output.applied === true) record('applied');
-			else record('failed', isRecord(output) ? String(output.error) : undefined);
-			return output;
+				const output = await this.apply(single, diff, opts, true);
+				if (isRecord(output) && output.applied === true) record('applied');
+				else record('failed', isRecord(output) ? String(output.error) : undefined);
+				return output;
+			});
 		} finally {
 			this.awaiting.delete(path);
 		}

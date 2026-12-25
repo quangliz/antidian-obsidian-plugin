@@ -88,6 +88,12 @@ export function createFakeApp(initialFiles = {}) {
 		modify: async (file, content) => {
 			put(file.path, content);
 		},
+		// Like Obsidian's: nothing else is written between the read and the write.
+		process: async (file, fn) => {
+			const next = fn(files.get(file.path).content);
+			put(file.path, next);
+			return next;
+		},
 		append: async (file, text) => {
 			put(file.path, files.get(file.path).content + text);
 		},

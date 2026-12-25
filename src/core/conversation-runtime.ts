@@ -10,6 +10,7 @@ import {
 	type ChangeSetDiffGenerator,
 	type ChangeSetValidator,
 	ChangeStagingManager,
+	type FileQueue,
 	MutationGate,
 	StagedVaultOverlay,
 } from './transactions';
@@ -19,6 +20,8 @@ export interface ConversationRuntimeDeps extends VaultToolDeps {
 	diffGenerator: ChangeSetDiffGenerator;
 	/** Shared by every conversation, so undo history stays in one place. */
 	applicator: ChangeSetApplicator;
+	/** Shared by every conversation, so two of them never write one file at the same time. */
+	fileQueue: FileQueue;
 	/** Read when the runtime is built: the current CLI, model, and backend settings. */
 	providerOptions: Omit<AntigravityProviderOptions, 'mcpToolServer'>;
 	sideChatOptions: Omit<SideChatServiceOptions, 'readOnlyTools'>;
@@ -54,6 +57,7 @@ export class ConversationRuntime {
 				diffGenerator: deps.diffGenerator,
 				applicator: deps.applicator,
 				vault: deps.vault,
+				queue: deps.fileQueue,
 			}),
 			contextCompiler: new ContextCompiler({ vaultService: deps.vault }),
 		});

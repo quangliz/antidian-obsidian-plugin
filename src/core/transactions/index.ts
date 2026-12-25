@@ -5,6 +5,7 @@ export * from './overlay';
 export * from './validator';
 export * from './diff';
 export * from './applicator';
+export * from './file-queue';
 export * from './gate';
 export * from './risk';
 export * from './history';

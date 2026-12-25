@@ -20,6 +20,7 @@ import {
 	ChangeSetDiffGenerator,
 	ChangeSetApplicator,
 	ChangeHistory,
+	FileQueue,
 } from './core/transactions';
 import { ObsidianChangeHistoryStorage } from './obsidian/adapters/change-history';
 import { ObsidianSavedTurnStore } from './obsidian/adapters/saved-turn-store';
@@ -64,6 +65,7 @@ export default class AntidianPlugin extends Plugin {
 	validator!: ChangeSetValidator;
 	diffGenerator!: ChangeSetDiffGenerator;
 	applicator!: ChangeSetApplicator;
+	private readonly fileQueue = new FileQueue();
 	/** Each conversation's turn timings, for traces reopened later. */
 	savedTurns!: ObsidianSavedTurnStore;
 	/** Custom titles, forks, side threads, pinned and deleted conversations. */
@@ -260,6 +262,7 @@ export default class AntidianPlugin extends Plugin {
 			validator: this.validator,
 			diffGenerator: this.diffGenerator,
 			applicator: this.applicator,
+			fileQueue: this.fileQueue,
 			readOnlyTools: this.readOnlyTools,
 			sideChatOptions: backend,
 			providerOptions: {
