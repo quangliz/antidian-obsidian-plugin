@@ -89,3 +89,28 @@ test('describes what each file can do', () => {
 	assert.match(describeCustomizationFile('.agents/plugins.json'), /plugins/);
 	assert.match(describeCustomizationFile('.agents/plugins/kit/mcp.json'), /local programs/);
 });
+
+test('every plugin folder is checked, however many there are', async () => {
+	const files = {};
+	for (let i = 0; i < 260; i++) files[`.agents/plugins/p${String(i).padStart(3, '0')}/plugin.json`] = '{}';
+	files['.agents/plugins/p120/mcp.json'] = '{}';
+	files['.agents/plugins/p259/hooks.json'] = '{"a":{}}';
+	const found = await findExecutableCustomizations(reader(files));
+	assert.deepEqual(
+		found.map((f) => f.path),
+		['.agents/plugins/p120/mcp.json', '.agents/plugins/p259/hooks.json'],
+	);
+	assert.equal(isCustomizationTrusted(found, null), false);
+});
+
+test('a plugins folder that cannot be listed needs trust', async () => {
+	const vault = reader({ '.agents/plugins/kit/hooks.json': '{}' });
+	const found = await findExecutableCustomizations({
+		...vault,
+		listFolders: async () => {
+			throw new Error('EACCES');
+		},
+	});
+	assert.deepEqual(found, [{ path: '.agents/plugins', content: '' }]);
+	assert.match(describeCustomizationFile(found[0].path), /could not be read/);
+});
