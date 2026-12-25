@@ -644,7 +644,8 @@ export function createPatchNoteTool(
 				},
 				content: {
 					type: 'string',
-					description: 'New markdown content for this section',
+					description:
+						'New markdown content for this section. Its heading line stays as it is.',
 				},
 			},
 			required: ['path', 'heading', 'content'],

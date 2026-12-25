@@ -1,3 +1,4 @@
+import { isMap, isScalar, parseDocument, stringify } from 'yaml';
 import type { BlockReplaceEdit } from '../types/changes';
 import type { NoteHeading } from '../types/vault';
 
@@ -108,16 +109,20 @@ export function extractMarkdownHeadings(content: string): HeadingSpan[] {
 	return headings;
 }
 
+/** Every heading with this text, ignoring case and level. */
+export function findHeadingSpans(content: string, heading: string): HeadingSpan[] {
+	const target = normalizeHeadingText(heading);
+	if (!target) return [];
+	return extractMarkdownHeadings(content).filter(
+		(h) => normalizeHeadingText(h.heading) === target,
+	);
+}
+
 export function findHeadingSpan(
 	content: string,
 	heading: string,
 ): HeadingSpan | null {
-	const target = normalizeHeadingText(heading);
-	if (!target) return null;
-	const spans = extractMarkdownHeadings(content);
-	return (
-		spans.find((h) => normalizeHeadingText(h.heading) === target) ?? null
-	);
+	return findHeadingSpans(content, heading)[0] ?? null;
 }
 
 export function extractSection(content: string, heading: string): string | null {
@@ -126,6 +131,10 @@ export function extractSection(content: string, heading: string): string | null 
 	return content.slice(span.startOffset, span.endOffset).trim();
 }
 
+/**
+ * Replaces what is under a heading. The heading line itself stays as it is,
+ * whether or not `newContent` starts by repeating it.
+ */
 export function applySectionPatch(
 	fullContent: string,
 	heading: string,
@@ -133,13 +142,15 @@ export function applySectionPatch(
 ): string {
 	const span = findHeadingSpan(fullContent, heading);
 	if (span) {
-		let replacement = newContent;
-		if (!newContent.trim().startsWith('#')) {
-			const hashes = '#'.repeat(span.level);
-			replacement = `${hashes} ${span.heading}\n\n${newContent.trim()}\n\n`;
-		} else {
-			replacement = `${newContent.trim()}\n\n`;
-		}
+		const headingLine = fullContent.slice(span.startOffset).split('\n', 1)[0]!.trimEnd();
+		const text = newContent.trim();
+		const first = extractMarkdownHeadings(text)[0];
+		const repeatsHeading =
+			first?.line === 0 &&
+			normalizeHeadingText(first.heading) === normalizeHeadingText(span.heading);
+		const replacement = repeatsHeading
+			? `${headingLine}${text.slice(text.split('\n', 1)[0]!.length)}\n\n`
+			: `${headingLine}\n\n${text}\n\n`;
 
 		const tail = fullContent.slice(span.endOffset).trimStart();
 		if (!tail) {
@@ -321,7 +332,7 @@ export function applyAppend(
 	fullContent: string,
 	addition: string,
 	heading?: string,
-): { ok: true; content: string } | { ok: false; reason: 'heading_not_found' } {
+): { ok: true; content: string } | { ok: false; reason: 'heading_not_found' | 'ambiguous' } {
 	const cleanAddition = addition.trim();
 	if (!heading) {
 		if (!fullContent) {
@@ -335,9 +346,13 @@ export function applyAppend(
 		return { ok: true, content: `${fullContent}${sep}${cleanAddition}\n` };
 	}
 
-	const span = findHeadingSpan(fullContent, heading);
+	const spans = findHeadingSpans(fullContent, heading);
+	const span = spans[0];
 	if (!span) {
 		return { ok: false, reason: 'heading_not_found' };
+	}
+	if (spans.length > 1) {
+		return { ok: false, reason: 'ambiguous' };
 	}
 
 	const beforeEnd = fullContent.slice(0, span.endOffset).trimEnd();
@@ -349,37 +364,6 @@ export function applyAppend(
 		ok: true,
 		content: `${beforeEnd}\n\n${cleanAddition}\n\n${afterEnd}`,
 	};
-}
-
-function formatYamlScalar(value: unknown): string {
-	if (value === null || value === undefined) return 'null';
-	if (typeof value === 'boolean' || typeof value === 'number') {
-		return String(value);
-	}
-	const str = typeof value === 'string' ? value : JSON.stringify(value);
-	if (
-		str === '' ||
-		/[:#[\]{}&*!|>'"%@`]/.test(str) ||
-		/^\s|\s$/.test(str) ||
-		/^(true|false|null|~|\d+(\.\d+)?)$/i.test(str)
-	) {
-		return JSON.stringify(str);
-	}
-	return str;
-}
-
-function formatYamlEntry(key: string, value: unknown): string[] {
-	if (Array.isArray(value)) {
-		if (value.length === 0) {
-			return [`${key}: []`];
-		}
-		const lines = [`${key}:`];
-		for (const item of value) {
-			lines.push(`  - ${formatYamlScalar(item)}`);
-		}
-		return lines;
-	}
-	return [`${key}: ${formatYamlScalar(value)}`];
 }
 
 interface ParsedFrontmatterBlock {
@@ -465,51 +449,100 @@ export function parseSimpleFrontmatter(
 	return out;
 }
 
+/** The note's frontmatter cannot be edited without risking its other properties. */
+export class FrontmatterError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'FrontmatterError';
+	}
+}
+
+/** Group 1 is the YAML between the `---` lines, with its last line break. */
+const FRONTMATTER_PATTERN = /^---\r?\n((?:[^\n]*\n)*?)---(?:\r?\n|$)/;
+
+interface FrontmatterProperty {
+	key: string;
+	/** Offsets of the property's lines in the YAML, from the start of its first line. */
+	start: number;
+	end: number;
+}
+
+function findFrontmatterProperties(yaml: string): FrontmatterProperty[] {
+	const doc = parseDocument(yaml, { uniqueKeys: false, prettyErrors: false });
+	const problem = doc.errors[0];
+	if (problem) throw new FrontmatterError(`not valid YAML (${problem.message})`);
+	if (doc.contents === null) return [];
+	if (!isMap(doc.contents) || doc.contents.flow) {
+		throw new FrontmatterError('not a list of properties');
+	}
+
+	const properties: FrontmatterProperty[] = [];
+	for (const { key, value } of doc.contents.items) {
+		if (!isScalar(key)) continue;
+		// Where the value ends, before any comment: mid-line, or after the line break of a list or text block.
+		const valueEnd = (value ?? key).range[1];
+		const lineBreak = yaml.indexOf('\n', valueEnd - 1);
+		properties.push({
+			// As written, so `2024` and `1.0` keep their spelling.
+			key: key.source ?? String(key.value),
+			start: yaml.lastIndexOf('\n', key.range[0] - 1) + 1,
+			end: lineBreak === -1 ? yaml.length : lineBreak + 1,
+		});
+	}
+	return properties;
+}
+
+/** Accented names can be stored composed or decomposed; both are the same property. */
+const propertyName = (key: string): string => key.normalize('NFC');
+
+/**
+ * Sets and removes frontmatter properties. The lines of every other property,
+ * comments, and the body stay exactly as they are. Throws a `FrontmatterError`
+ * when the frontmatter cannot be read reliably.
+ */
 export function applyFrontmatterUpdate(
 	content: string,
 	set?: Record<string, unknown>,
 	remove?: string[],
 ): string {
-	const parsed = parseFrontmatterBlock(content);
-	const removeSet = new Set((remove ?? []).map((k) => k.trim()).filter(Boolean));
-	const setEntries = Object.entries(set ?? {});
+	const match = content.match(FRONTMATTER_PATTERN);
+	const yaml = match?.[1] ?? '';
+	const lineEnd = match?.[0].includes('\r\n') ? '\r\n' : '\n';
+	const removed = new Set((remove ?? []).map((key) => propertyName(key.trim())).filter(Boolean));
+	const pending = new Map<string, { key: string; value: unknown }>();
+	for (const [key, value] of Object.entries(set ?? {})) {
+		if (!removed.has(propertyName(key))) pending.set(propertyName(key), { key, value });
+	}
+	const format = (key: string, value: unknown): string =>
+		stringify({ [key]: value ?? null }, { lineWidth: 0 }).replace(/\n/g, lineEnd);
 
-	const nextEntries: { key: string; rawLines: string[] }[] = [];
-	const handledKeys = new Set<string>();
-
-	for (const entry of parsed.entries) {
-		if (removeSet.has(entry.key)) {
-			continue;
+	let next = '';
+	let copied = 0;
+	const written = new Set<string>();
+	for (const property of findFrontmatterProperties(yaml)) {
+		const name = propertyName(property.key);
+		const update = pending.get(name);
+		// A key listed twice is left with the new value only.
+		if (!update && !removed.has(name) && !written.has(name)) continue;
+		next += yaml.slice(copied, property.start);
+		if (update) {
+			next += format(property.key, update.value);
+			pending.delete(name);
+			written.add(name);
 		}
-		const override = setEntries.find(([k]) => k === entry.key);
-		if (override) {
-			nextEntries.push({
-				key: entry.key,
-				rawLines: formatYamlEntry(entry.key, override[1]),
-			});
-			handledKeys.add(entry.key);
-		} else {
-			nextEntries.push(entry);
-		}
+		copied = property.end;
 	}
+	next += yaml.slice(copied);
+	for (const { key, value } of pending.values()) next += format(key, value);
+	// Unusual layouts, such as indented properties, can clash with the new lines.
+	findFrontmatterProperties(next);
 
-	for (const [k, v] of setEntries) {
-		if (handledKeys.has(k) || removeSet.has(k)) continue;
-		nextEntries.push({
-			key: k,
-			rawLines: formatYamlEntry(k, v),
-		});
+	if (!match) {
+		if (!next) return content;
+		const body = content.replace(/^\r?\n/, '');
+		return body ? `---\n${next}---\n\n${body}` : `---\n${next}---\n`;
 	}
-
-	if (nextEntries.length === 0) {
-		return parsed.body.replace(/^\r?\n/, '');
-	}
-
-	const yamlLines = nextEntries.flatMap((e) => e.rawLines).join('\n');
-	if (parsed.hasFrontmatter) {
-		// Keep the body exactly as it was, so only the changed keys show in the diff.
-		return `---\n${yamlLines}\n---\n${parsed.body}`;
-	}
-	const body = parsed.body.replace(/^\r?\n/, '');
-	return body ? `---\n${yamlLines}\n---\n\n${body}` : `---\n${yamlLines}\n---\n`;
+	if (!next.trim()) return content.slice(match[0].length).replace(/^\r?\n/, '');
+	const yamlStart = content.indexOf('\n') + 1;
+	return content.slice(0, yamlStart) + next + content.slice(yamlStart + yaml.length);
 }

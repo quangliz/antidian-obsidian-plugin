@@ -13,6 +13,7 @@ import type {
 	RollbackResult,
 } from '../types/changes';
 import { computeLineDiff } from './diff';
+import { FileQueue } from './file-queue';
 import { ChangeHistory, hashContent } from './history';
 import type { ChangeSetValidator } from './validator';
 
@@ -257,20 +258,32 @@ async function captureInverseSnapshot(
 	};
 }
 
+/** Every file that restoring a snapshot can write. */
+function snapshotPaths(snapshot: ChangeSetSnapshot | undefined): string[] {
+	return [
+		...(snapshot?.files ?? []).map((file) => file.path),
+		...(snapshot?.moves ?? []).flatMap((move) => [move.from, move.to]),
+	];
+}
+
 export class ChangeSetApplicator {
 	private mutationService: MutationService;
 	private validator?: ChangeSetValidator;
 	/** Applied change sets and their before-state; kept between restarts when it has storage. */
 	readonly history: ChangeHistory;
+	/** The queue the mutation gates write in, so undo and redo wait for an edit being written. */
+	private queue: FileQueue;
 
 	constructor(
 		mutationService: MutationService,
 		validator?: ChangeSetValidator,
 		history: ChangeHistory = new ChangeHistory(),
+		queue: FileQueue = new FileQueue(),
 	) {
 		this.mutationService = mutationService;
 		this.validator = validator;
 		this.history = history;
+		this.queue = queue;
 	}
 
 	async apply(
@@ -292,6 +305,13 @@ export class ChangeSetApplicator {
 
 		// 2. Apply the operations to vault
 		const applied = await this.mutationService.apply(changeSet);
+		// The user may have saved the file after the snapshot. Undo goes back to what the
+		// write replaced. Later operations build on the first, so they are no baseline.
+		const first = applied.operations[0];
+		const baseline = snapshot.files[0];
+		if (first?.previousContent !== undefined && first.operation.type !== 'move' && baseline?.existed) {
+			baseline.content = first.previousContent;
+		}
 
 		// 3. Capture post-apply content hashes (including link-rewritten notes after moves)
 		let afterStates: Map<string, CurrentFileState> | undefined;
@@ -326,6 +346,14 @@ export class ChangeSetApplicator {
 	}
 
 	async rollback(
+		changeSetId: string,
+		options?: RollbackOptions,
+	): Promise<RollbackResult> {
+		const paths = snapshotPaths(this.history.get(changeSetId)?.snapshot);
+		return this.queue.run(paths, () => this.rollbackNow(changeSetId, options));
+	}
+
+	private async rollbackNow(
 		changeSetId: string,
 		options?: RollbackOptions,
 	): Promise<RollbackResult> {
@@ -387,6 +415,14 @@ export class ChangeSetApplicator {
 	}
 
 	async redo(
+		changeSetId: string,
+		options?: RollbackOptions,
+	): Promise<RollbackResult> {
+		const paths = snapshotPaths(this.history.get(changeSetId)?.redoSnapshot);
+		return this.queue.run(paths, () => this.redoNow(changeSetId, options));
+	}
+
+	private async redoNow(
 		changeSetId: string,
 		options?: RollbackOptions,
 	): Promise<RollbackResult> {

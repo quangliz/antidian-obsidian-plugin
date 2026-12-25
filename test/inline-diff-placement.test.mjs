@@ -86,6 +86,16 @@ test('patch-section diff records where the section starts in the file', async ()
 	}
 });
 
+test('patch-section diff shows all of the new text, also after a heading of the same level in it', async () => {
+	const file = await diffFor('Week.md', NOTE, {
+		type: 'patch-section',
+		heading: 'Thursday',
+		content: '- [ ] Rest\n\n## Notes\n\nSlept well',
+	});
+	assert.equal(file.newContent, '## Thursday\n\n- [ ] Rest\n\n## Notes\n\nSlept well');
+	assert.equal(file.deletions, 3);
+});
+
 test('full-file diffs keep file-relative positions without an offset', async () => {
 	const file = await diffFor('Week.md', NOTE, {
 		type: 'edit',

@@ -7,6 +7,8 @@ import { ChangeStagingManager } from '../src/core/transactions/index.ts';
 import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
 import { ChangeSetDiffGenerator } from '../src/core/transactions/diff.ts';
 import { MutationGate } from '../src/core/transactions/gate.ts';
+import { ChangeSetApplicator } from '../src/core/transactions/applicator.ts';
+import { FileQueue } from '../src/core/transactions/file-queue.ts';
 import { applyOperationToContent } from '../src/core/transactions/overlay.ts';
 
 // The adapter's only runtime dependency outside the repo is Obsidian; stub it.
@@ -208,4 +210,146 @@ test('edit_note on an existing file needs a read first', async () => {
 	// A new note needs no read.
 	const created = await review({ type: 'create', path: 'New.md', content: 'x\n' }, opts);
 	assert.equal(created.applied, true);
+});
+
+/** Gates that share one vault, undo history, and queue, like conversations in tabs. */
+function createConversations(files, count = 1) {
+	const fake = setup(files);
+	const validator = new ChangeSetValidator(fake.vault);
+	const queue = new FileQueue();
+	const applicator = new ChangeSetApplicator(fake.vault, validator, undefined, queue);
+	const conversations = Array.from({ length: count }, () => {
+		const staging = new ChangeStagingManager();
+		const gate = new MutationGate({
+			staging,
+			validator,
+			diffGenerator: new ChangeSetDiffGenerator(fake.vault),
+			applicator,
+			vault: fake.vault,
+			queue,
+		});
+		staging.startTurn();
+		const reads = new Map();
+		const opts = { mode: 'auto', recordReadMtime: (p, m) => reads.set(p, m), getReadMtime: (p) => reads.get(p) };
+		return {
+			read: async (path) => {
+				const note = await fake.vault.readNote({ path });
+				reads.set(note.path, note.mtime);
+			},
+			// The tools take the base from the path as the model spelled it.
+			write: (op, extra) => {
+				const cs = staging.stage({ ...op, baseMtime: reads.get(op.path) });
+				const output = { staged: true, changeSetId: cs.id, operationId: cs.operations.at(-1).id };
+				return gate.review({ callId: 'mcp-1', toolName: 'tool', toolArgs: {}, output }, { ...opts, ...extra });
+			},
+		};
+	});
+	return { ...fake, applicator, conversations };
+}
+
+test('Auto edits made to one note at the same time are all kept, and undone one by one', async () => {
+	const original = '---\nstatus: a\n---\nalpha\nbeta\n\n## Log\n\n- a\n';
+	const { applicator, contentOf, conversations } = createConversations({ 'Projects/Foo.md': original });
+	const [chat] = conversations;
+	await chat.read('Projects/Foo.md');
+	const results = await Promise.all([
+		chat.write({ type: 'replace-block', path: 'Projects/Foo.md', oldText: 'alpha', newText: 'ALPHA' }),
+		chat.write({ type: 'replace-block', path: 'Foo', oldText: 'beta', newText: 'BETA' }),
+		chat.write({ type: 'append', path: 'Projects/Foo.md', heading: 'Log', content: '- b' }),
+		chat.write({ type: 'update-frontmatter', path: 'Projects/Foo.md', set: { status: 'b' } }),
+	]);
+	assert.deepEqual(results.map((r) => r.error ?? r.applied), [true, true, true, true]);
+	assert.equal(contentOf('Projects/Foo.md'), '---\nstatus: b\n---\nALPHA\nBETA\n\n## Log\n\n- a\n\n- b\n');
+
+	for (const { appliedChangeSetId } of results.reverse()) {
+		assert.equal((await applicator.rollback(appliedChangeSetId)).success, true);
+	}
+	assert.equal(contentOf('Projects/Foo.md'), original);
+});
+
+test('a whole-note rewrite made at the same time as another edit is refused, not written over it', async () => {
+	for (const path of ['Projects/Foo.md', 'Foo']) {
+		const { contentOf, conversations } = createConversations({ 'Projects/Foo.md': 'alpha\nbeta\n' });
+		const [chat] = conversations;
+		await chat.read('Projects/Foo.md');
+		const [edit, rewrite] = await Promise.all([
+			chat.write({ type: 'replace-block', path: 'Projects/Foo.md', oldText: 'alpha', newText: 'ALPHA' }),
+			chat.write({ type: 'edit', path, content: 'alpha\nbeta\ngamma\n' }),
+		]);
+		assert.equal(edit.applied, true);
+		assert.equal(rewrite.applied, false);
+		assert.match(rewrite.error, /stale_base/);
+		assert.equal(contentOf('Projects/Foo.md'), 'ALPHA\nbeta\n');
+	}
+});
+
+test('two conversations writing one note at the same time do not lose an edit', async () => {
+	for (const mode of ['auto', 'ask']) {
+		const { contentOf, conversations } = createConversations({ 'Note.md': 'alpha\nbeta\n' }, 2);
+		const edits = [['alpha', 'ALPHA'], ['beta', 'BETA']];
+		const outcomes = await Promise.all(
+			conversations.map(async (chat, i) => {
+				const [oldText, newText] = edits[i];
+				let onDecided;
+				const decided = new Promise((resolve) => {
+					onDecided = (_callId, output) => resolve(output);
+				});
+				const requestApproval = async () => 'approve';
+				const output = await chat.write(
+					{ type: 'replace-block', path: 'Note.md', oldText, newText },
+					{ mode, requestApproval, onDecided },
+				);
+				return output.pendingApproval ? decided : output;
+			}),
+		);
+		assert.deepEqual(outcomes.map((o) => o.error ?? o.applied), [true, true], mode);
+		assert.equal(contentOf('Note.md'), 'ALPHA\nBETA\n', mode);
+	}
+});
+
+test('a write is worked out from what the file holds at that moment', async () => {
+	const { app, vault, contentOf } = setup({ 'Note.md': 'alpha\nbeta\n' });
+	const { process } = app.vault;
+	// The user saves the note after the agent's change starts and before it is written.
+	app.vault.process = async (file, fn) => {
+		await app.vault.modify(file, 'alpha\nbeta\nuser line\n');
+		return process(file, fn);
+	};
+	await vault.apply(changeSet([{ id: 'op', type: 'replace-block', path: 'Note.md', oldText: 'alpha', newText: 'ALPHA' }]));
+	assert.equal(contentOf('Note.md'), 'ALPHA\nbeta\nuser line\n');
+	await assert.rejects(
+		vault.apply(changeSet([{ id: 'op', type: 'replace-block', path: 'Note.md', oldText: 'gone', newText: 'x' }])),
+		/oldText was not found/,
+	);
+});
+
+test('undo keeps what the user saved just before the agent\'s change was written', async () => {
+	const { app, applicator, contentOf, conversations } = createConversations({ 'Projects/Foo.md': 'alpha\nbeta\n' });
+	const { process } = app.vault;
+	app.vault.process = async (file, fn) => {
+		await app.vault.modify(file, 'alpha\nbeta\nuser line\n');
+		return process(file, fn);
+	};
+	const result = await conversations[0].write({ type: 'replace-block', path: 'Foo', oldText: 'alpha', newText: 'ALPHA' });
+	assert.equal(contentOf('Projects/Foo.md'), 'ALPHA\nbeta\nuser line\n');
+	assert.equal((await applicator.rollback(result.appliedChangeSetId)).success, true);
+	assert.equal(contentOf('Projects/Foo.md'), 'alpha\nbeta\nuser line\n');
+});
+
+test('undo waits for an edit being written to the same note, and does not remove it', async () => {
+	const { applicator, contentOf, conversations } = createConversations({ 'Note.md': 'alpha\nbeta\n' });
+	const [chat] = conversations;
+	const first = await chat.write({ type: 'replace-block', path: 'Note.md', oldText: 'alpha', newText: 'ALPHA' });
+	const [second, undo] = await Promise.all([
+		chat.write({ type: 'replace-block', path: 'Note.md', oldText: 'beta', newText: 'BETA' }),
+		applicator.rollback(first.appliedChangeSetId),
+	]);
+	assert.equal(second.applied, true);
+	assert.equal(undo.success, false);
+	assert.equal(undo.conflicts[0].reason, 'modified');
+	assert.equal(contentOf('Note.md'), 'ALPHA\nBETA\n');
+	// With nothing being written, two clicks on Undo undo it once.
+	const clicks = await Promise.allSettled([1, 2].map(() => applicator.rollback(second.appliedChangeSetId)));
+	assert.deepEqual(clicks.map((c) => c.status), ['fulfilled', 'rejected']);
+	assert.equal(contentOf('Note.md'), 'ALPHA\nbeta\n');
 });

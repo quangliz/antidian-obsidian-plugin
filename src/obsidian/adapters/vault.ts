@@ -27,6 +27,7 @@ import type {
 import type {
 	AppliedChangeSet,
 	AppliedOperation,
+	ChangeOperation,
 	ChangeSet,
 	ChangeSetSnapshot,
 	CurrentFileState,
@@ -37,7 +38,6 @@ import type {
 } from '../../core/types/changes';
 import { MAX_BINARY_READ_BYTES, binaryMimeForPath, hasKnownExtension } from '../../core/files';
 import { applyOperationToContent } from '../../core/transactions/overlay';
-import { applySectionPatch } from '../../core/transactions/markdown';
 import { rankSearchResults } from '../../core/search';
 import {
 	IgnoreRules,
@@ -865,10 +865,27 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		if (!file) {
 			throw new Error(`File not found in vault: ${path}`);
 		}
-		// The same text transform as validation and the diff the user approved,
-		// not the metadata cache, whose heading offsets can lag behind the file.
-		const fullContent = await this.app.vault.read(file);
-		await this.app.vault.modify(file, applySectionPatch(fullContent, heading, newContent));
+		await this.rewrite(file, { type: 'patch-section', path, heading, content: newContent });
+	}
+
+	/**
+	 * Applies a text operation to a file and returns what the file held before.
+	 * `Vault.process` reads and writes in one step, so nothing written in between
+	 * is lost. The text transform is the one behind validation and the diff the
+	 * user approved, not the metadata cache, whose offsets can lag behind the file.
+	 */
+	private async rewrite(file: TFile, op: ChangeOperation): Promise<string> {
+		let previous = '';
+		let failure = '';
+		await this.app.vault.process(file, (current) => {
+			previous = current;
+			const next = applyOperationToContent(current, op);
+			if (next.ok) return next.content;
+			failure = next.message;
+			return current;
+		});
+		if (failure) throw new Error(failure);
+		return previous;
 	}
 
 	private findHeadingForOffset(
@@ -905,20 +922,8 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 					appliedAt: Date.now(),
 					previousContent: undefined,
 				});
-			} else if (op.type === 'edit') {
-				const file = this.resolveFile(op.path);
-				if (file) {
-					previousContent = await this.app.vault.read(file);
-					await this.app.vault.modify(file, op.content);
-				} else {
-					throw new Error(`File not found to edit: "${op.path}"`);
-				}
-				appliedOps.push({
-					operation: op,
-					appliedAt: Date.now(),
-					previousContent,
-				});
 			} else if (
+				op.type === 'edit' ||
 				op.type === 'patch-section' ||
 				op.type === 'replace-block' ||
 				op.type === 'append' ||
@@ -928,12 +933,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 				if (!file) {
 					throw new Error(`File not found for ${op.type}: "${op.path}"`);
 				}
-				previousContent = await this.app.vault.read(file);
-				const next = applyOperationToContent(previousContent, op);
-				if (!next.ok) {
-					throw new Error(next.message);
-				}
-				await this.app.vault.modify(file, next.content);
+				previousContent = await this.rewrite(file, op);
 				appliedOps.push({
 					operation: op,
 					appliedAt: Date.now(),
