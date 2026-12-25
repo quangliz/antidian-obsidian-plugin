@@ -3,7 +3,6 @@ import {
 	HoverParent,
 	HoverPopover,
 	ItemView,
-	MarkdownRenderer,
 	Notice,
 	Scope,
 	TFile,
@@ -118,6 +117,7 @@ import {
 import type { BlockedTool } from '../../core/types/permissions';
 import { ThinkingStateView } from './thinking-state-view';
 import { linkifyCodeWikilinks, markTableWrappers, registerInternalLinkHandlers } from './note-link';
+import { renderUntrustedMarkdown } from './untrusted-markdown';
 import { ANTIDIAN_ICON } from '../icon';
 
 export const ANTIDIAN_VIEW_TYPE = 'antidian-sidebar';
@@ -1275,7 +1275,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				const saved = findSavedTurn(this.replaySavedTurns, Number.isFinite(loggedAt) ? loggedAt : undefined);
 				const isLastAnswer = !messages.slice(i + 1).some((m) => m.role === 'agent');
 				const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
-				await MarkdownRenderer.render(this.app, message.text, answerEl, '', this.messagesComponent());
+				await renderUntrustedMarkdown(this.app, message.text, answerEl, '', this.messagesComponent());
 				linkifyCodeWikilinks(this.app, answerEl, '');
 				markTableWrappers(answerEl);
 				if (saved?.stopped) {
@@ -2035,7 +2035,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			rendered.detach();
 			const component = this.addChild(new Component());
 			try {
-				await MarkdownRenderer.render(this.app, markdown, rendered, renderSourcePath, component);
+				await renderUntrustedMarkdown(this.app, markdown, rendered, renderSourcePath, component);
 			} catch (err) {
 				releaseStreamComponent(component);
 				throw err;
@@ -2255,7 +2255,7 @@ export class AntidianView extends ItemView implements HoverParent {
 
 				const partialAnswer = result.answer || streamedMarkdown.trim();
 				if (partialAnswer) {
-					await MarkdownRenderer.render(
+					await renderUntrustedMarkdown(
 						this.app,
 						partialAnswer,
 						answerEl,
@@ -2278,7 +2278,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				streamRenderLoop.reset();
 				answerEl.empty();
 
-				await MarkdownRenderer.render(
+				await renderUntrustedMarkdown(
 					this.app,
 					result.answer,
 					answerEl,
@@ -2380,7 +2380,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		if (!text) return;
 		const { body } = createCallout(parent, { icon: 'shield-alert', tone: 'warning', cls: 'antidian-blocked-notice' });
 		const textEl = body.createDiv({ cls: 'antidian-blocked-notice-text' });
-		void MarkdownRenderer.render(this.app, text, textEl, '', this.messagesComponent());
+		void renderUntrustedMarkdown(this.app, text, textEl, '', this.messagesComponent());
 		// A reopened conversation offers Continue on its last answer only.
 		if (options.withContinue === false) return;
 		const continueBtn = createButton(body, {

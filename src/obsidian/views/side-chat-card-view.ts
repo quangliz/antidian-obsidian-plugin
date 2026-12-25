@@ -1,7 +1,8 @@
-import { App, Component, MarkdownRenderer, Notice, setIcon, setTooltip } from 'obsidian';
+import { App, Component, Notice, setIcon, setTooltip } from 'obsidian';
 import type { SideChatCallbacks, SideChatResult, SideThreadResult } from '../../core/side-chat/service';
 import type { SideThreadRecord, SideThreadTurn } from '../../core/side-chat/threads';
 import { formatQuoteChipLabel } from './prompt-chips';
+import { renderUntrustedMarkdown } from './untrusted-markdown';
 
 export interface SideChatCardDeps {
 	app: App;
@@ -296,7 +297,7 @@ export class SideChatCardView {
 	 */
 	private async renderAnswer(answerEl: HTMLElement, answer: string): Promise<void> {
 		const body = answerEl.createDiv({ cls: 'antidian-side-chat-answer-body' });
-		await MarkdownRenderer.render(this.deps.app, answer, body, '', this.deps.component);
+		await renderUntrustedMarkdown(this.deps.app, answer, body, '', this.deps.component);
 		const actions = answerEl.createDiv({ cls: 'antidian-side-chat-answer-actions' });
 		const copy = actions.createEl('button', {
 			cls: 'antidian-msg-action-btn',

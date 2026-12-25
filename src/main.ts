@@ -51,6 +51,7 @@ import type { SideChatService } from './core/side-chat/service';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
 import { askWebAddress } from './obsidian/views/ask-web-address';
+import { registerUntrustedMarkdown } from './obsidian/views/untrusted-markdown';
 import { ANTIDIAN_ICON, registerAntidianIcon } from './obsidian/icon';
 import { createWorkspaceTrustGuard } from './obsidian/workspace-trust';
 import { createAntidianApi, type AntidianApi } from './obsidian/api';
@@ -207,6 +208,7 @@ export default class AntidianPlugin extends Plugin {
 
 		registerCommands(this);
 		this.api = createAntidianApi(this);
+		registerUntrustedMarkdown(this);
 		this.registerMarkdownCodeBlockProcessor('antidian', (source, el) =>
 			renderPromptButton(source, el, this.api),
 		);
