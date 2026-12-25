@@ -216,8 +216,8 @@ test('edit_note on an existing file needs a read first', async () => {
 function createConversations(files, count = 1) {
 	const fake = setup(files);
 	const validator = new ChangeSetValidator(fake.vault);
-	const applicator = new ChangeSetApplicator(fake.vault, validator);
 	const queue = new FileQueue();
+	const applicator = new ChangeSetApplicator(fake.vault, validator, undefined, queue);
 	const conversations = Array.from({ length: count }, () => {
 		const staging = new ChangeStagingManager();
 		const gate = new MutationGate({
@@ -334,4 +334,22 @@ test('undo keeps what the user saved just before the agent\'s change was written
 	assert.equal(contentOf('Projects/Foo.md'), 'ALPHA\nbeta\nuser line\n');
 	assert.equal((await applicator.rollback(result.appliedChangeSetId)).success, true);
 	assert.equal(contentOf('Projects/Foo.md'), 'alpha\nbeta\nuser line\n');
+});
+
+test('undo waits for an edit being written to the same note, and does not remove it', async () => {
+	const { applicator, contentOf, conversations } = createConversations({ 'Note.md': 'alpha\nbeta\n' });
+	const [chat] = conversations;
+	const first = await chat.write({ type: 'replace-block', path: 'Note.md', oldText: 'alpha', newText: 'ALPHA' });
+	const [second, undo] = await Promise.all([
+		chat.write({ type: 'replace-block', path: 'Note.md', oldText: 'beta', newText: 'BETA' }),
+		applicator.rollback(first.appliedChangeSetId),
+	]);
+	assert.equal(second.applied, true);
+	assert.equal(undo.success, false);
+	assert.equal(undo.conflicts[0].reason, 'modified');
+	assert.equal(contentOf('Note.md'), 'ALPHA\nBETA\n');
+	// With nothing being written, two clicks on Undo undo it once.
+	const clicks = await Promise.allSettled([1, 2].map(() => applicator.rollback(second.appliedChangeSetId)));
+	assert.deepEqual(clicks.map((c) => c.status), ['fulfilled', 'rejected']);
+	assert.equal(contentOf('Note.md'), 'ALPHA\nbeta\n');
 });

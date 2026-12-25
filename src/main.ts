@@ -133,6 +133,7 @@ export default class AntidianPlugin extends Plugin {
 			this.vaultAdapter,
 			this.validator,
 			changeHistory,
+			this.fileQueue,
 		);
 
 		this.noteTemplates = new ObsidianNoteTemplateService(this.app, this.ignoreFile);
