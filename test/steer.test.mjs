@@ -148,12 +148,14 @@ test('builds prompt blocks: context, text, then attachments of every kind', () =
 
 test('a prompt sent into a running turn steers it', async () => {
 	await withClient(async (client, prompts) => {
-		const first = { answer: [], toolEnds: [] };
+		const first = { answer: [], toolStarts: [], toolEnds: [] };
 		const firstRun = client.prompt('slow', undefined, {
 			onAnswerDelta: (t) => first.answer.push(t),
+			onToolStart: (name, _args, callId) => first.toolStarts.push(`${name}:${callId}`),
 			onToolEnd: (name, _out, callId) => first.toolEnds.push(`${name}:${callId}`),
 		});
-		await waitFor(() => client.canSteer() && first.answer.length > 0);
+		// The tool call comes after the text, and only then belongs to the first prompt.
+		await waitFor(() => client.canSteer() && first.toolStarts.length > 0);
 
 		const second = { answer: [], toolEnds: [] };
 		const secondRun = client.prompt(
