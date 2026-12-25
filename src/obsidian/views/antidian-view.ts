@@ -2251,10 +2251,11 @@ export class AntidianView extends ItemView implements HoverParent {
 					streamAnimationFrame = null;
 				}
 				streamRenderLoop.reset();
-				answerEl.empty();
 
 				const partialAnswer = result.answer || streamedMarkdown.trim();
-				if (partialAnswer) {
+				if (!partialAnswer) {
+					answerEl.empty();
+				} else {
 					await renderUntrustedMarkdown(
 						this.app,
 						partialAnswer,
@@ -2276,7 +2277,6 @@ export class AntidianView extends ItemView implements HoverParent {
 				if (myToken !== this.turnToken) return;
 				streamingFinished = true;
 				streamRenderLoop.reset();
-				answerEl.empty();
 
 				await renderUntrustedMarkdown(
 					this.app,

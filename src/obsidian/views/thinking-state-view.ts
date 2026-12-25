@@ -502,7 +502,6 @@ export class ThinkingStateView {
 		}
 		phase.renderedMarkdown = true;
 		const el = phase.el;
-		el.empty();
 		el.removeClass('is-streaming');
 		el.scrollTop = 0;
 		const child = new Component();

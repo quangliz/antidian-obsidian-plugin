@@ -30,7 +30,14 @@ export function registerUntrustedMarkdown(plugin: Plugin): void {
 	}, FIRST);
 }
 
-/** `MarkdownRenderer.render` for text the user did not write. `drawn`: the fenced languages to draw rather than show. */
+/** How long a processor may keep an answer from being shown. */
+const MAX_WAIT_MS = 3000;
+
+/**
+ * `MarkdownRenderer.render` for text the user did not write. What was in `el`
+ * stays until the new content is ready. `drawn`: the fenced languages to draw
+ * rather than show.
+ */
 export async function renderUntrustedMarkdown(
 	app: App,
 	markdown: string,
@@ -39,20 +46,29 @@ export async function renderUntrustedMarkdown(
 	component: Component,
 	drawn: ReadonlySet<string> = DRAWN_IN_ANSWERS,
 ): Promise<void> {
+	// Processors get this element. It is empty again by the time one that does not
+	// finish in time looks through it.
+	const holder = el.createDiv();
+	holder.detach();
 	const guard = new ProcessorGuard(drawn);
-	guards.set(el, guard);
+	guards.set(holder, guard);
 	const rendered = (async () =>
-		MarkdownRenderer.render(app, markUntrustedMarkdown(markdown), el, sourcePath, component))();
-	const settled = rendered.then(
-		() => undefined,
-		() => undefined,
-	);
-	// The rest of `rendered` is images and diagrams loading: the text does not wait for those.
-	await Promise.race([settled, guard.processed]);
-	guards.delete(el);
-	guard.release();
-	unmarkElement(el);
-	await rendered;
+		MarkdownRenderer.render(app, markUntrustedMarkdown(markdown), holder, sourcePath, component))();
+	rendered.catch(() => undefined); // One that fails after the wait is over has nobody left to tell.
+	let timer = 0;
+	const timeout = new Promise<void>((resolve) => {
+		timer = window.setTimeout(resolve, MAX_WAIT_MS);
+	});
+	try {
+		await Promise.race([rendered, timeout]);
+	} finally {
+		window.clearTimeout(timer);
+		guards.delete(holder);
+		guard.release();
+		unmarkElement(holder);
+		el.empty();
+		el.append(...Array.from(holder.childNodes));
+	}
 }
 
 /**
@@ -61,17 +77,11 @@ export async function renderUntrustedMarkdown(
  * and the blocks in `drawn`.
  */
 class ProcessorGuard {
-	/** Resolves once every processor has run, asynchronous ones up to their first wait for something else. */
-	readonly processed: Promise<void>;
-	private markProcessed: () => void = () => undefined;
 	private readonly drawn: ReadonlySet<string>;
 	private held: { placeholder: HTMLElement; node: Text | HTMLElement }[] = [];
 
 	constructor(drawn: ReadonlySet<string>) {
 		this.drawn = drawn;
-		this.processed = new Promise((resolve) => {
-			this.markProcessed = resolve;
-		});
 	}
 
 	hold(el: HTMLElement): void {
@@ -93,8 +103,6 @@ class ProcessorGuard {
 		for (const text of texts) {
 			if (text.data.trim() && !text.parentElement?.closest('pre, .math')) this.replace(text);
 		}
-		// Processors that loop with `await` finish their loop before the next task.
-		window.setTimeout(this.markProcessed, 0);
 	}
 
 	release(): void {
