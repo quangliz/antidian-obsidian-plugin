@@ -14,6 +14,8 @@ import {
 	applySectionPatch,
 	extractMarkdownHeadings,
 	extractSection,
+	findHeadingSpans,
+	FrontmatterError,
 	parseSimpleFrontmatter,
 } from './markdown';
 
@@ -91,14 +93,15 @@ export function applyOperationToContent(
 					message: `Content must be a valid string for "${op.path}"`,
 				};
 			}
-			const existingSection = extractSection(currentContent, op.heading);
-			if (existingSection === null) {
+			const headings = findHeadingSpans(currentContent, op.heading);
+			if (headings.length === 0) {
 				return {
 					ok: false,
 					code: 'heading_not_found',
 					message: `Heading "${op.heading}" not found in note "${op.path}"`,
 				};
 			}
+			if (headings.length > 1) return ambiguousHeading(op.path, op.heading);
 			return {
 				ok: true,
 				content: applySectionPatch(
@@ -214,6 +217,7 @@ export function applyOperationToContent(
 			}
 			const res = applyAppend(currentContent, op.content, op.heading);
 			if (!res.ok) {
+				if (res.reason === 'ambiguous') return ambiguousHeading(op.path, op.heading ?? '');
 				return {
 					ok: false,
 					code: 'heading_not_found',
@@ -254,16 +258,33 @@ export function applyOperationToContent(
 					message: `update-frontmatter for "${op.path}" must specify at least one key in "set" or "remove".`,
 				};
 			}
-			return {
-				ok: true,
-				content: applyFrontmatterUpdate(
-					currentContent,
-					op.set,
-					op.remove,
-				),
-			};
+			try {
+				return {
+					ok: true,
+					content: applyFrontmatterUpdate(
+						currentContent,
+						op.set,
+						op.remove,
+					),
+				};
+			} catch (err) {
+				if (!(err instanceof FrontmatterError)) throw err;
+				return {
+					ok: false,
+					code: 'invalid_content',
+					message: `The frontmatter of "${op.path}" is ${err.message}, so its properties were not changed. Correct it with replace_block first.`,
+				};
+			}
 		}
 	}
+}
+
+function ambiguousHeading(path: string, heading: string): ApplyOperationResult {
+	return {
+		ok: false,
+		code: 'ambiguous_match',
+		message: `"${path}" has more than one heading "${heading}". Use replace_block with text from the section you mean.`,
+	};
 }
 
 /**

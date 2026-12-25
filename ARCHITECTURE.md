@@ -227,6 +227,8 @@ tool call
 
 **Risk tiers in Auto mode**: `assessChangeRisk` (`src/core/transactions/risk.ts`, pure) looks at the operation and its diff. A `delete`, a `move` of a file other notes link to (`diff.linkingNotes > 0`), an `update-frontmatter` that removes keys, and any change with `LARGE_REMOVAL_LINES` (20) or more removed lines are risky. In Auto mode, with an approval handler and `confirmRisky` not `false` (the **Confirm risky changes in auto mode** setting, `confirmRiskyInAuto`, passed per turn through `AgentTurnOptions`), the gate asks for these exactly as in Ask mode: the tool returns `pendingApproval: true` with `needsConfirmation` (the risk summary), the `ApprovalRequest` carries `risk`, and `ThinkingStateView` labels the approval bar with why it asked. An approved risky change is reported with `autoApproved: false`.
 
+**What structural edits keep** (`src/core/transactions/markdown.ts`): `update_frontmatter` finds properties with the `yaml` package and rewrites only the lines of the ones it sets or removes; frontmatter that is not a valid list of properties is refused. `patch_note` keeps the section's heading line, whether or not the new text repeats it. `patch_note` and `append_note` refuse a heading that the note has more than once.
+
 In Ask mode the gate does not hold the MCP request open while the user decides: `agy`'s MCP client gives up after about a minute without response headers. The tool returns `pendingApproval: true` right away, and the approval runs on:
 
 - **Lock**: until decided, the gate refuses further writes to that file, so two pending changes never build on each other. The lock is keyed by the file the path resolves to (`VaultService.resolveFilePath`), so "Foo" and "Projects/Foo.md" are one file.

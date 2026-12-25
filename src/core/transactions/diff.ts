@@ -263,6 +263,18 @@ function sectionStartLine(beforeFull: string, heading: string): number | undefin
 	return lineNumberAtOffset(beforeFull, span.startOffset + leading);
 }
 
+/**
+ * What a patch-section put in place of the section. Looking the section up in
+ * `afterFull` would stop at the first heading of its level in the new text and
+ * hide the rest from the diff.
+ */
+function patchedSection(beforeFull: string, afterFull: string, heading: string): string | undefined {
+	const span = findHeadingSpan(beforeFull, heading);
+	if (!span) return undefined;
+	const tail = beforeFull.slice(span.endOffset).trimStart();
+	return afterFull.slice(span.startOffset, afterFull.length - tail.length).trim();
+}
+
 /** 1-based line in `beforeFull` where the (unique) `oldText` of a replace-block starts. */
 function blockStartLine(beforeFull: string, oldText: string): number | undefined {
 	if (!oldText) return undefined;
@@ -430,7 +442,9 @@ export class ChangeSetDiffGenerator {
 					? (extractSection(beforeFull, op.heading) ?? beforeFull)
 					: '';
 				newDiffText =
-					extractSection(afterFull, op.heading) ?? op.content;
+					(beforeFull && applied.ok
+						? patchedSection(beforeFull, afterFull, op.heading)
+						: undefined) ?? op.content;
 				oldStartLine = beforeFull
 					? sectionStartLine(beforeFull, op.heading)
 					: undefined;
