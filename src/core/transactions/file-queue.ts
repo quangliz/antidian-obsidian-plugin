@@ -5,7 +5,7 @@ export class FileQueue {
 
 	run<T>(paths: string | readonly string[], task: () => Promise<T>): Promise<T> {
 		const files = typeof paths === 'string' ? [paths] : [...new Set(paths)];
-		const result = Promise.all(files.map((path) => this.tails.get(path))).then(task);
+		const result = Promise.all(files.map((path) => this.tails.get(path) ?? Promise.resolve())).then(task);
 		// A failed task does not hold up the next one.
 		const tail = result.then(
 			() => undefined,
