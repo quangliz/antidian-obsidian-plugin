@@ -1974,7 +1974,8 @@ export class AntidianView extends ItemView implements HoverParent {
 		turnRecord.agentEl = agentMsg;
 		this.renderedTurns.push(turnRecord);
 
-		const turnMode = this.plugin.settings.permissionMode ?? 'ask';
+		const { plugin } = this;
+		const turnMode = plugin.settings.permissionMode ?? 'ask';
 		const sentRecorder = new TurnSentRecorder(text, mediaToSend, {
 			mode: turnMode,
 			// agy's wrapper around a vault tool call: the vault tool has its own row.
@@ -2217,7 +2218,13 @@ export class AntidianView extends ItemView implements HoverParent {
 						sentRecorder.addWaiting(`Permission: ${request.toolName}`, askedAt);
 					}
 				},
-				{ confirmRiskyInAuto: this.plugin.settings.confirmRiskyInAuto !== false },
+				{
+					// The user can switch these while the answer is written.
+					getPermissionMode: () => plugin.settings.permissionMode ?? 'ask',
+					get confirmRiskyInAuto() {
+						return plugin.settings.confirmRiskyInAuto !== false;
+					},
+				},
 			);
 
 			if (myToken !== this.turnToken) {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChangeStagingManager } from '../src/core/transactions/index.ts';
 import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
-import { ChangeSetDiffGenerator } from '../src/core/transactions/diff.ts';
+import { ChangeSetDiffGenerator, computeLineDiff } from '../src/core/transactions/diff.ts';
 import { MutationGate } from '../src/core/transactions/gate.ts';
 import { assessChangeRisk, LARGE_REMOVAL_LINES } from '../src/core/transactions/risk.ts';
 
@@ -62,6 +62,67 @@ test('assessChangeRisk: deletes, linked moves, removed properties, and large rem
 	);
 	assert.deepEqual(both.reasons, ['remove-properties', 'large-removal']);
 	assert.equal(both.summary, `removes property status; removes or replaces ${LARGE_REMOVAL_LINES} lines`);
+});
+
+test('assessChangeRisk weighs how much of the note is gone, not only its lines', () => {
+	const words = (n, from = 0) => Array.from({ length: n }, (_, i) => `word${from + i}`).join(' ');
+	const edit = (before, after) => {
+		const deletions = computeLineDiff(before, after).filter((line) => line.type === 'removed').length;
+		return assessChangeRisk(
+			{ type: 'edit', path: 'Note.md', content: after },
+			diff({ oldContent: before, newContent: after, deletions }),
+		);
+	};
+	// Ten paragraphs, however long, are 19 lines: one below the line limit.
+	const note = Array.from({ length: 10 }, (_, i) => words(12, i * 12)).join('\n\n');
+	assert.equal(note.split('\n').length, LARGE_REMOVAL_LINES - 1);
+	assert.deepEqual(edit(note, 'Empty now'), {
+		reasons: ['large-removal'],
+		summary: 'removes or replaces all of the text',
+	});
+	assert.match(edit(note, note.slice(0, note.length / 3)).summary, /^removes or replaces 6\d% of the text$/);
+	assert.equal(edit('một hai ba bốn năm sáu bảy tám chín mười '.repeat(3), 'x').reasons[0], 'large-removal');
+	assert.equal(edit('今天我们讨论了项目的进度和下一步的计划安排以及预算', '无').reasons[0], 'large-removal');
+	// Two long paragraphs out of a long note: a small share, but much text.
+	const long = Array.from({ length: 12 }, (_, i) => words(110, i * 110));
+	assert.match(edit(long.join('\n\n'), long.slice(2).join('\n\n')).summary, /^removes or replaces 220 words$/);
+
+	// Fixing a word in a long paragraph, moving paragraphs, and small notes are ordinary edits.
+	assert.equal(edit(words(150), words(150).replace('word7 ', 'word seven ')), undefined);
+	assert.equal(edit(note, note.split('\n\n').reverse().join('\n\n')), undefined);
+	assert.equal(edit('Buy milk', 'Buy bread'), undefined);
+	// A snippet diff is weighed against the whole note.
+	const [first, ...rest] = note.split('\n\n');
+	assert.equal(
+		assessChangeRisk(
+			{ type: 'replace-block', path: 'Note.md', oldText: first, newText: '' },
+			diff({ oldContent: first, newContent: '', fullOldContent: note, fullNewContent: rest.join('\n\n') }),
+		),
+		undefined,
+	);
+});
+
+test('assessChangeRisk: any write to the instructions the agent follows is risky', () => {
+	const append = (path) => assessChangeRisk({ type: 'append', path, content: 'x' }, diff({ deletions: 0 }));
+	for (const path of ['AGENTS.md', 'agents.md', 'GEMINI.md', 'Projects/AGENTS.md', '.agents/skills/x/SKILL.md', '.Agents/rules/a.md', '_agent/rules/a.md']) {
+		assert.deepEqual(append(path)?.reasons, ['instructions'], path);
+	}
+	for (const path of ['Agents.md.md', 'Notes/Gemini.md', 'My AGENTS.md', 'agents/plan.md']) {
+		assert.equal(append(path), undefined, path);
+	}
+	assert.deepEqual(
+		assessChangeRisk({ type: 'move', path: 'A.md', newPath: 'AGENTS' }, diff({ deletions: 0, newPath: 'AGENTS.md' })).reasons,
+		['instructions'],
+	);
+	assert.deepEqual(
+		assessChangeRisk({ type: 'create', path: 'AGENTS.md', content: 'x' }, diff({ deletions: 0 })),
+		{ reasons: ['instructions'], summary: 'changes instructions the agent follows' },
+	);
+	// The file a loosely spelled path stands for is what counts.
+	assert.deepEqual(
+		assessChangeRisk({ type: 'append', path: 'AGENTS', content: 'x' }, diff({ deletions: 0 }), 'AGENTS.md').reasons,
+		['instructions'],
+	);
 });
 
 function setup(files) {

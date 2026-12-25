@@ -182,7 +182,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 					},
 					{
 						name: 'Confirm risky changes in auto mode',
-						desc: 'In Auto mode, still ask before deleting a note, moving a file other notes link to, removing properties, or removing 20 or more lines at once.',
+						desc: 'In Auto mode, still ask before deleting a note, moving a file other notes link to, removing properties, changing AGENTS.md or other instructions for the agent, or removing much of a note at once.',
 						render: (setting) => this.renderConfirmRiskyInAuto(setting),
 					},
 					{

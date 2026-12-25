@@ -23,22 +23,26 @@ export type ApprovalDecision = 'approve' | 'reject';
 export type ApprovalHandler = (request: ApprovalRequest) => Promise<ApprovalDecision>;
 
 export interface MutationReviewOptions {
-	/** `auto` approves valid changes without asking; `ask` calls `requestApproval`. */
-	mode: 'ask' | 'auto';
+	/**
+	 * `auto` approves valid changes without asking; `ask` calls `requestApproval`.
+	 * Read again right before each change is applied, so a getter follows the user's switch.
+	 */
+	readonly mode: 'ask' | 'auto';
 	requestApproval?: ApprovalHandler;
 	/**
-	 * Auto mode: still ask before risky changes (deletes, moves that rewrite
-	 * links, removed properties, large removals). On unless `false`.
+	 * Auto mode: still ask before risky changes (see `assessChangeRisk`). On unless `false`.
 	 */
-	confirmRisky?: boolean;
+	readonly confirmRisky?: boolean;
 	/** Keep stale-base checks accurate after a file is changed mid-turn. */
-	recordReadMtime?: (path: string, mtime: number) => void;
+	recordReadMtime?: (path: string, mtime: number, whole?: boolean) => void;
 	/**
 	 * When the model last read a file in this session, by its resolved path.
 	 * Fills in the base of a change whose tool spelled the path differently
-	 * ("Foo" for "Projects/Foo.md"), and with it `edit_note` needs a read first.
+	 * ("Foo" for "Projects/Foo.md").
 	 */
 	getReadMtime?: (path: string) => number | undefined;
+	/** The same, for files the model has seen all of: with it, `edit_note` needs such a read first. */
+	getWholeReadMtime?: (path: string) => number | undefined;
 	/**
 	 * Ask mode: receives the final output (applied / rejected / failed) once the
 	 * user decides. `review` has already returned a pending output by then.
@@ -107,12 +111,16 @@ export class MutationGate {
 		const operation = this.deps.staging.removeOperation(changeSetId, operationId);
 		if (!operation) return output;
 
-		// The file the change hits, however the model spelled its path.
+		// The file the change hits, however the model spelled its path. A new note is at the path it names.
 		const path =
-			this.deps.vault.resolveFilePath?.(operation.path) ??
+			(operation.type === 'create' ? null : this.deps.vault.resolveFilePath?.(operation.path)) ??
 			this.deps.vault.normalizePath(operation.path);
 		// What the model had read when it made the call, before any change ahead in the queue.
-		if (operation.type !== 'create') operation.baseMtime ??= opts.getReadMtime?.(path);
+		if (operation.type === 'edit' && opts.getWholeReadMtime) {
+			operation.baseMtime = opts.getWholeReadMtime(path);
+		} else if (operation.type !== 'create') {
+			operation.baseMtime ??= opts.getReadMtime?.(path);
+		}
 
 		// The model can call several tools at once. Each change to a file is checked
 		// and written before the next one is, or the last write would undo the others.
@@ -144,14 +152,14 @@ export class MutationGate {
 					operation.baseMtime = readMtime;
 				}
 			} else if (
-				// A whole-file rewrite needs a read to compare against, or it would
-				// silently replace whatever the user wrote since the model last saw it.
+				// A whole-file rewrite needs a read of the whole file to compare against, or it
+				// would silently replace what the model has not seen: an outline is not enough.
 				operation.baseMtime === undefined &&
 				this.deps.vault.resolveFilePath?.(operation.path)
 			) {
 				return {
 					applied: false,
-					error: `Read "${path}" with read_note before replacing it with edit_note: it may have changed since you last saw it. Prefer replace_block or patch_note for partial edits.`,
+					error: `Read all of "${path}" with read_note before replacing it with edit_note: you have not seen the whole note as it is now. Prefer replace_block or patch_note for partial edits.`,
 				};
 			}
 		}
@@ -181,8 +189,8 @@ export class MutationGate {
 			risk =
 				opts.confirmRisky === false || !opts.requestApproval
 					? undefined
-					: assessChangeRisk(operation, diff);
-			if (!risk) return this.apply(single, diff, opts);
+					: assessChangeRisk(operation, diff, path);
+			if (!risk) return this.apply(single, path, diff, opts);
 		}
 
 		// Ask mode (or a risky Auto-mode change): ask now, answer the tool call
@@ -264,7 +272,7 @@ export class MutationGate {
 					return { applied: false, _diff: diff, error: `Approved but not applied: ${detail}` };
 				}
 
-				const output = await this.apply(single, diff, opts, true);
+				const output = await this.apply(single, path, diff, opts, true);
 				if (isRecord(output) && output.applied === true) record('applied');
 				else record('failed', isRecord(output) ? String(output.error) : undefined);
 				return output;
@@ -276,6 +284,7 @@ export class MutationGate {
 
 	private async apply(
 		single: ChangeSet,
+		path: string,
 		diff: FileDiff,
 		opts: MutationReviewOptions,
 		approvedByUser = false,
@@ -298,9 +307,16 @@ export class MutationGate {
 		}
 
 		// The file changed: refresh its read mtime so later edits aren't flagged stale.
-		const { path } = single.operations[0]!;
-		const after = await this.deps.vault.readNote({ path }).catch(() => null);
-		if (after?.mtime !== undefined) opts.recordReadMtime?.(after.path, after.mtime);
+		const operation = single.operations[0]!;
+		const after = await this.deps.vault.readNote({ path: operation.path }).catch(() => null);
+		if (after?.mtime !== undefined) {
+			// The model wrote all of it, or had seen the rest and knows what it changed.
+			const whole =
+				operation.type === 'create' ||
+				operation.type === 'edit' ||
+				opts.getWholeReadMtime?.(path) !== undefined;
+			opts.recordReadMtime?.(after.path, after.mtime, whole);
+		}
 
 		return {
 			applied: true,

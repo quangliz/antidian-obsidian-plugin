@@ -36,7 +36,7 @@ export const VAULT_TOOL_ENTRIES: ToolGuideEntry[] = [
 	{ forms: ['append_note(path, content, heading?)'], use: 'add at the end of a note or of a section' },
 	{ forms: ['update_frontmatter(path, set?, remove?)'], use: 'set properties (an object) or remove them (a list of keys)' },
 	{ forms: ['create_note(path, content)'], use: 'a new file; check first that it doesn\'t exist' },
-	{ forms: ['edit_note(path, content)'], use: 'rewrite a whole file, only when smaller edits won\'t do' },
+	{ forms: ['edit_note(path, content)'], use: 'rewrite a whole file you have read in full, only when smaller edits won\'t do' },
 	{ forms: ['move_note(path, newPath)'], use: 'rename or move; links update (never copy and delete)' },
 	{ forms: ['delete_note(path)'], use: 'to the trash, only when the user asks' },
 	{

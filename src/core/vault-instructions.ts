@@ -5,8 +5,33 @@
  * sends them itself, which would duplicate them.
  */
 
+import { CUSTOMIZATION_ROOTS } from './workspace-customizations';
+
 /** Root files `agy` reads as always-on rules, in the order Antidian opens them. */
 export const VAULT_INSTRUCTION_FILES = ['AGENTS.md', 'GEMINI.md'] as const;
+
+/** Folders at the vault root whose rules, skills, and settings `agy` reads. */
+const AGENT_FOLDERS: readonly string[] = CUSTOMIZATION_ROOTS;
+
+/**
+ * Whether a vault path holds instructions the agent follows: an instruction file
+ * at the root or in a folder, or anything in `.agents/`. The root ones are
+ * matched in any case, since `agents.md` is the same file on most computers.
+ */
+export function isAgentInstructionPath(path: string): boolean {
+	const segments = path
+		.trim()
+		.replace(/\\/g, '/')
+		.split('/')
+		.filter((s) => s.length > 0 && s !== '.');
+	const name = segments[segments.length - 1];
+	if (!name) return false;
+	if (AGENT_FOLDERS.includes(segments[0]!.toLowerCase())) return true;
+	const files: readonly string[] = VAULT_INSTRUCTION_FILES;
+	return segments.length === 1
+		? files.some((file) => file.toLowerCase() === name.toLowerCase())
+		: files.includes(name);
+}
 
 /** `agy` cuts each rule file to this many bytes, on a line boundary. */
 export const RULE_FILE_LIMIT_BYTES = 24_000;
