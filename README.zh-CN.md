@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>免费的 Obsidian AI 智能体，由 Gemini 和 Google Antigravity 驱动。</strong><br>
-  它通过 Obsidian 本身处理你的笔记，每一处修改你都可以审阅和撤销。<br>
+  它通过 Obsidian 本身处理你的笔记，它的修改可以审阅，也可以撤销。<br>
   用 Google 账号登录，无需 API 密钥。
 </p>
 
