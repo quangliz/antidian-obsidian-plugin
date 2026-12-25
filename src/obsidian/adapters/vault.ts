@@ -136,6 +136,10 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		return this.resolveFile(path) !== null;
 	}
 
+	isPathTaken(path: string): boolean {
+		return this.app.vault.getAbstractFileByPath(this.normalizePath(path)) !== null;
+	}
+
 	async getFileMtime(path: string): Promise<number | null> {
 		return this.resolveFile(path)?.stat.mtime ?? null;
 	}
@@ -995,7 +999,8 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			if (seenPaths.has(norm)) continue;
 			seenPaths.add(norm);
 
-			const file = this.resolveFile(op.path);
+			// A new note is at its own path: undo must not take a note of the same name elsewhere for it.
+			const file = op.type === 'create' && !this.isPathTaken(op.path) ? null : this.resolveFile(op.path);
 			if (file) {
 				const content = await this.app.vault.read(file);
 				files.push({

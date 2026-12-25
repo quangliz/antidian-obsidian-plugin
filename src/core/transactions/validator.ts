@@ -53,6 +53,12 @@ export class ChangeSetValidator {
 			return await this.inspector.fileExists(normPath);
 		};
 
+		/** Whether a new or moved file would land on another one. A link's name is not a path here. */
+		const isTaken = async (normPath: string): Promise<boolean> =>
+			virtualContents.has(normPath) || movedFrom.has(normPath) || !this.inspector.isPathTaken
+				? await isPresent(normPath)
+				: this.inspector.isPathTaken(normPath);
+
 		for (let i = 0; i < changeSet.operations.length; i++) {
 			const op = changeSet.operations[i];
 			if (!op) continue;
@@ -93,6 +99,7 @@ export class ChangeSetValidator {
 					continue;
 				}
 				seenCreatedPaths.add(normPath);
+				if (!(await isTaken(normPath))) virtualContents.set(normPath, null);
 			}
 
 			// 3. Stale base / concurrent edit check (once per file before virtual mutation)
@@ -116,18 +123,23 @@ export class ChangeSetValidator {
 
 			// 4. Moves check where the file is and where it goes, without reading it
 			if (op.type === 'move') {
-				const error = await this.checkMove(op.newPath, normPath, isPresent);
+				// "Foo" may be the note in Projects/, which can then move to Foo.md.
+				const source =
+					virtualContents.has(normPath) || movedFrom.has(normPath)
+						? normPath
+						: (this.inspector.resolveFilePath?.(op.path) ?? normPath);
+				const error = await this.checkMove(op.newPath, source, isPresent, isTaken);
 				if (error) {
 					errors.push({ operationIndex: i, ...error });
 					continue;
 				}
 				const newNorm = this.inspector.normalizePath(op.newPath);
-				if (virtualContents.has(normPath)) {
-					virtualContents.set(newNorm, virtualContents.get(normPath) ?? null);
+				if (virtualContents.has(source)) {
+					virtualContents.set(newNorm, virtualContents.get(source) ?? null);
 				} else {
-					movedFrom.set(newNorm, movedFrom.get(normPath) ?? normPath);
+					movedFrom.set(newNorm, movedFrom.get(source) ?? source);
 				}
-				virtualContents.set(normPath, null);
+				virtualContents.set(source, null);
 				continue;
 			}
 
@@ -205,6 +217,7 @@ export class ChangeSetValidator {
 		newPath: string,
 		normPath: string,
 		isPresent: (normPath: string) => Promise<boolean>,
+		isTaken: (normPath: string) => Promise<boolean>,
 	): Promise<Omit<ValidationError, 'operationIndex'> | null> {
 		if (typeof newPath !== 'string' || !newPath.trim()) {
 			return { path: normPath, code: 'invalid_content', message: 'A move needs a new path.' };
@@ -235,7 +248,7 @@ export class ChangeSetValidator {
 				message: `Target file does not exist for move: "${normPath}"`,
 			};
 		}
-		if (await isPresent(newNorm)) {
+		if (await isTaken(newNorm)) {
 			return {
 				path: newNorm,
 				code: 'file_already_exists',
