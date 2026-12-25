@@ -149,7 +149,7 @@ export class McpToolServer {
 		}
 
 		const bodyResult = await new Promise<{ body: string; tooLarge: boolean }>((resolve) => {
-			let data = '';
+			const chunks: Buffer[] = [];
 			let totalBytes = 0;
 			let tooLarge = false;
 			req.on('data', (chunk: Buffer | string) => {
@@ -160,9 +160,10 @@ export class McpToolServer {
 					req.destroy();
 					return;
 				}
-				data += buf.toString('utf8');
+				chunks.push(buf);
 			});
-			req.on('end', () => resolve({ body: data, tooLarge }));
+			// Decoded as a whole: a letter's bytes can be split between two chunks.
+			req.on('end', () => resolve({ body: Buffer.concat(chunks).toString('utf8'), tooLarge }));
 			req.on('close', () => {
 				if (tooLarge) resolve({ body: '', tooLarge: true });
 			});
