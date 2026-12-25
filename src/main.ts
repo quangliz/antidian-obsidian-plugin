@@ -50,6 +50,7 @@ import { InlineEditService } from './core/inline-edit/service';
 import type { SideChatService } from './core/side-chat/service';
 import { loadLegacySettings } from './obsidian/legacy-settings';
 import { ANTIDIAN_HOVER_SOURCE } from './obsidian/views/note-link';
+import { askWebAddress } from './obsidian/views/ask-web-address';
 import { ANTIDIAN_ICON, registerAntidianIcon } from './obsidian/icon';
 import { createWorkspaceTrustGuard } from './obsidian/workspace-trust';
 import { createAntidianApi, type AntidianApi } from './obsidian/api';
@@ -159,6 +160,7 @@ export default class AntidianPlugin extends Plugin {
 			model: this.settings.model || undefined,
 			thoughtLevel: this.settings.thoughtLevel,
 			readOnlyTools: this.readOnlyTools,
+			askWebAddress: askWebAddress(this.app),
 			guardWorkspace: this.trustGuard,
 			bundledSkills: BUNDLED_SKILLS,
 		});
@@ -265,7 +267,7 @@ export default class AntidianPlugin extends Plugin {
 			applicator: this.applicator,
 			fileQueue: this.fileQueue,
 			readOnlyTools: this.readOnlyTools,
-			sideChatOptions: backend,
+			sideChatOptions: { ...backend, askWebAddress: askWebAddress(this.app) },
 			providerOptions: {
 				...backend,
 				systemPrompt: DEFAULT_AGENT_SYSTEM_PROMPT,

@@ -82,9 +82,11 @@ export class PermissionCardView {
 		}
 		body.createDiv({
 			cls: 'antidian-question-hint',
-			text: request.planMode
-				? 'Plan mode is on, and this tool may change things outside the vault. Denying it ends the turn.'
-				: 'Antidian cannot check what this tool does. Denying it ends the turn.',
+			text: request.site
+				? `${request.site} receives this address. Check that it holds nothing from your notes. Denying it ends the turn.`
+				: request.planMode
+					? 'Plan mode is on, and this tool may change things outside the vault. Denying it ends the turn.'
+					: 'Antidian cannot check what this tool does. Denying it ends the turn.',
 		});
 
 		const choices: PermissionChoice[] = [

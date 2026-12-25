@@ -235,3 +235,36 @@ test('one side thread can be forgotten without the others', () => {
 	assert.equal(removeSideThread(none, 'other', 'c'), undefined);
 	assert.equal(removeSideThread(undefined, 'main', 'a'), undefined);
 });
+
+test('a side question asks before it opens a web page, and may do nothing else that needs asking', async () => {
+	const seen = [];
+	const decisions = [];
+	const client = () => ({
+		async prompt(_text, _media, callbacks) {
+			for (const request of [
+				{ toolName: 'read_url_content', site: 'example.com', target: 'https://example.com/' },
+				{ toolName: 'read_file', target: '/etc/hosts' },
+			]) {
+				decisions.push(await callbacks.onPermissionRequest(request));
+			}
+			return { answer: 'ok', stopReason: 'end_turn' };
+		},
+		async resetSession() {},
+		async destroy() {},
+		getSessionId: () => 's',
+	});
+	const svc = new SideChatService(
+		{
+			cwd: '/vault',
+			askWebAddress: async (request) => {
+				seen.push(request.site);
+				return 'allow_session';
+			},
+		},
+		client,
+	);
+	await svc.ask('Q', []);
+	assert.deepEqual(decisions, ['allow_session', 'deny']);
+	assert.deepEqual(seen, ['example.com']);
+	await svc.destroy();
+});
