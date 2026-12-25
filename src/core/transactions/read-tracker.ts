@@ -10,8 +10,10 @@ export class ReadTracker {
 
 	record(path: string, mtime: number, whole: boolean): void {
 		const last = this.reads.get(path);
-		// A look at part of the file adds nothing to a whole read, unless the file has changed since.
-		this.reads.set(path, { mtime, whole: whole || (last?.whole === true && mtime <= last.mtime) });
+		// A look at part of the file adds nothing to a whole read, unless the file has changed since. One that started
+		// before the whole read can finish after it, so the whole read's own time stays.
+		if (!whole && last?.whole && mtime <= last.mtime) return;
+		this.reads.set(path, { mtime, whole });
 	}
 
 	mtime(path: string): number | undefined {

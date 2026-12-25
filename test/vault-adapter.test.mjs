@@ -457,3 +457,16 @@ test('switching Auto to Ask counts for the next write, also one already waiting 
 	assert.deepEqual(asked, ['BETA']);
 	assert.equal(contentOf('Note.md'), 'ALPHA\nbeta\n');
 });
+
+test('a look at part of a note that finishes late keeps the time of the whole read', () => {
+	const reads = new ReadTracker();
+	reads.record('Foo.md', 11, true);
+	reads.record('Foo.md', 10, false);
+	assert.equal(reads.mtime('Foo.md'), 11);
+	assert.equal(reads.wholeMtime('Foo.md'), 11);
+	reads.record('Foo.md', 12, false);
+	assert.equal(reads.mtime('Foo.md'), 12);
+	assert.equal(reads.wholeMtime('Foo.md'), undefined, 'the note changed after the whole read');
+	reads.record('Foo.md', 9, true);
+	assert.equal(reads.wholeMtime('Foo.md'), 9, 'a restored older note counts once read whole');
+});
