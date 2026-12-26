@@ -2,7 +2,6 @@ import {
 	App,
 	Component,
 	HoverParent,
-	MarkdownRenderer,
 	Notice,
 	TFile,
 	setIcon,
@@ -16,6 +15,7 @@ import {
 	type PendingReviewItem,
 } from '../../core/transactions/pending-review';
 import { bindNoteLink, linkifyCodeWikilinks } from './note-link';
+import { renderUntrustedMarkdown } from './untrusted-markdown';
 import { buildToolDetail } from './tool-detail';
 import { renderFileDiff } from './diff-lines';
 import { confirmAction } from './confirm-action';
@@ -502,12 +502,11 @@ export class ThinkingStateView {
 		}
 		phase.renderedMarkdown = true;
 		const el = phase.el;
-		el.empty();
 		el.removeClass('is-streaming');
 		el.scrollTop = 0;
 		const child = new Component();
 		this.component.addChild(child);
-		void MarkdownRenderer.render(this.app, phase.displayedText, el, '', child).then(() => {
+		void renderUntrustedMarkdown(this.app, phase.displayedText, el, '', child).then(() => {
 			linkifyCodeWikilinks(this.app, el, '');
 			this.updateClamp(phase);
 		});

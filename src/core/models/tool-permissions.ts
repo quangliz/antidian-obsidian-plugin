@@ -1,14 +1,15 @@
 import * as os from 'os';
 import * as path from 'path';
 import { LEGACY_PLUGIN_ID, MCP_SERVER_NAME, stripMcpPrefix } from '../legacy-names';
-import type { BlockedTool, BlockedToolReason } from '../types/permissions';
+import type { BlockedTool, BlockedToolReason, ToolPermissionHandler } from '../types/permissions';
 
 /**
  * Decides `agy`'s `session/request_permission` requests (pure apart from
  * `path`/`os`; unit-tested). A request is allowed, refused by policy, or put to
  * the user. `agy` ends the turn when a tool is refused, so only what must never
  * run is refused outright: built-in file access to the vault (which goes through
- * the `antidian-vault` tools), built-in file writes, and shell commands.
+ * the `antidian-vault` tools), built-in file writes, shell commands, and addresses
+ * that are not web pages.
  */
 
 /** Built-in tools that never touch local files. */
@@ -16,12 +17,21 @@ const SAFE_BUILTIN_TOOLS = new Set([
 	'search_web',
 	'web_search',
 	'google_search',
-	'read_url_content',
 	'view_content_chunk',
 	'ask_question',
 	'update_steps',
 	'update_focus',
 ]);
+
+/**
+ * Built-in tools that open a web address. The address itself reaches the site, so
+ * a note or page that talks the model into opening one can send vault text out in
+ * it. The user decides, site by site.
+ */
+const WEB_FETCH_TOOLS = new Set(['read_url_content']);
+
+/** Argument names `agy`'s built-in tools use for a web address. */
+const URL_ARG_KEYS = ['Url', 'url', 'URL', 'Uri', 'uri'];
 
 /** Built-in tools that read one file. */
 const FILE_READ_TOOLS = new Set(['read_file', 'view_file']);
@@ -272,7 +282,7 @@ export interface ToolPermissionContext {
 
 export type ToolPermissionVerdict =
 	| { kind: 'allow' }
-	| { kind: 'deny'; reason: Extract<BlockedToolReason, 'vault' | 'write' | 'shell'> }
+	| { kind: 'deny'; reason: Extract<BlockedToolReason, 'vault' | 'write' | 'shell' | 'address'> }
 	| {
 			kind: 'ask';
 			/** Calls with the same key are covered by "Allow for this session". */
@@ -280,6 +290,8 @@ export type ToolPermissionVerdict =
 			/** What that covers, for display. */
 			sessionScope: string;
 			target?: string;
+			/** The site a web address goes to. */
+			site?: string;
 	  };
 
 /** Decides a permission request for tool `rawName` (as agy names it) called with `rawInput`. */
@@ -315,6 +327,7 @@ export function classifyToolPermission(
 	if (SAFE_BUILTIN_TOOLS.has(name)) return { kind: 'allow' };
 	if (WRITE_TOOLS.has(name)) return { kind: 'deny', reason: 'write' };
 	if (SHELL_TOOLS.has(name)) return { kind: 'deny', reason: 'shell' };
+	if (WEB_FETCH_TOOLS.has(name)) return classifyWebFetch(name, rawInput);
 
 	const rawPaths = pathArgs(rawInput);
 	const paths = rawPaths.map(toAbsolutePath);
@@ -355,8 +368,47 @@ export function classifyToolPermission(
 		kind: 'ask',
 		sessionKey: `tool:${name}`,
 		sessionScope: `${name} for this session`,
-		target: first ?? stringArg(rawInput, ['Url', 'url', 'Query', 'query']),
+		target: first ?? stringArg(rawInput, [...URL_ARG_KEYS, 'Query', 'query']),
 	};
+}
+
+/** Asks before opening a web address: the user may allow its site for the session. */
+function classifyWebFetch(
+	name: string,
+	rawInput: Record<string, unknown> | undefined,
+): ToolPermissionVerdict {
+	const address = stringArg(rawInput, URL_ARG_KEYS);
+	if (address === undefined) {
+		return { kind: 'ask', sessionKey: `tool:${name}`, sessionScope: `${name} for this session` };
+	}
+	const url = webAddress(address);
+	if (!url) return { kind: 'deny', reason: 'address' };
+	return {
+		kind: 'ask',
+		sessionKey: `${name}:${url.origin}`,
+		sessionScope: `${name} on ${url.host} for this session`,
+		// As parsed, so what is shown is where the request goes.
+		target: url.href,
+		site: url.host,
+	};
+}
+
+/**
+ * For side questions and inline edits, which only read: `ask` decides about web
+ * pages, and anything else that needs permission is refused.
+ */
+export function webPagesOnly(ask: ToolPermissionHandler): ToolPermissionHandler {
+	return (request) => (request.site ? ask(request) : Promise.resolve('deny'));
+}
+
+/** An `http` or `https` address, or null for anything else (`file:`, a relative path, …). */
+function webAddress(address: string): URL | null {
+	try {
+		const url = new URL(address);
+		return url.protocol === 'https:' || url.protocol === 'http:' ? url : null;
+	} catch {
+		return null;
+	}
 }
 
 interface ParsedMcpToolTarget {
@@ -465,6 +517,7 @@ const BLOCK_REASON_TEXT: Record<BlockedToolReason, (names: string) => string> = 
 	write: (names) =>
 		`Antidian blocked ${names}: built-in tools cannot write files. Edits go through the antidian-vault tools, so you can review and undo them.`,
 	shell: (names) => `Antidian blocked ${names}: shell commands are not available in Antidian.`,
+	address: (names) => `Antidian blocked ${names}: only \`http\` and \`https\` addresses can be opened.`,
 	user: (names) => `You denied ${names}.`,
 	unanswered: (names) => `${names} needed your permission, but nothing could ask for it.`,
 };

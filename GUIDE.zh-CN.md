@@ -240,6 +240,8 @@ Antidian 在后台运行 Google 官方的 Antigravity CLI（`agy`）。智能体
 ## 隐私与网络使用
 
 - **发送给 Google 的内容**：Antidian 使用你的 Google 账号登录，并通过 `agy` 把你的提示词、附加的媒体，以及对话中读取过的笔记和文件发送到 Google 的 Antigravity 后端。它从不上传整个仓库，也不会发送你在 `.antidianignore` 中列出的文件（不涵盖的情况见[对智能体隐藏笔记](#对智能体隐藏笔记)）。想确切了解某一轮发送了什么，打开该回复的追踪（回复下方的眼睛图标）：你的消息、附加的 Obsidian 上下文、附件，以及模型收到的每个工具结果，并附有大小。Antidian 把自己的对话数据保存在插件文件夹的 `sessions/` 文件夹中，而不是 `data.json`：自定义标题、分支、旁支对话的标题、置顶和已删除的对话，以及每一轮用于追踪的少量信息（时间、工具名称、权限模式；不含笔记内容）。开启 **Include open tabs**（默认关闭）后，其他已打开笔记的名称、标题和标签也会被发送，但不包括正文。
+- **回答能做什么**：对于其他插件会在笔记中运行的代码，例如 `dataviewjs` 代码块、Dataview 行内查询和 Templater 命令，回答和待审阅的修改只会显示，不会运行。网络图片和嵌入的笔记在这里显示为链接，点击之前不会加载任何内容。在你的笔记中，它们照常工作。
+- **网页**：智能体打开网页前会先询问你，并显示完整网址。**Allow for this session** 只对该网站有效。
 - **后端程序**：如果尚未安装 `agy`，Antidian 会从 Google 的发布地址下载官方 Antigravity CLI，并在运行前进行校验。你也可以在 **Settings → Antidian → Advanced** 中指定自己的程序。
 - **撤销历史**：为了在重启后仍能撤销修改，每次修改前的笔记副本会保存在插件文件夹中（`change-history.json`，最多约 5 MB）。除非你同步了 `.obsidian` 文件夹，否则它们只保存在你的电脑上。可以在 **Agent changes** 窗口中清除。
 - **仓库中的钩子和智能体插件**：它们会绕过 Antidian 的检查，在你的电脑上运行命令。因此只要仓库中有你尚未按当前内容信任过的钩子或插件，Antidian 就会在对话开始前询问你（见[仓库说明](#仓库说明)）。你的选择保存在本机上，而不是仓库里。
@@ -249,7 +251,7 @@ Antidian 在后台运行 Google 官方的 Antigravity CLI（`agy`）。智能体
 
 Antidian 需要驱动一个本地智能体进程，因此 Obsidian 的自动审核会在插件页面上列出以下能力：
 
-- **执行命令**（`child_process`）：直接启动 `agy` 程序（不经过 shell），并运行 `tar` 解压下载的文件。智能体没有 shell 权限：它用内置工具运行命令或写入文件的请求都会被拒绝；仓库访问通过 MCP 服务器进行，因此它的内置文件工具无法打开你的仓库。无需询问即可进行的操作只有：读取技能文件（`<vault>/.agents/skills/`、`~/.agents/skills/`、`~/.gemini/config/skills/`，以及 Antidian 自带的、位于 `~/.gemini/<app-data-dir>/skills/` 中的技能）、`agy` 保存在 `~/.gemini/<app-data-dir>/mcp/<server>/` 中的 MCP 工具定义，以及当前会话保存在 `~/.gemini/<app-data-dir>/brain/<session>/.system_generated/` 下的工具输出，此外还可以搜索和打开网页。其他任何操作（例如读取电脑上其他位置的文件）都会等待你选择 **Allow once**、**Allow for this session** 或 **Deny**。对你自己添加的 MCP 服务器以及已启用的本地 `*-antidian` 配套插件的调用会被允许。在 Plan 模式下，只有只读工具无需询问即可运行：配套插件中名称表明只读的工具（例如 `get_…` 或 `list_…`），以及其他服务器中标记为只读的工具；其余调用都会先询问。当某个工具被拒绝时，`agy` 会结束这一轮对话：Antidian 会说明是哪个工具以及原因，并提供 **Continue** 按钮。
+- **执行命令**（`child_process`）：直接启动 `agy` 程序（不经过 shell），并运行 `tar` 解压下载的文件。智能体没有 shell 权限：它用内置工具运行命令或写入文件的请求都会被拒绝；仓库访问通过 MCP 服务器进行，因此它的内置文件工具无法打开你的仓库。无需询问即可进行的操作只有：读取技能文件（`<vault>/.agents/skills/`、`~/.agents/skills/`、`~/.gemini/config/skills/`，以及 Antidian 自带的、位于 `~/.gemini/<app-data-dir>/skills/` 中的技能）、`agy` 保存在 `~/.gemini/<app-data-dir>/mcp/<server>/` 中的 MCP 工具定义，以及当前会话保存在 `~/.gemini/<app-data-dir>/brain/<session>/.system_generated/` 下的工具输出，此外还可以搜索网页。打开网页（仅限 `http` 和 `https`，因为网站会收到完整的网址）以及其他任何操作（例如读取电脑上其他位置的文件）都会等待你选择 **Allow once**、**Allow for this session** 或 **Deny**。对你自己添加的 MCP 服务器以及已启用的本地 `*-antidian` 配套插件的调用会被允许。在 Plan 模式下，只有只读工具无需询问即可运行：配套插件中名称表明只读的工具（例如 `get_…` 或 `list_…`），以及其他服务器中标记为只读的工具；其余调用都会先询问。当某个工具被拒绝时，`agy` 会结束这一轮对话：Antidian 会说明是哪个工具以及原因，并提供 **Continue** 按钮。
 - **访问仓库以外的文件**（`fs`）：在 `~/.gemini/bin` 中安装和更新 `agy`，把 Antidian 自带的技能写入 `~/.gemini/<app-data-dir>/skills/`，读取和删除本插件在 `~/.gemini` 下的对话和日志，并读取你配置的证书文件或你通过粘贴、拖放附加的文件。
 - **枚举仓库文件**：列出文件，以便智能体搜索你的仓库、你可以 `@` 提及笔记。搜索在本地进行，只有智能体请求的结果才会被发送。
 - **剪贴板**：点击消息的复制按钮时复制该消息；粘贴到输入框时读取复制的文件路径。
