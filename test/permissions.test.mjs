@@ -134,7 +134,6 @@ test('classifyToolPermission allows vault, MCP, safe built-ins, and reads inside
 	assert.deepEqual(classifyToolPermission('mcp_rea_open_binary', {}, ctx), allow);
 	assert.deepEqual(classifyToolPermission('call_mcp_tool', { ServerName: 'rea', ToolName: 'x' }, ctx), allow);
 	assert.deepEqual(classifyToolPermission('search_web', { query: 'x' }, ctx), allow);
-	assert.deepEqual(classifyToolPermission('read_url_content', { Url: 'https://example.com' }, ctx), allow);
 	assert.deepEqual(
 		classifyToolPermission('read_file', { Path: '/home/u/.gemini/config/skills/gemini-frontend/SKILL.md' }, ctx),
 		allow,
@@ -213,6 +212,32 @@ test('classifyToolPermission asks about reads elsewhere, other built-ins, and MC
 	assert.equal(classifyToolPermission('call_mcp_tool', { ServerName: 'rea', ToolName: 'x' }, plan).kind, 'ask');
 	assert.deepEqual(classifyToolPermission('call_mcp_tool', { ServerName: 'antidian-vault', ToolName: 'edit_note' }, plan), { kind: 'allow' });
 	assert.deepEqual(classifyToolPermission('mcp_antidian-vault_edit_note', {}, plan), { kind: 'allow' });
+});
+
+test('classifyToolPermission asks before a web page is opened, one site at a time', () => {
+	const ctx = { vaultPath: '/home/u/Vault', readRoots: [], planMode: false };
+	const open = (Url) => classifyToolPermission('read_url_content', { Url }, ctx);
+	assert.deepEqual(open('https://Example.com/a?q=vault%20text'), {
+		kind: 'ask',
+		sessionKey: 'read_url_content:https://example.com',
+		sessionScope: 'read_url_content on example.com for this session',
+		target: 'https://example.com/a?q=vault%20text',
+		site: 'example.com',
+	});
+	assert.equal(open('https://example.com/b').sessionKey, open('https://example.com/a').sessionKey);
+	// Another host, port, or scheme is another site.
+	for (const other of ['https://evil.example.com/', 'https://example.com:8443/', 'http://example.com/']) {
+		assert.notEqual(open(other).sessionKey, open('https://example.com/').sessionKey, other);
+	}
+	// The site is where the request goes, not what the address starts with.
+	assert.equal(open('https://example.com@evil.test/').site, 'evil.test');
+	assert.equal(open('https:\\\\evil.test\\example.com').site, 'evil.test');
+
+	for (const address of ['file:///home/u/Vault/Home.md', 'FILE:///etc/passwd', 'ftp://example.com/x', 'javascript:1', 'Home.md', '//x']) {
+		assert.deepEqual(open(address), { kind: 'deny', reason: 'address' }, address);
+	}
+	assert.equal(classifyToolPermission('read_url_content', {}, ctx).kind, 'ask');
+	assert.match(describeBlockedTools([{ name: 'read_url_content', reason: 'address' }]), /only `http` and `https`/);
 });
 
 test('classifyToolPermission allows read-only companion/external MCP tools in Plan mode while mutating tools still ask', () => {
@@ -450,6 +475,9 @@ test('AntigravityAcpClient asks the user, remembers "Allow for this session", an
 			[
 				['perm-a', 'read_file', { Path: '/opt/data/a.txt' }],
 				['perm-b', 'read_file', { Path: '/opt/data/b.txt' }],
+				['perm-web-1', 'read_url_content', { Url: 'https://example.com/a' }],
+				['perm-web-2', 'read_url_content', { Url: 'https://example.com/b' }],
+				['perm-web-3', 'read_url_content', { Url: 'https://other.test/' }],
 			],
 			[
 				['perm-shell', 'run_command', { CommandLine: 'ls' }],
@@ -549,8 +577,9 @@ rl.on('line', (line) => {
 	try {
 		const first = await client.prompt('Read my data', undefined, { onPermissionRequest });
 		let replies = readReplies();
-		// Asked once: the second read in /opt/data is covered by "Allow for this session".
-		assert.equal(asked.length, 1);
+		// Asked once per folder and per site: "Allow for this session" covers the rest.
+		assert.deepEqual(asked.map((r) => r.site), [undefined, 'example.com', 'other.test']);
+		assert.deepEqual(replies['perm-web-2'], allowed);
 		assert.equal(asked[0].toolName, 'read_file');
 		assert.equal(asked[0].target, '/opt/data/a.txt');
 		assert.equal(asked[0].sessionScope, 'read_file in /opt/data for this session');
@@ -561,7 +590,7 @@ rl.on('line', (line) => {
 		// the turn, so the later question is not put to the user.
 		assert.deepEqual(replies['perm-shell'], rejected);
 		assert.deepEqual(replies['perm-late'], rejected);
-		assert.equal(asked.length, 1);
+		assert.equal(asked.length, 3);
 		// agy reported the refusal as `cancelled`: not the user's Stop.
 		assert.equal(first.stopReason, 'blocked');
 		assert.equal(first.answer, 'Let me look.');
@@ -570,7 +599,7 @@ rl.on('line', (line) => {
 		const second = await client.prompt('And c', undefined, { onPermissionRequest });
 		replies = readReplies();
 		assert.deepEqual(replies['perm-next'], allowed);
-		assert.equal(asked.length, 1);
+		assert.equal(asked.length, 3);
 		assert.equal(second.blockedTools, undefined);
 
 		await client.resetSession();
@@ -584,7 +613,7 @@ rl.on('line', (line) => {
 		});
 		replies = readReplies();
 		// A new session asks again.
-		assert.equal(asked.length, 2);
+		assert.equal(asked.length, 4);
 		assert.deepEqual(replies['perm-after-reset'], rejected);
 	} finally {
 		await client.destroy();

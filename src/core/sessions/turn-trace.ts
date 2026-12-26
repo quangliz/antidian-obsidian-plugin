@@ -8,7 +8,7 @@ import {
 import type { ModelCallUsage, TranscriptTimeline, SavedTurn } from '../types/sessions';
 import type { BlockedToolReason } from '../types/permissions';
 
-const BLOCKED_REASONS = new Set<string>(['vault', 'write', 'shell', 'user', 'unanswered'] satisfies BlockedToolReason[]);
+const BLOCKED_REASONS = new Set<string>(['vault', 'write', 'shell', 'address', 'user', 'unanswered'] satisfies BlockedToolReason[]);
 
 /**
  * A turn's timeline for the trace view. Tool calls and waits are drawn as

@@ -1,9 +1,11 @@
 import { clearTimeout as nodeClearTimeout, setTimeout as nodeSetTimeout } from 'timers';
 import { AntigravityAcpClient, type AntigravityAcpOptions } from '../models/antigravity-acp';
 import { McpToolServer } from '../models/mcp-tool-server';
+import { webPagesOnly } from '../models/tool-permissions';
 import { AUX_IDLE_STOP_MS, resolveAuxAppDataDir } from '../models/app-data-dir';
 import type { BundledSkill } from '../models/bundled-skills';
 import type { ToolRegistry } from '../tools';
+import type { ToolPermissionHandler } from '../types/permissions';
 import {
 	buildInlineEditFollowUp,
 	buildInlineEditPrompt,
@@ -25,6 +27,8 @@ export interface InlineEditServiceOptions {
 	/** Same guard as the sidebar's client: confirms the vault's hooks and agent plugins. */
 	guardWorkspace?: () => Promise<void>;
 	bundledSkills?: readonly BundledSkill[];
+	/** Asks the user before a web page is opened. Without it, none is. */
+	askWebAddress?: ToolPermissionHandler;
 	/** Stops the `agy` process after this long without an edit (default 5 minutes; 0 keeps it). */
 	idleStopMs?: number;
 }
@@ -152,6 +156,7 @@ export class InlineEditService {
 					onThoughtDelta: (text) => { if (!abort.signal.aborted) callbacks?.onThoughtDelta?.(text); },
 					onAnswerDelta: (text) => { if (!abort.signal.aborted) callbacks?.onAnswerDelta?.(text); },
 					onFocusUpdate: (text) => { if (!abort.signal.aborted) callbacks?.onStatus?.(text); },
+					...(this.options.askWebAddress ? { onPermissionRequest: webPagesOnly(this.options.askWebAddress) } : {}),
 				}, abort.signal);
 				if (abort.signal.aborted || res.stopReason === 'cancelled') return cancelled;
 				if (res.stopReason === 'blocked' || res.blockedTools?.length) {

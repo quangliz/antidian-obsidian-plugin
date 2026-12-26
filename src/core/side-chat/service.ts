@@ -4,7 +4,9 @@ import { AntigravityAcpClient, type AntigravityAcpOptions } from '../models/anti
 import { AUX_IDLE_STOP_MS, resolveAuxAppDataDir } from '../models/app-data-dir';
 import type { BundledSkill } from '../models/bundled-skills';
 import { McpToolServer } from '../models/mcp-tool-server';
+import { webPagesOnly } from '../models/tool-permissions';
 import type { ToolRegistry } from '../tools';
+import type { ToolPermissionHandler } from '../types/permissions';
 import { SIDE_CHAT_SYSTEM_PROMPT, buildFollowUpSideQuestion, buildSideQuestionPrompt } from './prompt';
 import { sideThreadTurns, type SideThreadTurn } from './threads';
 
@@ -17,6 +19,8 @@ export interface SideChatServiceOptions {
 	readOnlyTools?: ToolRegistry;
 	guardWorkspace?: () => Promise<void>;
 	bundledSkills?: readonly BundledSkill[];
+	/** Asks the user before a web page is opened. Without it, none is. */
+	askWebAddress?: ToolPermissionHandler;
 	/** Stops the `agy` process after this long without a question (default 5 minutes; 0 keeps it). */
 	idleStopMs?: number;
 }
@@ -104,6 +108,7 @@ export class SideChatService {
 				{
 					onAnswerDelta: (t) => { if (!abort.signal.aborted) callbacks.onAnswerDelta?.(t); },
 					onThoughtDelta: (t) => { if (!abort.signal.aborted) callbacks.onThoughtDelta?.(t); },
+					...(this.options.askWebAddress ? { onPermissionRequest: webPagesOnly(this.options.askWebAddress) } : {}),
 				},
 				abort.signal,
 			);

@@ -2136,7 +2136,7 @@ export class AntigravityAcpClient {
 		if (verdict.kind === 'allow') {
 			this.allowPermission(id, options);
 		} else if (verdict.kind === 'deny') {
-			// File access to the vault, file writes, and shell commands never run.
+			// File access to the vault, file writes, shell commands, and other addresses than web pages never run.
 			this.refusePermission(id, options, { name: toolName, reason: verdict.reason });
 		} else {
 			const asked = this.permissionQueue.then(() =>
@@ -2185,6 +2185,7 @@ export class AntigravityAcpClient {
 					toolName,
 					target: verdict.target,
 					sessionScope: verdict.sessionScope,
+					...(verdict.site ? { site: verdict.site } : {}),
 					planMode: this.mcpToolServer?.isPlanMode() ?? false,
 					rawInput,
 				}).catch((): ToolPermissionDecision => 'deny'),

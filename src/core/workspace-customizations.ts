@@ -56,8 +56,8 @@ export interface CustomizationFile {
 	content: string;
 }
 
-/** Most plugin folders inspected per root, so a huge folder cannot stall a session start. */
-const MAX_PLUGIN_FOLDERS = 100;
+/** Plugin folders inspected at the same time, so a huge folder does not stall a session start. */
+const PLUGIN_FOLDER_BATCH = 50;
 
 /** Finds the hook, plugin, and MCP files `agy` would load from the vault, sorted by path. */
 export async function findExecutableCustomizations(
@@ -86,12 +86,18 @@ export async function findExecutableCustomizations(
 		try {
 			plugins = await reader.listFolders(pluginsDir);
 		} catch {
-			plugins = [];
+			// As with an unreadable file: agy may load what we cannot list.
+			found.push({ path: pluginsDir, content: '' });
 		}
-		for (const plugin of plugins.slice(0, MAX_PLUGIN_FOLDERS)) {
-			for (const name of PLUGIN_EXECUTABLE_FILES) {
-				await readIfPresent(`${plugin}/${name}`);
-			}
+		// Every folder: one left out could run commands the user was never asked about.
+		for (let i = 0; i < plugins.length; i += PLUGIN_FOLDER_BATCH) {
+			await Promise.all(
+				plugins
+					.slice(i, i + PLUGIN_FOLDER_BATCH)
+					.flatMap((plugin) =>
+						PLUGIN_EXECUTABLE_FILES.map((name) => readIfPresent(`${plugin}/${name}`)),
+					),
+			);
 		}
 	}
 	return found.sort((a, b) => a.path.localeCompare(b.path));
@@ -112,6 +118,7 @@ export function describeCustomizationFile(path: string): string {
 	const name = path.slice(path.lastIndexOf('/') + 1);
 	if (name === 'hooks.json') return `${path}: runs shell commands during conversations`;
 	if (name === 'plugins.json') return `${path}: loads agent plugins from other folders`;
+	if (name === 'plugins') return `${path}: could not be read, and can hold agent plugins that run commands`;
 	return `${path}: can start local programs as tool servers`;
 }
 

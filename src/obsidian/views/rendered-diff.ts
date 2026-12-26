@@ -1,4 +1,4 @@
-import { App, Component, MarkdownRenderer, setIcon } from 'obsidian';
+import { App, Component, setIcon } from 'obsidian';
 import { computeLineDiff } from '../../core/transactions/diff';
 import {
 	BlockDiffEntry,
@@ -9,6 +9,7 @@ import {
 	tableRowChanges,
 } from '../../core/transactions/markdown-blocks';
 import type { FileDiff } from '../../core/types/changes';
+import { renderUntrustedMarkdown } from './untrusted-markdown';
 
 /** What rendering a change as Markdown needs from the view. */
 export interface RenderedDiffContext {
@@ -18,9 +19,9 @@ export interface RenderedDiffContext {
 }
 
 /**
- * Fenced languages drawn as Obsidian draws them. Any other fence is shown as
- * plain code: a proposed change is not run through code-block processors
- * (such as `dataviewjs`) before it is approved.
+ * Fenced languages drawn as Obsidian draws them. Any other fence, also one inside
+ * a callout or list, is shown as plain code: a proposed change is not run through
+ * code-block processors (such as `dataviewjs`) before it is approved.
  */
 const RENDERED_FENCES = new Set(['mermaid', 'math']);
 
@@ -296,7 +297,7 @@ function markdown(
 	onRendered?: (el: HTMLElement) => void,
 ): void {
 	el.addClass('markdown-rendered');
-	void MarkdownRenderer.render(ctx.app, text, el, sourcePath, ctx.component).then(() => {
+	void renderUntrustedMarkdown(ctx.app, text, el, sourcePath, ctx.component, RENDERED_FENCES).then(() => {
 		if (el.textContent?.trim() || el.querySelector(VISIBLE_MEDIA)) {
 			onRendered?.(el);
 			return;
