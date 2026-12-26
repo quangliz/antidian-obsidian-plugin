@@ -1,6 +1,6 @@
 {
 	"name": "antidian",
-	"version": "1.8.1",
+	"version": "1.8.2",
 	"description": "Free AI agent for Obsidian: chat with your notes using Gemini and Google Antigravity, and review every edit.",
 	"main": "main.js",
 	"type": "module",
