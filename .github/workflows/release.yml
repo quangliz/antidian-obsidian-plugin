@@ -26,6 +26,10 @@ jobs:
                   npm ci
                   npm run build
 
+            # The same checks as in lint.yml: a tag can point at any commit, also one that fails them.
+            - run: npm run lint
+            - run: npm test
+
             - name: Check for optional styles
               id: styles
               run: |
