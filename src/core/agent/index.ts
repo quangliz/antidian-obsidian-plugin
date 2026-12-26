@@ -9,6 +9,7 @@ import { parseFocusText } from '../models/plan';
 import { blockedToolsReply, isVaultMcpServer } from '../models/tool-permissions';
 import { type HarnessPermissionMode, type Tool, type ToolContext, ToolRegistry } from '../tools';
 import type { ApprovalHandler, ChangeStagingManager, MutationGate } from '../transactions';
+import { ReadTracker } from '../transactions/read-tracker';
 import {
 	COMPACTED_REPLY,
 	ContextCompiler,
@@ -66,8 +67,10 @@ export type AgentStepEvent =
 
 /** Per-turn settings that are not part of the conversation itself. */
 export interface AgentTurnOptions {
-	/** Auto mode: still ask before risky writes (see `assessChangeRisk`). Default true. */
-	confirmRiskyInAuto?: boolean;
+	/** Auto mode: still ask before risky writes (see `assessChangeRisk`). Default true. Read at each write. */
+	readonly confirmRiskyInAuto?: boolean;
+	/** The permission mode as it is now: each tool call follows it, so a switch counts at once. */
+	getPermissionMode?: () => HarnessPermissionMode;
 }
 
 export interface AgentRunResult {
@@ -120,11 +123,11 @@ export class Agent {
 	private contextCompiler: ContextCompiler;
 	private activeTurnController: AbortController | null = null;
 	/**
-	 * When the model last read each file in this session, by the path the read
-	 * resolved to. Kept across turns, so an edit based on an earlier turn's read
-	 * is still checked against changes the user made since.
+	 * What the model last read of each file in this session. Kept across turns, so
+	 * an edit based on an earlier turn's read is still checked against changes the
+	 * user made since.
 	 */
-	private readMtimes = new Map<string, number>();
+	private reads = new ReadTracker();
 	/** Conversations the user mentioned with `@` in this session: `read_conversation` may read only these. */
 	private mentionedConversations = new Map<string, string>();
 	/** A `resetSession` still under way; `run` waits for it. */
@@ -184,7 +187,7 @@ export class Agent {
 		this.cancel();
 		this.mutationGate?.forgetDecisions();
 		this.contextCompiler.reset();
-		this.readMtimes.clear();
+		this.reads.clear();
 		this.mentionedConversations.clear();
 		const reset = this.provider.resetSession();
 		const pending = reset.catch(() => undefined);
@@ -209,7 +212,7 @@ export class Agent {
 	): Promise<boolean> {
 		this.cancel();
 		this.mutationGate?.forgetDecisions();
-		this.readMtimes.clear();
+		this.reads.clear();
 		// The fork has the same history, so what the compiler already sent still holds.
 		if (options.whole && (await this.provider.forkCurrentSession())) return true;
 		if (
@@ -236,7 +239,7 @@ export class Agent {
 	async loadSession(sessionId: string): Promise<ReplayedMessage[]> {
 		this.cancel();
 		this.mutationGate?.forgetDecisions();
-		this.readMtimes.clear();
+		this.reads.clear();
 		this.mentionedConversations.clear();
 		this.contextCompiler.reset();
 		const replayed = await this.provider.loadSession(sessionId);
@@ -270,7 +273,8 @@ export class Agent {
 	): Promise<AgentRunResult> {
 		if (this.pendingReset) await this.pendingReset;
 		const rawContextUsed: ContextReference[] = [];
-		const readMtimes = this.readMtimes;
+		const reads = this.reads;
+		const currentMode = () => turnOptions.getPermissionMode?.() ?? permissionMode;
 		for (const mention of context?.mentionedConversations ?? []) {
 			if (mention.id) this.mentionedConversations.set(mention.id, mention.title);
 		}
@@ -334,30 +338,35 @@ export class Agent {
 		const mcpServer = this.provider.getMcpToolServer();
 		const toolContext: ToolContext = {
 			context,
-			permissionMode,
+			get permissionMode() {
+				return currentMode();
+			},
 			signal: turnController.signal,
 			recordContext: (ref: ContextReference) => {
 				rawContextUsed.push(ref);
 			},
-			recordReadMtime: (path: string, mtime: number) => {
-				readMtimes.set(path, mtime);
-			},
-			getReadMtime: (path: string) => readMtimes.get(path),
+			recordReadMtime: (path: string, mtime: number, whole = false) => reads.record(path, mtime, whole),
+			getReadMtime: (path: string) => reads.mtime(path),
 			canReadConversation: (id: string) => mentionedConversations.get(id),
-			reviewMutation:
-				this.mutationGate && permissionMode !== 'plan'
-					? (call) =>
-							this.mutationGate!.review(call, {
-								mode: permissionMode === 'auto' ? 'auto' : 'ask',
-								requestApproval,
-								confirmRisky: turnOptions.confirmRiskyInAuto !== false,
-								recordReadMtime: (path, mtime) => readMtimes.set(path, mtime),
-								getReadMtime: (path) => readMtimes.get(path),
-								// The tool already returned a pending result; update its row.
-								onDecided: (callId, toolOutput) =>
-									onStep?.({ type: 'tool_end', toolName: call.toolName, toolOutput, callId }),
-							})
-					: undefined,
+			// In Plan mode the call never gets this far (see `McpToolServer`).
+			reviewMutation: this.mutationGate
+				? (call) =>
+						this.mutationGate!.review(call, {
+							get mode() {
+								return currentMode() === 'auto' ? 'auto' : 'ask';
+							},
+							requestApproval,
+							get confirmRisky() {
+								return turnOptions.confirmRiskyInAuto !== false;
+							},
+							recordReadMtime: (path, mtime, whole = false) => reads.record(path, mtime, whole),
+							getReadMtime: (path) => reads.mtime(path),
+							getWholeReadMtime: (path) => reads.wholeMtime(path),
+							// The tool already returned a pending result; update its row.
+							onDecided: (callId, toolOutput) =>
+								onStep?.({ type: 'tool_end', toolName: call.toolName, toolOutput, callId }),
+						})
+				: undefined,
 			takeReviewNotes: () => this.mutationGate?.takeReviewNotes(),
 		};
 		mcpServer?.setTurnContext(

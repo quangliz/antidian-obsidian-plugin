@@ -91,7 +91,7 @@ Proposed changes appear as a diff inside the note with **Accept** and **Reject**
 
 ### Permission modes
 
-Pick a mode from the lock icon in the prompt bar. You can switch at any time.
+Pick a mode from the lock icon in the prompt bar. You can switch at any time; while the agent is working, the switch counts from its next edit.
 
 | Mode | Reading notes | Editing notes | Good for |
 | --- | --- | --- | --- |
@@ -99,9 +99,9 @@ Pick a mode from the lock icon in the prompt bar. You can switch at any time.
 | **Plan** | Automatic | Blocked | Auditing, comparing, outlining |
 | **Auto** | Automatic | Valid edits apply at once, except risky ones | Repetitive cleanup |
 
-Even in Auto mode, the agent still asks before a risky change: deleting a note, moving a file other notes link to (Obsidian rewrites those links), removing properties, or removing or replacing 20 or more lines at once. The approval card says why it asked. Turn this off with **Confirm risky changes in auto mode** in Settings.
+Even in Auto mode, the agent still asks before a risky change: deleting a note, moving a file other notes link to (Obsidian rewrites those links), removing properties, changing instructions the agent follows (`AGENTS.md`, `GEMINI.md`, or anything in `.agents/`), or removing or replacing much text at once: 20 lines, 200 words, or half of the note. The approval card says why it asked. Turn this off with **Confirm risky changes in auto mode** in Settings.
 
-In every mode, an edit is only applied if it targets a path inside your vault, the note has not changed since the agent last read it in the conversation (to rewrite a whole note, the agent has to read it first), and the text it replaces matches exactly one place. The agent can never write the hook, plugin, and MCP files the Antigravity CLI runs (see [Vault instructions](#vault-instructions)).
+In every mode, an edit is only applied if it targets a path inside your vault, the note has not changed since the agent last read it in the conversation (to rewrite a whole note, the agent has to read all of it first), and the text it replaces matches exactly one place. The agent can never write the hook, plugin, and MCP files the Antigravity CLI runs (see [Vault instructions](#vault-instructions)).
 
 ### Inline edit
 
@@ -219,7 +219,7 @@ A code block such as ```` ```antidian ```` with `label:` and `prompt:` lines (an
 In **Settings → Antidian** you can:
 
 - sign in with your Google account, and pick the default model and permission mode;
-- turn off **Confirm risky changes in auto mode** to let Auto mode apply deletes, link-rewriting moves, removed properties, and large removals without asking;
+- turn off **Confirm risky changes in auto mode** to let Auto mode apply deletes, link-rewriting moves, removed properties, changed instructions, and large removals without asking;
 - turn off **Inline editor diff** to review edits in the sidebar instead of inside the note;
 - turn on **Include open tabs** (see [Privacy](#privacy-and-network-use));
 - open or create your vault instructions;

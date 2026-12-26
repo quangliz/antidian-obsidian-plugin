@@ -418,6 +418,9 @@ export class ChangeSetDiffGenerator {
 				continue;
 			}
 
+			if (op.type === 'create' && !runningContents.has(norm) && this.vaultService.isPathTaken?.(norm) === false) {
+				runningContents.set(norm, null);
+			}
 			const beforeFull = await getCurrentContent(op.path);
 			const applied = applyOperationToContent(beforeFull, op);
 			const afterFull = applied.ok

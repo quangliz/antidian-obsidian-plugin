@@ -440,3 +440,84 @@ test('Agent forgets review decisions at once on reset, and a run sent meanwhile 
 	await run;
 	assert.deepEqual(order, ['reset started', 'reset done', 'turn']);
 });
+
+test('McpToolServer keeps letters whose bytes arrive in two chunks', async () => {
+	const registry = new ToolRegistry();
+	let received;
+	registry.register({
+		name: 'echo',
+		description: '',
+		schema: {},
+		execute: async (input) => {
+			received = input.content;
+			return 'ok';
+		},
+	});
+	const server = new McpToolServer(registry);
+	const { url, token } = await server.start();
+	try {
+		const content = 'Ngày tạo: đã xong 今天 🎉';
+		const body = Buffer.from(
+			JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { content } } }),
+		);
+		await new Promise((resolve, reject) => {
+			const req = http.request(
+				url,
+				{ method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } },
+				(res) => res.resume().on('end', resolve),
+			);
+			req.on('error', reject);
+			req.setNoDelay(true);
+			// One byte at a time around the text, so every letter is split somewhere.
+			let i = 0;
+			const send = () => {
+				if (i >= body.length) return req.end();
+				const size = i < body.length - 80 ? body.length - 80 - i : 1;
+				req.write(body.subarray(i, i + size), () => setTimeout(send, 1));
+				i += size;
+			};
+			send();
+		});
+		assert.equal(received, content);
+	} finally {
+		await server.stop();
+	}
+});
+
+test('Agent: switching the permission mode during a turn counts for its next tool call', async () => {
+	let turnContext;
+	let mode = 'auto';
+	const reviews = [];
+	const agent = new Agent({
+		mutationGate: {
+			takeReviewNotes: () => undefined,
+			forgetDecisions() {},
+			review: async (_call, opts) => reviews.push([opts.mode, opts.confirmRisky]),
+		},
+		provider: {
+			getMcpToolServer: () => ({
+				setTurnContext(ctx) {
+					turnContext = ctx;
+				},
+				clearTurnContext() {},
+			}),
+			cancel() {},
+			async runTurn() {
+				await turnContext.reviewMutation({});
+				mode = 'ask';
+				assert.equal(turnContext.permissionMode, 'ask');
+				await turnContext.reviewMutation({});
+				mode = 'plan';
+				assert.equal(turnContext.permissionMode, 'plan');
+				mode = 'auto';
+				await turnContext.reviewMutation({});
+				return { answer: 'ok', stopReason: 'end_turn' };
+			},
+		},
+	});
+	await agent.run('go', undefined, [], undefined, undefined, undefined, 'auto', undefined, undefined, undefined, undefined, {
+		getPermissionMode: () => mode,
+		confirmRiskyInAuto: true,
+	});
+	assert.deepEqual(reviews, [['auto', true], ['ask', true], ['auto', true]]);
+});

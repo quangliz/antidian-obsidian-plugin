@@ -141,7 +141,17 @@ export function createFakeApp(initialFiles = {}) {
 		},
 	};
 	return {
-		app: { vault, metadataCache, fileManager: {} },
+		app: {
+			vault,
+			metadataCache,
+			fileManager: {
+				renameFile: async (file, to) => rename(file.path, to),
+				trashFile: async (file) => {
+					files.delete(file.path);
+					caches.delete(file.path);
+				},
+			},
+		},
 		rename,
 		contentOf: (path) => files.get(path)?.content ?? null,
 		freezeCache: () => {

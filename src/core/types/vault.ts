@@ -296,7 +296,13 @@ export interface VaultInspectionService {
 	 * file reads as missing everywhere else in this service.
 	 */
 	isIgnored?(path: string): boolean;
+	/** Whether `path` names a file, also as a link such as "Foo" for "Projects/Foo.md". */
 	fileExists(path: string): Promise<boolean>;
+	/**
+	 * Whether something is at exactly this path. A new or moved file needs this:
+	 * a note of the same name in another folder is not in its way.
+	 */
+	isPathTaken?(path: string): boolean;
 	getFileMtime(path: string): Promise<number | null>;
 	headingExists(path: string, heading: string): Promise<boolean>;
 	/**

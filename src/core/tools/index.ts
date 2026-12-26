@@ -42,7 +42,8 @@ export interface ToolContext {
 	/** Aborted when the user cancels/interrupts the active turn. */
 	signal?: AbortSignal;
 	recordContext?: (ref: ContextReference) => void;
-	recordReadMtime?: (path: string, mtime: number) => void;
+	/** `whole`: the model gets all of the file, not only its outline or a section. */
+	recordReadMtime?: (path: string, mtime: number, whole?: boolean) => void;
 	getReadMtime?: (path: string) => number | undefined;
 	/**
 	 * Per-call review of a staged mutation (human-in-the-loop in `ask` mode,
@@ -540,7 +541,7 @@ export function createReadNoteTool(
 					});
 				}
 				if (note.mtime && ctx?.recordReadMtime) {
-					ctx.recordReadMtime(note.path, note.mtime);
+					ctx.recordReadMtime(note.path, note.mtime, note.heading === undefined);
 				}
 			}
 			if (!note) return null;

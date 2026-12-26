@@ -8,6 +8,7 @@ import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
 import { ChangeSetDiffGenerator } from '../src/core/transactions/diff.ts';
 import { MutationGate } from '../src/core/transactions/gate.ts';
 import { ChangeSetApplicator } from '../src/core/transactions/applicator.ts';
+import { ReadTracker } from '../src/core/transactions/read-tracker.ts';
 import { FileQueue } from '../src/core/transactions/file-queue.ts';
 import { applyOperationToContent } from '../src/core/transactions/overlay.ts';
 
@@ -229,18 +230,27 @@ function createConversations(files, count = 1) {
 			queue,
 		});
 		staging.startTurn();
-		const reads = new Map();
-		const opts = { mode: 'auto', recordReadMtime: (p, m) => reads.set(p, m), getReadMtime: (p) => reads.get(p) };
+		const reads = new ReadTracker();
+		const opts = {
+			mode: 'auto',
+			recordReadMtime: (p, m, whole = false) => reads.record(p, m, whole),
+			getReadMtime: (p) => reads.mtime(p),
+			getWholeReadMtime: (p) => reads.wholeMtime(p),
+		};
 		return {
-			read: async (path) => {
-				const note = await fake.vault.readNote({ path });
-				reads.set(note.path, note.mtime);
+			read: async (path, heading) => {
+				const note = await fake.vault.readNote({ path, heading });
+				reads.record(note.path, note.mtime, note.heading === undefined);
+			},
+			outline: async (path) => {
+				const outline = await fake.vault.getNoteOutline(path);
+				reads.record(outline.path, outline.mtime, false);
 			},
 			// The tools take the base from the path as the model spelled it.
 			write: (op, extra) => {
-				const cs = staging.stage({ ...op, baseMtime: reads.get(op.path) });
+				const cs = staging.stage({ ...op, baseMtime: reads.mtime(op.path) });
 				const output = { staged: true, changeSetId: cs.id, operationId: cs.operations.at(-1).id };
-				return gate.review({ callId: 'mcp-1', toolName: 'tool', toolArgs: {}, output }, { ...opts, ...extra });
+				return gate.review({ callId: 'mcp-1', toolName: 'tool', toolArgs: {}, output }, Object.defineProperties({ ...opts }, Object.getOwnPropertyDescriptors(extra ?? {})));
 			},
 		};
 	});
@@ -352,4 +362,111 @@ test('undo waits for an edit being written to the same note, and does not remove
 	const clicks = await Promise.allSettled([1, 2].map(() => applicator.rollback(second.appliedChangeSetId)));
 	assert.deepEqual(clicks.map((c) => c.status), ['fulfilled', 'rejected']);
 	assert.equal(contentOf('Note.md'), 'ALPHA\nbeta\n');
+});
+
+test('a note moves to the vault root under its own name, and back', async () => {
+	for (const path of ['Projects/Plan.md', 'Plan']) {
+		const { applicator, contentOf, conversations } = createConversations({ 'Projects/Plan.md': 'text\n' });
+		const moved = await conversations[0].write({ type: 'move', path, newPath: 'Plan.md' });
+		assert.equal(moved.error, undefined, path);
+		assert.equal(moved.applied, true, path);
+		assert.equal(contentOf('Plan.md'), 'text\n');
+		assert.equal(contentOf('Projects/Plan.md'), null);
+		assert.equal((await applicator.rollback(moved.appliedChangeSetId)).success, true);
+		assert.equal(contentOf('Projects/Plan.md'), 'text\n');
+		assert.equal(contentOf('Plan.md'), null);
+	}
+	// A note that really is at the target still stops the move.
+	const { conversations } = createConversations({ 'Projects/Plan.md': 'a\n', 'Plan.md': 'b\n' });
+	const refused = await conversations[0].write({ type: 'move', path: 'Projects/Plan.md', newPath: 'Plan.md' });
+	assert.match(refused.error, /file_already_exists/);
+});
+
+test('a new note may have the name of one in another folder, and undo removes only the new one', async () => {
+	const { applicator, contentOf, conversations } = createConversations({ 'Projects/Plan.md': 'old\n' });
+	const [chat] = conversations;
+	const created = await chat.write({ type: 'create', path: 'Plan.md', content: 'new\n' });
+	assert.equal(created.error, undefined);
+	assert.equal(created._diff.oldContent, '');
+	assert.equal(contentOf('Plan.md'), 'new\n');
+	assert.equal(contentOf('Projects/Plan.md'), 'old\n');
+	assert.equal((await applicator.rollback(created.appliedChangeSetId)).success, true);
+	assert.equal(contentOf('Plan.md'), null);
+	assert.equal(contentOf('Projects/Plan.md'), 'old\n');
+
+	const again = await chat.write({ type: 'create', path: 'Projects/Plan.md', content: 'x\n' });
+	assert.match(again.error, /exists/);
+});
+
+test('edit_note needs a read of the whole note: an outline, a section, or an append is not one', async () => {
+	const text = '# Note\n\n## A\n\nfirst\n\n## B\n\nsecond\n';
+	const rewrite = { type: 'edit', path: 'Note.md', content: '# Note\n' };
+	const looks = {
+		outline: (chat) => chat.outline('Note.md'),
+		section: (chat) => chat.read('Note.md', 'A'),
+		append: (chat) => chat.write({ type: 'append', path: 'Note.md', content: 'x' }),
+	};
+	for (const [name, look] of Object.entries(looks)) {
+		const { conversations } = createConversations({ 'Note.md': text });
+		const [chat] = conversations;
+		await look(chat);
+		const blind = await chat.write(rewrite);
+		assert.equal(blind.applied, false, name);
+		assert.match(blind.error, /Read all of "Note\.md" with read_note before replacing/, name);
+		await chat.read('Note.md');
+		assert.equal((await chat.write(rewrite)).applied, true, name);
+	}
+
+	// After a whole read, a look at part of it and an edit of its own change nothing.
+	const { app, conversations } = createConversations({ 'Note.md': text });
+	const [chat] = conversations;
+	await chat.read('Note.md');
+	await chat.outline('Note.md');
+	await chat.write({ type: 'append', path: 'Note.md', content: 'x' });
+	assert.equal((await chat.write(rewrite)).applied, true);
+	// An outline of a note the user has changed since does not stand for having seen the change.
+	await app.vault.modify(app.vault.getAbstractFileByPath('Note.md'), 'user text\n');
+	await chat.outline('Note.md');
+	assert.match((await chat.write(rewrite)).error, /Read all of/);
+});
+
+test('switching Auto to Ask counts for the next write, also one already waiting its turn', async () => {
+	const { contentOf, conversations } = createConversations({ 'Note.md': 'alpha\nbeta\n' });
+	const [chat] = conversations;
+	let mode = 'auto';
+	const asked = [];
+	const live = {
+		get mode() {
+			return mode;
+		},
+		requestApproval: async (request) => {
+			asked.push(request.operation.newText);
+			return 'reject';
+		},
+	};
+	const first = chat.write({ type: 'replace-block', path: 'Note.md', oldText: 'alpha', newText: 'ALPHA' }, {
+		mode: 'auto',
+		// The user switches while the first change is being written.
+		recordReadMtime: () => {
+			mode = 'ask';
+		},
+	});
+	const second = chat.write({ type: 'replace-block', path: 'Note.md', oldText: 'beta', newText: 'BETA' }, live);
+	assert.equal((await first).applied, true);
+	assert.equal((await second).pendingApproval, true);
+	assert.deepEqual(asked, ['BETA']);
+	assert.equal(contentOf('Note.md'), 'ALPHA\nbeta\n');
+});
+
+test('a look at part of a note that finishes late keeps the time of the whole read', () => {
+	const reads = new ReadTracker();
+	reads.record('Foo.md', 11, true);
+	reads.record('Foo.md', 10, false);
+	assert.equal(reads.mtime('Foo.md'), 11);
+	assert.equal(reads.wholeMtime('Foo.md'), 11);
+	reads.record('Foo.md', 12, false);
+	assert.equal(reads.mtime('Foo.md'), 12);
+	assert.equal(reads.wholeMtime('Foo.md'), undefined, 'the note changed after the whole read');
+	reads.record('Foo.md', 9, true);
+	assert.equal(reads.wholeMtime('Foo.md'), 9, 'a restored older note counts once read whole');
 });
