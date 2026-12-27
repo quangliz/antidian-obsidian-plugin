@@ -33,6 +33,8 @@ export interface MutationReviewOptions {
 	 * Auto mode: still ask before risky changes (see `assessChangeRisk`). On unless `false`.
 	 */
 	readonly confirmRisky?: boolean;
+	/** When the turn's message was sent (ms), kept with each change so a rewind finds it again. */
+	readonly turnStartedAt?: number;
 	/** Keep stale-base checks accurate after a file is changed mid-turn. */
 	recordReadMtime?: (path: string, mtime: number, whole?: boolean) => void;
 	/**
@@ -178,6 +180,9 @@ export class MutationGate {
 				error: `Change is invalid and was discarded: ${formatErrors(validation.errors)}`,
 			};
 		}
+		// From here on the change names the very file it hits: the user approves that
+		// path, and a second note of the same name cannot take its place meanwhile.
+		if (operation.type !== 'create') operation.path = path;
 
 		const diff = (await this.deps.diffGenerator.generate(single)).files[0];
 		if (!diff) {
@@ -294,10 +299,10 @@ export class MutationGate {
 				diff.additions > 0 || diff.deletions > 0
 					? { added: diff.additions, removed: diff.deletions }
 					: undefined;
-			await this.deps.applicator.apply(
-				single,
-				diffSummary ? { diffSummary } : undefined,
-			);
+			await this.deps.applicator.apply(single, {
+				...(diffSummary ? { diffSummary } : {}),
+				...(opts.turnStartedAt !== undefined ? { turnStartedAt: opts.turnStartedAt } : {}),
+			});
 		} catch (err) {
 			return {
 				applied: false,

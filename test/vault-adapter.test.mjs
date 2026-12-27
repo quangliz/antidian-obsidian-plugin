@@ -8,6 +8,7 @@ import { ChangeSetValidator } from '../src/core/transactions/validator.ts';
 import { ChangeSetDiffGenerator } from '../src/core/transactions/diff.ts';
 import { MutationGate } from '../src/core/transactions/gate.ts';
 import { ChangeSetApplicator } from '../src/core/transactions/applicator.ts';
+import { parseHistoryEntries } from '../src/core/transactions/history.ts';
 import { ReadTracker } from '../src/core/transactions/read-tracker.ts';
 import { FileQueue } from '../src/core/transactions/file-queue.ts';
 import { applyOperationToContent } from '../src/core/transactions/overlay.ts';
@@ -275,6 +276,36 @@ test('Auto edits made to one note at the same time are all kept, and undone one 
 		assert.equal((await applicator.rollback(appliedChangeSetId)).success, true);
 	}
 	assert.equal(contentOf('Projects/Foo.md'), original);
+});
+
+test('the user approves the file a change really hits, and the history names it', async () => {
+	const { applicator, contentOf, conversations } = createConversations({ 'Projects/Foo.md': 'alpha\n' });
+	const [chat] = conversations;
+	await chat.read('Projects/Foo.md');
+	const asked = [];
+	let decide;
+	const pending = await chat.write(
+		{ type: 'replace-block', path: 'Foo', oldText: 'alpha', newText: 'ALPHA' },
+		{
+			mode: 'ask',
+			turnStartedAt: 1234,
+			requestApproval: (request) => {
+				asked.push([request.operation.path, request.diff.path]);
+				return new Promise((resolve) => (decide = resolve));
+			},
+		},
+	);
+	assert.equal(pending.pendingApproval, true);
+	assert.deepEqual(asked, [['Projects/Foo.md', 'Projects/Foo.md']]);
+
+	decide('approve');
+	while (applicator.history.list().length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+	const [entry] = applicator.history.list();
+	assert.equal(contentOf('Projects/Foo.md'), 'ALPHA\n');
+	assert.equal(entry.operations[0].path, 'Projects/Foo.md');
+	// Kept so a rewind of the reopened conversation finds exactly this change.
+	assert.equal(entry.turnStartedAt, 1234);
+	assert.equal(parseHistoryEntries(JSON.parse(JSON.stringify({ entries: [entry] })))[0].turnStartedAt, 1234);
 });
 
 test('a whole-note rewrite made at the same time as another edit is refused, not written over it', async () => {

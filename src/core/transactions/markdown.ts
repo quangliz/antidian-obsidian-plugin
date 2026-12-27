@@ -1,13 +1,10 @@
 import { isMap, isScalar, parseDocument, stringify } from 'yaml';
 import type { BlockReplaceEdit } from '../types/changes';
-import type { NoteHeading } from '../types/vault';
+import { extractMarkdownHeadings, type HeadingSpan } from './markdown-headings';
+
+export { extractMarkdownHeadings, type HeadingSpan } from './markdown-headings';
 
 export const MAX_MULTI_BLOCK_EDITS = 25;
-
-export interface HeadingSpan extends NoteHeading {
-	startOffset: number;
-	endOffset: number;
-}
 
 export type BlockReplaceResult =
 	| { ok: true; content: string }
@@ -39,76 +36,6 @@ export function normalizeHeadingText(heading: string): string {
 	return heading.trim().toLowerCase().replace(/^#+\s*/, '');
 }
 
-/**
- * Extracts ATX markdown headings while ignoring YAML frontmatter and fenced code blocks.
- */
-export function extractMarkdownHeadings(content: string): HeadingSpan[] {
-	const headings: HeadingSpan[] = [];
-	const lines = content.split('\n');
-	let offset = 0;
-	let inFence: string | null = null;
-	let inFrontmatter = false;
-
-	for (let i = 0; i < lines.length; i++) {
-		const rawLine = lines[i] ?? '';
-		const lineLen = rawLine.length;
-		const trimmed = rawLine.trim();
-
-		if (i === 0 && trimmed === '---') {
-			inFrontmatter = true;
-			offset += lineLen + 1;
-			continue;
-		}
-		if (inFrontmatter) {
-			if (trimmed === '---' || trimmed === '...') {
-				inFrontmatter = false;
-			}
-			offset += lineLen + 1;
-			continue;
-		}
-
-		const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
-		if (fenceMatch && fenceMatch[1]) {
-			const marker = fenceMatch[1].charAt(0);
-			if (!inFence) {
-				inFence = marker;
-			} else if (inFence === marker) {
-				inFence = null;
-			}
-			offset += lineLen + 1;
-			continue;
-		}
-
-		if (!inFence) {
-			const hMatch = rawLine.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
-			if (hMatch && hMatch[1] && hMatch[2]) {
-				headings.push({
-					level: hMatch[1].length,
-					heading: hMatch[2].trim(),
-					line: i,
-					startOffset: offset,
-					endOffset: content.length,
-				});
-			}
-		}
-
-		offset += lineLen + 1;
-	}
-
-	for (let i = 0; i < headings.length; i++) {
-		const cur = headings[i]!;
-		for (let j = i + 1; j < headings.length; j++) {
-			const next = headings[j]!;
-			if (next.level <= cur.level) {
-				cur.endOffset = next.startOffset;
-				break;
-			}
-		}
-	}
-
-	return headings;
-}
-
 /** Every heading with this text, ignoring case and level. */
 export function findHeadingSpans(content: string, heading: string): HeadingSpan[] {
 	const target = normalizeHeadingText(heading);
@@ -132,8 +59,8 @@ export function extractSection(content: string, heading: string): string | null 
 }
 
 /**
- * Replaces what is under a heading. The heading line itself stays as it is,
- * whether or not `newContent` starts by repeating it.
+ * Replaces what is under a heading. The heading itself (with its underline, if
+ * it has one) stays as it is, whether or not `newContent` starts by repeating it.
  */
 export function applySectionPatch(
 	fullContent: string,
@@ -142,15 +69,15 @@ export function applySectionPatch(
 ): string {
 	const span = findHeadingSpan(fullContent, heading);
 	if (span) {
-		const headingLine = fullContent.slice(span.startOffset).split('\n', 1)[0]!.trimEnd();
+		const headingText = fullContent.slice(span.startOffset, span.headingEndOffset).trimEnd();
 		const text = newContent.trim();
 		const first = extractMarkdownHeadings(text)[0];
 		const repeatsHeading =
 			first?.line === 0 &&
 			normalizeHeadingText(first.heading) === normalizeHeadingText(span.heading);
 		const replacement = repeatsHeading
-			? `${headingLine}${text.slice(text.split('\n', 1)[0]!.length)}\n\n`
-			: `${headingLine}\n\n${text}\n\n`;
+			? `${headingText}${text.slice(first.headingEndOffset)}\n\n`
+			: `${headingText}\n\n${text}\n\n`;
 
 		const tail = fullContent.slice(span.endOffset).trimStart();
 		if (!tail) {

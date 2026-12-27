@@ -71,6 +71,8 @@ export interface AgentTurnOptions {
 	readonly confirmRiskyInAuto?: boolean;
 	/** The permission mode as it is now: each tool call follows it, so a switch counts at once. */
 	getPermissionMode?: () => HarnessPermissionMode;
+	/** When the message was sent (ms), kept with the turn's changes so a rewind finds them again. */
+	readonly startedAt?: number;
 }
 
 export interface AgentRunResult {
@@ -356,6 +358,7 @@ export class Agent {
 								return currentMode() === 'auto' ? 'auto' : 'ask';
 							},
 							requestApproval,
+							turnStartedAt: turnOptions.startedAt,
 							get confirmRisky() {
 								return turnOptions.confirmRiskyInAuto !== false;
 							},

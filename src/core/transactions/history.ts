@@ -41,6 +41,12 @@ export interface ChangeHistoryOperation {
 export interface ChangeHistoryEntry {
 	changeSetId: string;
 	appliedAt: number;
+	/**
+	 * When the message whose turn made this change was sent (ms), which tells
+	 * that turn apart in a reopened conversation. Unset for changes made outside
+	 * a chat turn or recorded by older versions.
+	 */
+	turnStartedAt?: number;
 	operations: ChangeHistoryOperation[];
 	status: 'applied' | 'undone';
 	undoneAt?: number;
@@ -184,6 +190,7 @@ export function parseHistoryEntries(data: unknown): ChangeHistoryEntry[] {
 		entries.push({
 			changeSetId: raw.changeSetId,
 			appliedAt: raw.appliedAt,
+			...(typeof raw.turnStartedAt === 'number' ? { turnStartedAt: raw.turnStartedAt } : {}),
 			operations,
 			status: raw.status,
 			...(typeof raw.undoneAt === 'number' ? { undoneAt: raw.undoneAt } : {}),
@@ -239,11 +246,13 @@ export class ChangeHistory {
 		snapshot: ChangeSetSnapshot,
 		appliedAt = Date.now(),
 		diffSummary?: DiffSummary,
+		turnStartedAt?: number,
 	): void {
 		this.entries = this.entries.filter((e) => e.changeSetId !== changeSet.id);
 		this.entries.push({
 			changeSetId: changeSet.id,
 			appliedAt,
+			...(turnStartedAt !== undefined ? { turnStartedAt } : {}),
 			operations: changeSet.operations.map((op) => ({
 				type: op.type,
 				path: op.path,

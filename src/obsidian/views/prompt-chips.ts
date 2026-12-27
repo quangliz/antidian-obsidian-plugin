@@ -21,7 +21,7 @@ export interface PromptChip {
 	start: number;
 	end: number;
 	kind: PromptChipKind;
-	/** What the chip names, when its label is not enough: a conversation's ID. */
+	/** What the chip names, when its label is not enough: a note's path or a conversation's ID. */
 	ref?: string;
 }
 
@@ -82,6 +82,38 @@ export function chipAtCaret(
 	key: 'Backspace' | 'Delete',
 ): PromptChip | undefined {
 	return chips.find((c) => (key === 'Backspace' ? c.end === caret : c.start === caret));
+}
+
+/**
+ * The chips of `text` at the places their labels have in `other`, a form of the
+ * same message (its raw draft); one whose label is not there is dropped.
+ */
+export function moveChips(chips: readonly PromptChip[], text: string, other: string): PromptChip[] {
+	const out: PromptChip[] = [];
+	let from = 0;
+	for (const chip of [...chips].sort((a, b) => a.start - b.start)) {
+		const label = text.slice(chip.start, chip.end);
+		const start = label ? other.indexOf(label, from) : -1;
+		if (start === -1) continue;
+		from = start + label.length;
+		out.push({ ...chip, start, end: from });
+	}
+	return out;
+}
+
+/** What the chips of one kind name: each label without its `@`, and its `ref`, once each. */
+export function mentionsOf(
+	text: string,
+	chips: readonly PromptChip[],
+	kind: PromptChipKind,
+): Array<{ label: string; ref: string }> {
+	const out: Array<{ label: string; ref: string }> = [];
+	for (const chip of chips) {
+		const { ref } = chip;
+		if (chip.kind !== kind || !ref || out.some((mention) => mention.ref === ref)) continue;
+		out.push({ label: text.slice(chip.start, chip.end).replace(/^@/, ''), ref });
+	}
+	return out;
 }
 
 /** Splits text into plain and chip segments, in order, for rendering. */

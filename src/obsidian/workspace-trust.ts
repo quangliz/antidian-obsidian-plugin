@@ -1,26 +1,12 @@
-import { App, normalizePath } from 'obsidian';
+import { App, FileSystemAdapter } from 'obsidian';
 import {
 	type CustomizationFile,
-	type CustomizationReader,
 	describeCustomizationFile,
-	findExecutableCustomizations,
 	fingerprintCustomizations,
 	isCustomizationTrusted,
 } from '../core/workspace-customizations';
 import { confirmAction } from './views/confirm-action';
-
-/**
- * Reads the vault's dot-folders through the adapter: Obsidian's file index
- * leaves out hidden folders such as `.agents/`.
- */
-export function vaultCustomizationReader(app: App): CustomizationReader {
-	const adapter = app.vault.adapter;
-	return {
-		exists: (path) => adapter.exists(normalizePath(path)),
-		listFolders: async (path) => (await adapter.list(normalizePath(path))).folders,
-		read: (path) => adapter.read(normalizePath(path)),
-	};
-}
+import { findWorkspaceCustomizations } from './workspace-folders';
 
 /**
  * The decision is kept in this device's local storage, not in the plugin's
@@ -48,18 +34,21 @@ export function saveTrusted(app: App, fingerprint: string | null): void {
 	}
 }
 
-/** The vault's executable customizations and whether the user trusts them as they are. */
+/** The vault's executable customizations, or those of its Git repository, and whether the user trusts them as they are. */
 export async function inspectWorkspaceCustomizations(
 	app: App,
 ): Promise<{ files: CustomizationFile[]; trusted: boolean }> {
-	const files = await findExecutableCustomizations(vaultCustomizationReader(app));
+	const { adapter } = app.vault;
+	if (!(adapter instanceof FileSystemAdapter)) throw new Error('Antidian needs a vault in a local folder.');
+	const files = await findWorkspaceCustomizations(adapter.getBasePath());
 	return { files, trusted: isCustomizationTrusted(files, loadTrusted(app)) };
 }
 
 /**
- * Builds the `guardWorkspace` check: when the vault holds hooks or agent
- * plugins the user has not trusted in their current form, asks before a
- * session starts or a prompt is sent, and refuses if the user declines.
+ * Builds the `guardWorkspace` check: when the vault, or the Git repository it
+ * is in, holds hooks or agent plugins the user has not trusted in their current
+ * form, asks before a session starts or a prompt is sent, and refuses if the
+ * user declines.
  */
 export function createWorkspaceTrustGuard(app: App): () => Promise<void> {
 	let asking: Promise<boolean> | null = null;
@@ -69,7 +58,7 @@ export function createWorkspaceTrustGuard(app: App): () => Promise<void> {
 		asking ??= confirmAction(app, {
 			title: 'This vault runs commands on your computer',
 			message:
-				'The Antigravity CLI loads these files from the vault and runs what they define as soon as a conversation starts, outside Antidian\'s permission checks. Continue only if you or someone you trust wrote them.',
+				'The Antigravity CLI loads these files from the vault, or from the Git repository it is in, and runs what they define as soon as a conversation starts, outside Antidian\'s permission checks. Continue only if you or someone you trust wrote them.',
 			details: files.map((f) => describeCustomizationFile(f.path)),
 			cta: 'Trust and continue',
 			tone: 'warning',
@@ -81,7 +70,7 @@ export function createWorkspaceTrustGuard(app: App): () => Promise<void> {
 			return;
 		}
 		throw new Error(
-			'Not sent: the vault has agent hooks or plugins you have not trusted. Review them in Settings → Antidian, or remove them from the vault.',
+			'Not sent: the vault, or the Git repository it is in, has agent hooks or plugins you have not trusted. Review them in Settings → Antidian, or remove them.',
 		);
 	};
 }

@@ -10,6 +10,7 @@ import {
 	forkAfterMeta,
 } from '../src/core/models/antigravity-acp.ts';
 import { rewindConversationIndex } from '../src/core/sessions/conversation-index.ts';
+import { historyEntriesForTurns, toolNameOfCall, writePathsOfCall } from '../src/core/transactions/rewind.ts';
 
 /**
  * A fake `agy` that tags answers with step-keyed `messageId`s and forks a
@@ -172,28 +173,61 @@ test('summarizes history entries for the rewind dialog', async () => {
 	assert.equal(describeAppliedChange(summarizeHistoryEntry(entry('update-frontmatter'))), 'Update properties of A.md');
 });
 
-test('finds the changes of reopened turns by time and note', async () => {
-	const { historyEntriesForTurns, writePathsOfCall, toolNameOfCall } = await import('../src/core/transactions/rewind.ts');
-	const e = (id, appliedAt, path, status = 'applied') => ({
-		changeSetId: id,
-		appliedAt,
-		status,
-		operations: [{ type: 'append', path }],
-		snapshot: { files: [] },
-	});
-	const entries = [
-		e('before', 8_900, 'A.md'),
-		e('same-second', 9_500, 'A.md'),
-		e('in-turn', 12_000, 'A.md'),
-		e('other-note', 12_500, 'Z.md'),
-		e('undone', 13_000, 'A.md', 'undone'),
-		e('next-turn', 21_000, 'A.md'),
-		{ ...e('no-snapshot', 14_000, 'A.md'), snapshot: undefined },
-	];
-	const ids = historyEntriesForTurns(entries, [{ startedAt: 10_000, endsBefore: 20_000, paths: ['A.md'] }]).map((x) => x.changeSetId);
-	assert.deepEqual(ids, ['same-second', 'in-turn']);
-	assert.deepEqual(historyEntriesForTurns(entries, [{ startedAt: 10_000, paths: [] }]), []);
+const change = (id, appliedAt, path, extra = {}) => ({
+	changeSetId: id,
+	appliedAt,
+	status: 'applied',
+	operations: [{ type: 'append', path }],
+	snapshot: { changeSetId: id, createdAt: appliedAt, files: [] },
+	...extra,
+});
+const idsOf = (entries, turns) => historyEntriesForTurns(entries, turns).map((entry) => entry.changeSetId);
 
+test('a reopened turn gets back exactly the changes it made', () => {
+	const turn = { sentAt: 10_000, loggedAt: 12_000, endedAt: 20_000, paths: ['A.md'] };
+	const entries = [
+		change('mine', 15_000, 'A.md', { turnStartedAt: 10_000 }),
+		// Approved after the answer ended, and under its full path.
+		change('mine-later', 900_000, 'Projects/B.md', { turnStartedAt: 10_000 }),
+		// Another conversation changed the same note, during the turn and later on.
+		change('parallel', 15_500, 'A.md', { turnStartedAt: 10_400 }),
+		change('later', 500_000, 'A.md', { turnStartedAt: 499_000 }),
+		change('undone', 15_000, 'A.md', { turnStartedAt: 10_000, status: 'undone' }),
+		change('no-snapshot', 15_000, 'A.md', { turnStartedAt: 10_000, snapshot: undefined }),
+	];
+	assert.deepEqual(idsOf(entries, [turn]), ['mine', 'mine-later']);
+});
+
+test('a reopened turn Antidian did not save is matched by its start and its notes', () => {
+	// The turn failed, so only agy knows it. The model wrote "Foo" for Projects/Foo.md.
+	const turn = { loggedAt: 12_000, paths: ['Foo'] };
+	const entries = [
+		change('mine', 800_000, 'Projects/Foo.md', { turnStartedAt: 10_400 }),
+		change('other-note', 13_000, 'Projects/MyFoo.md', { turnStartedAt: 10_400 }),
+		change('other-turn', 800_000, 'Projects/Foo.md', { turnStartedAt: 700_000 }),
+		change('older-version', 800_000, 'Projects/Foo.md'),
+	];
+	assert.deepEqual(idsOf(entries, [turn]), ['mine']);
+});
+
+test('a change recorded by an older version counts only while the turn ran', () => {
+	const entries = [
+		change('before', 8_900, 'A.md'),
+		change('same-second', 9_500, 'A.md'),
+		change('in-turn', 12_000, 'A.md'),
+		change('other-note', 12_500, 'Z.md'),
+		// The last turn of a conversation has no turn after it to end its time.
+		change('days-later', 500_000_000, 'A.md'),
+	];
+	assert.deepEqual(idsOf(entries, [{ sentAt: 9_900, loggedAt: 10_000, endedAt: 20_000, paths: ['A.md'] }]), [
+		'same-second',
+		'in-turn',
+	]);
+	assert.deepEqual(idsOf(entries, [{ loggedAt: 10_000, paths: ['A.md'] }]), []);
+	assert.deepEqual(idsOf(entries, [{ loggedAt: 10_000, endedAt: 20_000, paths: [] }]), []);
+});
+
+test('the notes a write call names are read from its arguments', () => {
 	const call = { ServerName: 'antidian-vault', ToolName: 'move_note', Arguments: { path: 'A.md', newPath: 'B.md' } };
 	assert.equal(toolNameOfCall('call_mcp_tool', call), 'move_note');
 	assert.deepEqual(writePathsOfCall(call), ['A.md', 'B.md']);

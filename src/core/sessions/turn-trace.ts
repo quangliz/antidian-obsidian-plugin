@@ -322,14 +322,15 @@ export function parseSavedTurns(raw: unknown): SavedTurn[] {
 /**
  * The saved timing of the turn agy logged at `loggedAt` (to the second): the
  * one that started closest before it. Antidian starts its clock a moment
- * before agy logs the message.
+ * before agy logs the message, or longer when the user has to answer something
+ * first, but the message is always logged before the turn ends.
  */
 export function findSavedTurn(timings: SavedTurn[], loggedAt: number | undefined): SavedTurn | undefined {
 	if (loggedAt === undefined) return undefined;
 	let best: SavedTurn | undefined;
 	for (const t of timings) {
 		const lead = loggedAt - t.startedAt;
-		if (lead < -1_500 || lead > 15_000) continue;
+		if (lead < -1_500 || (lead > 15_000 && loggedAt > t.endedAt)) continue;
 		if (!best || Math.abs(lead) < Math.abs(loggedAt - best.startedAt)) best = t;
 	}
 	return best;

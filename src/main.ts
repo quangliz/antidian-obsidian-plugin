@@ -1,4 +1,4 @@
-import { Plugin, TFile, WorkspaceLeaf } from 'obsidian';
+import { Notice, Plugin, TFile, WorkspaceLeaf } from 'obsidian';
 import {
 	DEFAULT_SETTINGS,
 	AntidianSettings,
@@ -54,12 +54,17 @@ import { askWebAddress } from './obsidian/views/ask-web-address';
 import { registerUntrustedMarkdown } from './obsidian/views/untrusted-markdown';
 import { ANTIDIAN_ICON, registerAntidianIcon } from './obsidian/icon';
 import { createWorkspaceTrustGuard } from './obsidian/workspace-trust';
+import { CliPathChoice, takeVaultCliPath, withVaultCliPath } from './obsidian/cli-path';
+import { confirmAction } from './obsidian/views/confirm-action';
 import { createAntidianApi, type AntidianApi } from './obsidian/api';
 import { renderPromptButton } from './obsidian/prompt-button';
 import { ObsidianNoteTemplateService } from './obsidian/adapters/note-templates';
 
 export default class AntidianPlugin extends Plugin {
 	settings!: AntidianSettings;
+	/** This device's own choice of CLI, and the one the vault's `data.json` names, if any. */
+	private cliPathChoice!: CliPathChoice;
+	private vaultCliPath = '';
 	workspaceAdapter!: ObsidianWorkspaceAdapter;
 	/** The files `.antidianignore` keeps from the agent. */
 	ignoreFile!: ObsidianIgnoreFile;
@@ -198,7 +203,10 @@ export default class AntidianPlugin extends Plugin {
 			void this.activateView();
 		});
 		// Restored tabs come in unloaded, also after the first one opened.
-		this.app.workspace.onLayoutReady(() => this.loadRestoredTabs());
+		this.app.workspace.onLayoutReady(() => {
+			this.loadRestoredTabs();
+			void this.confirmVaultCliPath();
+		});
 		this.registerEvent(this.app.workspace.on('layout-change', () => this.loadRestoredTabs()));
 		this.registerEvent(
 			this.app.workspace.on('active-leaf-change', (leaf) => {
@@ -282,7 +290,7 @@ export default class AntidianPlugin extends Plugin {
 				initialCache: this.settings.cachedMetadata,
 				onCacheUpdate: (cache) => {
 					this.settings.cachedMetadata = cache;
-					void this.saveData(this.settings);
+					void this.writeSettings();
 				},
 			},
 		});
@@ -445,9 +453,43 @@ export default class AntidianPlugin extends Plugin {
 	async loadSettings(): Promise<void> {
 		const stored = (await this.loadData()) as Partial<AntidianSettings> | null;
 		const legacy = stored ? null : await loadLegacySettings(this.app);
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, stored ?? legacy);
-		if (legacy) await this.saveData(this.settings);
+		const { settings, vaultCliPath } = takeVaultCliPath<Partial<AntidianSettings>>(stored ?? legacy);
+		this.vaultCliPath = vaultCliPath;
+		this.cliPathChoice = new CliPathChoice(this.vaultBasePath() ?? '', window.localStorage);
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, settings, { cliPath: this.cliPathChoice.load() ?? '' });
+		if (legacy) await this.writeSettings();
 		this.applyRuntimeSettings();
+	}
+
+	/** Writes the settings to the vault, all but this device's CLI path. */
+	private async writeSettings(): Promise<void> {
+		await this.saveData(withVaultCliPath(this.settings, this.vaultCliPath));
+	}
+
+	/** Uses `cliPath` on this device ('' for Antidian's own copy). */
+	async setCliPath(cliPath: string): Promise<void> {
+		this.cliPathChoice.save(cliPath);
+		this.settings.cliPath = cliPath;
+		await this.saveSettings();
+	}
+
+	/** Asks, once per device, before running the CLI that the vault's settings name. */
+	private async confirmVaultCliPath(): Promise<void> {
+		const { vaultCliPath } = this;
+		if (!vaultCliPath || this.cliPathChoice.load() !== null) return;
+		const confirmed = await confirmAction(this.app, {
+			title: 'Run the program this vault names?',
+			message:
+				'The settings in this vault name the program below as the Antigravity CLI. It would run with full access to your computer whenever you use Antidian. Use it only if you set it yourself.',
+			details: [vaultCliPath],
+			cta: 'Use this program',
+			tone: 'warning',
+		});
+		// Chosen in the settings meanwhile.
+		if (this.cliPathChoice.load() !== null) return;
+		await this.setCliPath(confirmed ? vaultCliPath : '');
+		if (confirmed) for (const view of this.listViews()) view.reconnect();
+		else new Notice('Antidian uses its own copy of the Antigravity CLI. You can choose another in Settings → Antidian.');
 	}
 
 	/**
@@ -471,13 +513,13 @@ export default class AntidianPlugin extends Plugin {
 		}
 		if (legacy) {
 			for (const key of CONVERSATION_INDEX_KEYS) delete raw[key];
-			await this.saveData(this.settings);
+			await this.writeSettings();
 		}
 	}
 
 	async saveSettings(): Promise<void> {
 		this.inlineEditController?.refreshPermissionMode();
-		await this.saveData(this.settings);
+		await this.writeSettings();
 		this.applyRuntimeSettings();
 	}
 

@@ -6,23 +6,57 @@
 
 import type { ChangeHistoryEntry } from './history';
 
-/** A reopened turn: when it started and the notes its write calls named. */
+/** A turn of a reopened conversation. */
 export interface ReplayedTurnWrites {
-	/** When the user sent it (ms; agy logs it to the second). */
-	startedAt: number;
-	/** When the next turn started, if there is one (ms). */
-	endsBefore?: number;
-	/** Paths the turn's write tool calls named (including a move's new path). */
+	/** When the user sent it, as Antidian saved it (ms); unset when it saved nothing for the turn. */
+	sentAt?: number;
+	/** When agy logged the message (ms, but to the second, and up to some seconds after it was sent). */
+	loggedAt: number;
+	/** When the turn's answer ended (ms). */
+	endedAt?: number;
+	/** Paths the turn's write tool calls named (including a move's new path), as the model spelled them. */
 	paths: string[];
 }
 
-/** agy logs a turn's start to the second; a change can come in the same second. */
-const START_SLACK_MS = 1000;
+/** agy logs times to the second. */
+const CLOCK_SLACK_MS = 1000;
+/** Longest wait between sending a message and agy logging it, as when it has to start first. */
+const MAX_LOG_DELAY_MS = 15_000;
+
+/** Whether a path the model wrote ("Foo", "foo.md") can mean the file at `path`. */
+function canName(written: string, path: string): boolean {
+	const plain = (p: string): string => p.trim().replace(/^\/+/, '').replace(/\.md$/i, '').toLowerCase();
+	const name = plain(written);
+	return name !== '' && (plain(path) === name || plain(path).endsWith(`/${name}`));
+}
 
 /**
- * History entries still applied (and undoable) that the given turns made: in
- * a turn's time span and on a note it wrote to. Oldest first.
+ * Whether the turn made this change. Undoing another turn's change would throw
+ * away work the user kept, so a change that cannot be told apart is left out
+ * (the user can still undo it from the change history).
  */
+function isChangeOfTurn(entry: ChangeHistoryEntry, turn: ReplayedTurnWrites): boolean {
+	if (entry.turnStartedAt !== undefined && turn.sentAt !== undefined) {
+		return entry.turnStartedAt === turn.sentAt;
+	}
+	const namesNote = entry.operations.some((op) =>
+		turn.paths.some((p) => canName(p, op.path) || (op.newPath !== undefined && canName(p, op.newPath))),
+	);
+	if (!namesNote) return false;
+	if (entry.turnStartedAt !== undefined) {
+		const delay = turn.loggedAt - entry.turnStartedAt;
+		return delay >= -CLOCK_SLACK_MS && delay <= MAX_LOG_DELAY_MS;
+	}
+	// Recorded by a version that did not keep the turn: only while the turn ran,
+	// since any conversation can have changed the note after that.
+	return (
+		turn.endedAt !== undefined &&
+		entry.appliedAt >= turn.loggedAt - CLOCK_SLACK_MS &&
+		entry.appliedAt <= turn.endedAt + CLOCK_SLACK_MS
+	);
+}
+
+/** History entries still applied (and undoable) that the given turns made. Oldest first. */
 export function historyEntriesForTurns(
 	entries: readonly ChangeHistoryEntry[],
 	turns: readonly ReplayedTurnWrites[],
@@ -32,15 +66,7 @@ export function historyEntriesForTurns(
 			(entry) =>
 				entry.status === 'applied' &&
 				entry.snapshot !== undefined &&
-				turns.some(
-					(turn) =>
-						turn.paths.length > 0 &&
-						entry.appliedAt >= turn.startedAt - START_SLACK_MS &&
-						(turn.endsBefore === undefined || entry.appliedAt < turn.endsBefore) &&
-						entry.operations.some(
-							(op) => turn.paths.includes(op.path) || (op.newPath !== undefined && turn.paths.includes(op.newPath)),
-						),
-				),
+				turns.some((turn) => isChangeOfTurn(entry, turn)),
 		)
 		.sort((a, b) => a.appliedAt - b.appliedAt);
 }

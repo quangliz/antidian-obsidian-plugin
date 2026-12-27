@@ -1,11 +1,11 @@
 /**
  * Executable workspace customizations: `agy` loads lifecycle hooks and agent
  * plugins from `.agents/` (and its spelling variants) in its working
- * directory, which for Antidian is the vault. Hooks run shell commands and
- * plugins can start MCP servers as local processes, with no prompt from
- * `agy` and outside Antidian's tool permissions. A vault someone else made or
- * synced could carry them, so Antidian lists them and asks before a session
- * starts.
+ * directory, which for Antidian is the vault, and in the Git repository that
+ * directory is in. Hooks run shell commands and plugins can start MCP servers
+ * as local processes, with no prompt from `agy` and outside Antidian's tool
+ * permissions. A vault someone else made or synced could carry them, so
+ * Antidian lists them and asks before a session starts.
  */
 
 import { hashContent } from './transactions/history';
@@ -43,10 +43,13 @@ export function isExecutableCustomizationPath(path: string): boolean {
 	return second === 'plugins';
 }
 
-/** Read-only access to vault-relative paths, implemented by the Obsidian adapter. */
+/**
+ * Read-only access to one folder `agy` loads customizations from. Paths are
+ * relative to it, and names must be the exact ones on disk.
+ */
 export interface CustomizationReader {
 	exists(path: string): Promise<boolean>;
-	/** Vault-relative paths of the folders directly inside `path`. */
+	/** Paths of the folders directly inside `path`. */
 	listFolders(path: string): Promise<string[]>;
 	read(path: string): Promise<string>;
 }
@@ -59,7 +62,7 @@ export interface CustomizationFile {
 /** Plugin folders inspected at the same time, so a huge folder does not stall a session start. */
 const PLUGIN_FOLDER_BATCH = 50;
 
-/** Finds the hook, plugin, and MCP files `agy` would load from the vault, sorted by path. */
+/** Finds the hook, plugin, and MCP files `agy` would load from one folder, sorted by path. */
 export async function findExecutableCustomizations(
 	reader: CustomizationReader,
 ): Promise<CustomizationFile[]> {
@@ -89,15 +92,14 @@ export async function findExecutableCustomizations(
 			// As with an unreadable file: agy may load what we cannot list.
 			found.push({ path: pluginsDir, content: '' });
 		}
+		const inspectPlugin = async (plugin: string): Promise<void> => {
+			// Listed but not there: its name did not survive being read, and agy may read it right.
+			if (!(await reader.exists(plugin))) found.push({ path: plugin, content: '' });
+			await Promise.all(PLUGIN_EXECUTABLE_FILES.map((name) => readIfPresent(`${plugin}/${name}`)));
+		};
 		// Every folder: one left out could run commands the user was never asked about.
 		for (let i = 0; i < plugins.length; i += PLUGIN_FOLDER_BATCH) {
-			await Promise.all(
-				plugins
-					.slice(i, i + PLUGIN_FOLDER_BATCH)
-					.flatMap((plugin) =>
-						PLUGIN_EXECUTABLE_FILES.map((name) => readIfPresent(`${plugin}/${name}`)),
-					),
-			);
+			await Promise.all(plugins.slice(i, i + PLUGIN_FOLDER_BATCH).map(inspectPlugin));
 		}
 	}
 	return found.sort((a, b) => a.path.localeCompare(b.path));
@@ -115,10 +117,10 @@ export function fingerprintCustomizations(files: readonly CustomizationFile[]): 
 
 /** What the trust dialog says each file does. */
 export function describeCustomizationFile(path: string): string {
-	const name = path.slice(path.lastIndexOf('/') + 1);
+	const name = path.split(/[\\/]/).pop() ?? path;
 	if (name === 'hooks.json') return `${path}: runs shell commands during conversations`;
 	if (name === 'plugins.json') return `${path}: loads agent plugins from other folders`;
-	if (name === 'plugins') return `${path}: could not be read, and can hold agent plugins that run commands`;
+	if (!name.endsWith('.json')) return `${path}: could not be read, and can hold agent plugins that run commands`;
 	return `${path}: can start local programs as tool servers`;
 }
 
