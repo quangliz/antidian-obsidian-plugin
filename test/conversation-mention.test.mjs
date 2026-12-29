@@ -36,6 +36,20 @@ test('a mentioned conversation goes to the model as a reference, not its content
 	assert.equal(next.context, undefined);
 });
 
+test('a mentioned note goes to the model with its path', async () => {
+	const compiler = new ContextCompiler();
+	const { context, contextRefs } = await compiler.compile('merge @Foo into @Foo', {
+		mentionedNotes: [
+			{ name: 'Foo', path: 'Work/Foo.md' },
+			{ name: 'Foo', path: 'Home/Foo.md' },
+		],
+	});
+	assert.match(context, /\[Notes the user mentioned/);
+	assert.match(context, /- @Foo \(path: Work\/Foo\.md\)\n- @Foo \(path: Home\/Foo\.md\)/);
+	assert.deepEqual(contextRefs.map((ref) => ref.path), ['Work/Foo.md', 'Home/Foo.md']);
+	assert.equal((await compiler.compile('thanks', {})).context, undefined);
+});
+
 test('a reopened conversation finds what it mentioned in its context', () => {
 	const block = formatMentionedConversations([
 		{ id: 'id-1', title: 'Notes (draft) v2' },

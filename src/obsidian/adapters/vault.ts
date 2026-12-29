@@ -37,6 +37,7 @@ import type {
 	RollbackResult,
 } from '../../core/types/changes';
 import { MAX_BINARY_READ_BYTES, binaryMimeForPath, hasKnownExtension } from '../../core/files';
+import { findHeadingSpan } from '../../core/transactions/markdown';
 import { applyOperationToContent } from '../../core/transactions/overlay';
 import { rankSearchResults } from '../../core/search';
 import {
@@ -148,13 +149,7 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 		const file = this.resolveFile(path);
 		if (!file) return false;
 
-		const cache = this.metadataAdapter.getFileCache(file);
-		if (!cache?.headings || cache.headings.length === 0) return false;
-
-		const cleanTarget = heading.trim().toLowerCase().replace(/^#+\s*/, '');
-		return cache.headings.some(
-			(h) => h.heading.trim().toLowerCase() === cleanTarget,
-		);
+		return findHeadingSpan(await this.app.vault.cachedRead(file), heading) !== null;
 	}
 
 	async searchNotes(params: SearchNotesParams): Promise<SearchResult[]> {
@@ -375,38 +370,16 @@ export class ObsidianVaultAdapter implements VaultService, MutationService {
 			};
 		}
 
-		const targetHeading = params.heading
-			.trim()
-			.toLowerCase()
-			.replace(/^#+\s*/, '');
-		const cache = this.metadataAdapter.getFileCache(file);
-
-		if (cache?.headings && cache.headings.length > 0) {
-			const targetItem = cache.headings.find(
-				(h) => h.heading.trim().toLowerCase() === targetHeading,
-			);
-
-			if (targetItem) {
-				const startOffset = targetItem.position.start.offset;
-				const currentLevel = targetItem.level;
-				let endOffset = content.length;
-
-				const targetIdx = cache.headings.indexOf(targetItem);
-				for (let j = targetIdx + 1; j < cache.headings.length; j++) {
-					const nextItem = cache.headings[j];
-					if (nextItem && nextItem.level <= currentLevel) {
-						endOffset = nextItem.position.start.offset;
-						break;
-					}
-				}
-
-				return {
-					path: file.path,
-					heading: targetItem.heading,
-					content: content.slice(startOffset, endOffset).trim(),
-					mtime,
-				};
-			}
+		// Cut the section exactly as an edit of it will, so the edit never reaches
+		// text that was not read.
+		const span = findHeadingSpan(content, params.heading);
+		if (span) {
+			return {
+				path: file.path,
+				heading: span.heading,
+				content: content.slice(span.startOffset, span.endOffset).trim(),
+				mtime,
+			};
 		}
 
 		// Not the section asked for: say so, so the whole note is not taken for it.

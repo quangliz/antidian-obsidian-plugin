@@ -27,6 +27,8 @@ export interface ActiveContext {
 	excalidrawSelection?: ExcalidrawSelectionContext;
 	/** The open file when `.antidianignore` hides it: shown in the composer, never sent. */
 	ignoredFile?: string;
+	/** Notes the user mentioned with `@` in this message: the message has the name, this the path. */
+	mentionedNotes?: Array<{ name: string; path: string }>;
 	/** Earlier conversations the user mentioned with `@` in this message. */
 	mentionedConversations?: Array<{ id: string; title: string }>;
 }

@@ -19,6 +19,8 @@ import type { ChangeSetValidator } from './validator';
 
 export interface ApplyOptions {
 	diffSummary?: DiffSummary;
+	/** When the message whose turn makes this change was sent (see `ChangeHistoryEntry`). */
+	turnStartedAt?: number;
 }
 
 const MAX_DIFF_SUMMARY_MATRIX = 4_000_000;
@@ -326,7 +328,7 @@ export class ChangeSetApplicator {
 			options?.diffSummary ??
 			(afterStates ? computeSnapshotDiffSummary(snapshot, afterStates) : undefined);
 
-		this.history.record(changeSet, snapshot, applied.appliedAt, diffSummary);
+		this.history.record(changeSet, snapshot, applied.appliedAt, diffSummary, options?.turnStartedAt);
 		return applied;
 	}
 

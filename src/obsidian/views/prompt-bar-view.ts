@@ -48,6 +48,7 @@ import {
 	PromptChipKind,
 	chipAtCaret,
 	formatQuoteChipLabel,
+	moveChips,
 	parseAutocompleteToken,
 	rebaseChips,
 	segmentPrompt,
@@ -110,7 +111,7 @@ interface AutocompleteItem {
 	desc: string;
 	icon?: string;
 	type: 'source' | 'file' | 'command' | 'conversation';
-	/** A conversation's ID. */
+	/** A note's path or a conversation's ID. */
 	ref?: string;
 	action?: () => void;
 	/** Fuzzy match against `name`, used to highlight matched characters. */
@@ -379,11 +380,14 @@ export class PromptBarView {
 		return this.inputEl?.value ?? '';
 	}
 
-	public setText(value: string): void {
+	/** `chips` are ranges of `value` that name a note, source, command, or conversation. */
+	public setText(value: string, chips: readonly PromptChip[] = []): void {
 		if (this.inputEl) {
 			this.inputEl.value = value;
 			this.chips = [];
 			this.syncChips();
+			this.chips = [...chips];
+			this.renderHighlight();
 			this.adjustTextareaHeight();
 			this.updateSendButtonState();
 		}
@@ -401,12 +405,13 @@ export class PromptBarView {
 	public restoreDraft(item: QueuedTurnPayload): void {
 		if (!this.inputEl) return;
 		const existing = this.inputEl.value;
-		this.inputEl.value =
-			existing.trim() && item.rawDraft.trim()
-				? `${item.rawDraft}\n\n${existing}`
-				: item.rawDraft || existing;
+		const above = existing.trim() && item.rawDraft.trim() ? `${item.rawDraft}\n\n` : '';
+		const own = this.chips.map((chip) => ({ ...chip, start: chip.start + above.length, end: chip.end + above.length }));
+		this.inputEl.value = existing.trim() ? `${above}${existing}` : item.rawDraft || existing;
 		this.chips = [];
 		this.syncChips();
+		this.chips = [...moveChips(item.chips, item.text, item.rawDraft), ...own];
+		this.renderHighlight();
 		this.promptHistory.reset();
 		this.stagedMedia.push(...item.media);
 		this.stagedSelections.push(...item.selections);
@@ -1575,7 +1580,7 @@ export class PromptBarView {
 			if (file.extension === 'md') {
 				const current = this.inputEl.value;
 				const needsSpace = current.length > 0 && !/\s$/.test(current);
-				this.insertChip(`${current}${needsSpace ? ' ' : ''}`, `@${file.basename}`, 'file');
+				this.insertChip(`${current}${needsSpace ? ' ' : ''}`, `@${file.basename}`, 'file', file.path);
 				this.adjustTextareaHeight();
 				this.updateSendButtonState();
 				continue;
@@ -2097,6 +2102,7 @@ export class PromptBarView {
 				desc: 'Active note in editor',
 				icon: 'file-text',
 				type: 'file',
+				ref: ctx.activeFile,
 			});
 		}
 
@@ -2114,6 +2120,7 @@ export class PromptBarView {
 				desc: file.parent ? file.parent.path : 'Vault root',
 				icon: 'file',
 				type: 'file',
+				ref: file.path,
 				match: match ?? undefined,
 			});
 			if (!fuzzy && items.length + matches.length >= MAX_AT_ITEMS) break;
@@ -2295,7 +2302,7 @@ export class PromptBarView {
 		if (kind === 'at' && item.type === 'conversation') {
 			this.insertChip(prefix, `@${item.name}`, 'conversation', item.ref);
 		} else if (kind === 'at') {
-			this.insertChip(prefix, `@${item.name}`, item.type === 'source' ? 'source' : 'file');
+			this.insertChip(prefix, `@${item.name}`, item.type === 'source' ? 'source' : 'file', item.ref);
 		} else {
 			this.insertChip(prefix, item.name, 'command');
 		}

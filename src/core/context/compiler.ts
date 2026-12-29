@@ -102,6 +102,12 @@ export function formatMentionedConversations(mentions: Array<{ id: string; title
 	return `[Conversations the user mentioned (earlier Antidian conversations in this vault; their content is not included). When the request needs what was said there, read one with read_conversation:\n${lines.join('\n')}\n]`;
 }
 
+/** The context block saying which file each `@` note of the message is: notes can share a name. */
+export function formatMentionedNotes(mentions: ReadonlyArray<{ name: string; path: string }>): string {
+	const lines = [...new Set(mentions.map((m) => `- @${m.name} (path: ${m.path})`))];
+	return `[Notes the user mentioned (their content is not included). Use these paths for them, since other notes can have the same name:\n${lines.join('\n')}\n]`;
+}
+
 /**
  * Conversations a context block (see `formatMentionedConversations`) named,
  * for a reopened conversation: what it mentioned stays readable.
@@ -188,6 +194,15 @@ export class ContextCompiler {
 		const mentioned = uniqueMentions(context?.mentionedConversations);
 		if (mentioned.length > 0) {
 			blocks.push(formatMentionedConversations(mentioned));
+		}
+
+		// 1c. Notes the user mentioned: which file each name stands for.
+		const mentionedNotes = context?.mentionedNotes ?? [];
+		if (mentionedNotes.length > 0) {
+			blocks.push(formatMentionedNotes(mentionedNotes));
+			for (const path of new Set(mentionedNotes.map((note) => note.path))) {
+				contextRefs.push({ path, reason: 'Mentioned note' });
+			}
 		}
 
 		// 2. Mode notice for Plan (read-only) mode

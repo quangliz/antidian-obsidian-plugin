@@ -16,6 +16,7 @@ import {
 } from '../../core/transactions/pending-review';
 import { bindNoteLink, linkifyCodeWikilinks } from './note-link';
 import { renderUntrustedMarkdown } from './untrusted-markdown';
+import { onNextFrame } from './next-frame';
 import { buildToolDetail } from './tool-detail';
 import { renderFileDiff } from './diff-lines';
 import { confirmAction } from './confirm-action';
@@ -163,7 +164,7 @@ export class ThinkingStateView {
 	private endTime = 0;
 	private activeStatus = 'Thinking';
 	private thoughtPhases: ThoughtPhase[] = [];
-	private thoughtAnimationFrame: number | null = null;
+	private cancelThoughtFrame: (() => void) | null = null;
 	private thoughtWaiters: (() => void)[] = [];
 	/** Context the turn used without a tool call (active note, selection). */
 	private ambient: { path: string; selection?: string } | null = null;
@@ -446,8 +447,9 @@ export class ThinkingStateView {
 	}
 
 	private startThoughtStream(): void {
-		if (this.thoughtAnimationFrame !== null) return;
-		const advance = () => {
+		if (this.cancelThoughtFrame) return;
+		const advance = (drawing: boolean) => {
+			if (!drawing) this.showReceivedThoughts();
 			const phase = this.thoughtPhases.find(
 				(item) => item.displayedText.length < item.receivedText.length,
 			);
@@ -468,13 +470,23 @@ export class ThinkingStateView {
 			}
 
 			if (this.isThoughtStreaming()) {
-				this.thoughtAnimationFrame = window.requestAnimationFrame(advance);
+				this.cancelThoughtFrame = onNextFrame(this.containerEl.win, advance);
 			} else {
-				this.thoughtAnimationFrame = null;
+				this.cancelThoughtFrame = null;
 				for (const resolve of this.thoughtWaiters.splice(0)) resolve();
 			}
 		};
-		this.thoughtAnimationFrame = window.requestAnimationFrame(advance);
+		this.cancelThoughtFrame = onNextFrame(this.containerEl.win, advance);
+	}
+
+	/** Out of sight there is no typing to watch, so everything received is shown at once. */
+	private showReceivedThoughts(): void {
+		for (const phase of this.thoughtPhases) {
+			if (phase.displayedText.length >= phase.receivedText.length) continue;
+			phase.displayedText = phase.receivedText;
+			this.updatePhaseText(phase);
+			this.finalizePhaseIfDone(phase);
+		}
 	}
 
 	/** Streaming frames only touch the phase's own text, never the whole trace. */
@@ -537,10 +549,8 @@ export class ThinkingStateView {
 	}): void {
 		const cancelled = options?.cancelled === true;
 		const replayed = options?.replayed === true;
-		if (this.thoughtAnimationFrame !== null) {
-			window.cancelAnimationFrame(this.thoughtAnimationFrame);
-			this.thoughtAnimationFrame = null;
-		}
+		this.cancelThoughtFrame?.();
+		this.cancelThoughtFrame = null;
 		for (const phase of this.thoughtPhases) {
 			if (!cancelled && phase.displayedText.length < phase.receivedText.length) {
 				phase.displayedText = phase.receivedText;
@@ -1250,9 +1260,10 @@ export class ThinkingStateView {
 			});
 
 			// Secondary details: target note (as a link) or search query.
+			const changedPath = step.fileDiff && !step.fileDiff.newPath ? step.fileDiff.path : undefined;
 			const targetPath =
 				typeof step.args?.path === 'string'
-					? step.args.path
+					? (changedPath ?? step.args.path)
 					: isRecord(step.output) && typeof step.output.path === 'string'
 						? step.output.path
 						: undefined;
@@ -1694,14 +1705,17 @@ export class ThinkingStateView {
 
 		if (approval.state === 'pending') {
 			bar.addClass('is-pending');
+			// The full path: notes can share a name, and the model may have written only that.
+			const diff = step.fileDiff;
+			const target = diff ? (diff.newPath ? `${diff.path} → ${diff.newPath}` : diff.path) : undefined;
 			if (approval.riskSummary) {
 				bar.addClass('is-risky');
 				const label = bar.createSpan({ cls: 'antidian-approval-label' });
 				const icon = label.createSpan({ cls: 'antidian-approval-risk-icon' });
 				setIcon(icon, 'shield-alert');
-				label.createSpan({ text: `Auto mode asks first: this ${approval.riskSummary}.` });
+				label.createSpan({ text: `Auto mode asks first: this ${approval.riskSummary}.${target ? ` (${target})` : ''}` });
 			} else {
-				bar.createSpan({ cls: 'antidian-approval-label', text: 'Apply this change?' });
+				bar.createSpan({ cls: 'antidian-approval-label', text: target ? `Apply this change to ${target}?` : 'Apply this change?' });
 			}
 			const actions = bar.createDiv({ cls: 'antidian-approval-actions' });
 			createButton(actions, { text: 'Reject', onClick: () => approval.resolve?.('reject') });

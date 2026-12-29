@@ -54,6 +54,7 @@ import {
 } from '../../core/models/antigravity-acp';
 import { ModelMenuController } from './model-menu-view';
 import { SessionMenuController } from './session-menu-view';
+import { onNextFrame } from './next-frame';
 import { StreamRenderLoop } from './stream-render-loop';
 import { TypewriterPacer, findStableMarkdownBoundary, hideOpenChartBlock } from './stream-pacing';
 import { ScrollAnchor, type ScrollMetrics } from './scroll-anchor';
@@ -66,7 +67,7 @@ import {
 	slashCommandPrompt,
 	type SentSelection,
 } from './user-message-format';
-import { segmentPrompt, type PromptChip } from './prompt-chips';
+import { mentionsOf, segmentPrompt, type PromptChip } from './prompt-chips';
 import logoUrl from '../../../assets/logo-hero.png';
 import { formatForkedTitle, UNTITLED_SESSION } from './session-format';
 import { attachmentLabel } from './attachments';
@@ -133,15 +134,17 @@ interface RenderedTurn {
 	userGroupEl: HTMLElement;
 	agentEl?: HTMLElement;
 	userText: string;
+	/** Ranges of `userText` that name a note, source, command, or conversation (not known once reopened). */
+	chips?: PromptChip[];
 	agentText?: string;
 	historyStartIndex: number;
 	thinkingState?: ThinkingStateView;
 	/** agy's id of the turn's last message: the CLI can fork right after this turn. */
 	messageId?: string;
-	/** When the message was sent (ms), to match a reopened turn's changes in the history. */
+	/** When the message was sent (ms); for a reopened turn, when agy logged it. */
 	startedAt?: number;
-	/** A reopened turn: the notes its write calls named (its rows hold no change IDs). */
-	replayedWrites?: string[];
+	/** A reopened turn's times and writes, to find its changes in the history (its rows hold no change IDs). */
+	replayed?: { sentAt?: number; endedAt?: number; paths: string[] };
 }
 
 /** A fork waiting to be recorded in `sessionForks` once its session has an ID. */
@@ -575,6 +578,11 @@ export class AntidianView extends ItemView implements HoverParent {
 		if (this.connectRequested) return;
 		this.connectRequested = true;
 		void this.connect();
+	}
+
+	/** Checks the backend again, for a tab that already did: another CLI was chosen. */
+	public reconnect(): void {
+		if (this.connectRequested) void this.connect();
 	}
 
 	/** Fits the conversation column to this tab's width and the user's choice. */
@@ -1257,10 +1265,6 @@ export class AntidianView extends ItemView implements HoverParent {
 					lastTurn.agentText = message.text;
 				}
 				if (lastTurn && message.messageId) lastTurn.messageId = message.messageId;
-				if (lastTurn) {
-					const writes = this.writePathsOfReplayedEvents(message.events ?? []);
-					if (writes.length > 0) lastTurn.replayedWrites = [...(lastTurn.replayedWrites ?? []), ...writes];
-				}
 				if (message.events && message.events.length > 0) {
 					const trace = this.renderReplayedTrace(agentMsg, message.events, message.durationMs);
 					if (lastTurn && !lastTurn.thinkingState) lastTurn.thinkingState = trace;
@@ -1273,6 +1277,20 @@ export class AntidianView extends ItemView implements HoverParent {
 				// agy logged the user's message at this time; Antidian saved the turn just before.
 				const loggedAt = timeline?.startedAt ?? (message.timestamp ? Date.parse(message.timestamp) : undefined);
 				const saved = findSavedTurn(this.replaySavedTurns, Number.isFinite(loggedAt) ? loggedAt : undefined);
+				if (lastTurn) {
+					// A saved turn stands for one turn only: a neighbor without one must not borrow it.
+					const isTaken = this.renderedTurns.some((t) => t !== lastTurn && t.replayed?.sentAt === saved?.startedAt);
+					const own = isTaken ? undefined : saved;
+					const loggedEnd =
+						lastTurn.startedAt !== undefined && message.durationMs !== undefined
+							? lastTurn.startedAt + message.durationMs
+							: undefined;
+					lastTurn.replayed = {
+						sentAt: own?.startedAt ?? lastTurn.replayed?.sentAt,
+						endedAt: own?.endedAt ?? loggedEnd ?? lastTurn.replayed?.endedAt,
+						paths: [...(lastTurn.replayed?.paths ?? []), ...this.writePathsOfReplayedEvents(message.events ?? [])],
+					};
+				}
 				const isLastAnswer = !messages.slice(i + 1).some((m) => m.role === 'agent');
 				const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
 				await renderUntrustedMarkdown(this.app, message.text, answerEl, '', this.messagesComponent());
@@ -1947,6 +1965,7 @@ export class AntidianView extends ItemView implements HoverParent {
 				cls: 'antidian-message-user-group',
 			}),
 			userText: text,
+			chips,
 			historyStartIndex: this.history.length,
 			startedAt: Date.parse(sentAtIso),
 		};
@@ -1992,7 +2011,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		const answerEl = agentMsg.createDiv({ cls: 'antidian-answer-body' });
 		let receivedMarkdown = '';
 		let streamedMarkdown = '';
-		let streamAnimationFrame: number | null = null;
+		let cancelStreamFrame: (() => void) | null = null;
 		let streamSourceEnded = false;
 		let resolveStreamComplete: (() => void) | null = null;
 		let answerWaitingForThought = false;
@@ -2048,7 +2067,7 @@ export class AntidianView extends ItemView implements HoverParent {
 		const streamRenderLoop = new StreamRenderLoop<{ stable?: StreamPiece & { end: number }; tail: StreamPiece }>({
 			getText: () => hideOpenChartBlock(streamedMarkdown),
 			// About 30 renders a second is smooth for text and leaves the frames between free.
-			schedule: (fn) => window.setTimeout(() => window.requestAnimationFrame(() => fn()), STREAM_RENDER_INTERVAL_MS),
+			schedule: (fn) => answerEl.win.setTimeout(() => onNextFrame(answerEl.win, () => fn()), STREAM_RENDER_INTERVAL_MS),
 			render: async (markdown) => {
 				const start = stableEnd;
 				const end = start + findStableMarkdownBoundary(markdown.slice(start));
@@ -2085,25 +2104,32 @@ export class AntidianView extends ItemView implements HoverParent {
 		});
 		const renderStreamedMarkdown = () => streamRenderLoop.request();
 		const startTextStream = () => {
-			if (streamAnimationFrame !== null) return;
-			const advance = () => {
-				streamedMarkdown = receivedMarkdown.slice(
-					0,
-					pacer.next(streamedMarkdown.length, receivedMarkdown.length, streamSourceEnded),
-				);
+			if (cancelStreamFrame) return;
+			const advance = (drawing: boolean) => {
+				// Out of sight there is no typing to watch, so all of it is shown at once.
+				streamedMarkdown = drawing
+					? receivedMarkdown.slice(
+							0,
+							pacer.next(streamedMarkdown.length, receivedMarkdown.length, streamSourceEnded),
+						)
+					: receivedMarkdown;
 				renderStreamedMarkdown();
 
 				if (streamedMarkdown.length < receivedMarkdown.length) {
-					streamAnimationFrame = window.requestAnimationFrame(advance);
+					cancelStreamFrame = onNextFrame(answerEl.win, advance);
 				} else {
-					streamAnimationFrame = null;
+					cancelStreamFrame = null;
 					if (streamSourceEnded) {
 						resolveStreamComplete?.();
 						resolveStreamComplete = null;
 					}
 				}
 			};
-			streamAnimationFrame = window.requestAnimationFrame(advance);
+			cancelStreamFrame = onNextFrame(answerEl.win, advance);
+		};
+		const stopTextStream = () => {
+			cancelStreamFrame?.();
+			cancelStreamFrame = null;
 		};
 		const waitForTextStream = (): Promise<void> => {
 			if (streamedMarkdown.length >= receivedMarkdown.length) {
@@ -2119,8 +2145,15 @@ export class AntidianView extends ItemView implements HoverParent {
 			await this.plugin.ignoreFile.refresh();
 			if (myToken !== this.turnToken) return;
 			const activeCtx = this.buildTurnActiveContext(queuedSelections);
-			const mentioned = conversationMentionsOf(text, chips);
-			if (mentioned.length > 0) activeCtx.mentionedConversations = mentioned;
+			const conversations = mentionsOf(text, chips, 'conversation');
+			if (conversations.length > 0) {
+				activeCtx.mentionedConversations = conversations.map(({ label, ref }) => ({ id: ref, title: label }));
+			}
+			// A note may have been renamed or hidden since it was picked.
+			const notes = mentionsOf(text, chips, 'file').filter(
+				({ ref }) => this.app.vault.getAbstractFileByPath(ref) !== null && !this.plugin.ignoreFile.ignores(ref),
+			);
+			if (notes.length > 0) activeCtx.mentionedNotes = notes.map(({ label, ref }) => ({ name: label, path: ref }));
 			renderSourcePath = activeCtx.activeFile ?? '';
 			const historyAtStart = this.history;
 			const result = await this.agent.run(
@@ -2132,10 +2165,7 @@ export class AntidianView extends ItemView implements HoverParent {
 					// These two only feed the trace.
 					if (step.type === 'context_sent' || step.type === 'tool_result_sent') return;
 					if (step.type === 'answer_start') {
-						if (streamAnimationFrame !== null) {
-							window.cancelAnimationFrame(streamAnimationFrame);
-							streamAnimationFrame = null;
-						}
+						stopTextStream();
 						receivedMarkdown = '';
 						streamedMarkdown = '';
 						streamSourceEnded = false;
@@ -2168,10 +2198,12 @@ export class AntidianView extends ItemView implements HoverParent {
 				mediaToSend.length > 0 ? mediaToSend : undefined,
 				async () => {
 					await thinkingState.waitForThoughtStream();
+					// The first frame draws the text, the second starts once it is on screen.
 					await new Promise<void>((resolve) =>
-						window.requestAnimationFrame(() =>
-							window.requestAnimationFrame(() => resolve()),
-						),
+						onNextFrame(answerEl.win, (drawing) => {
+							if (drawing) onNextFrame(answerEl.win, () => resolve());
+							else resolve();
+						}),
 					);
 				},
 				turnMode,
@@ -2224,14 +2256,13 @@ export class AntidianView extends ItemView implements HoverParent {
 					get confirmRiskyInAuto() {
 						return plugin.settings.confirmRiskyInAuto !== false;
 					},
+					// The same time the turn is saved under, so the two match exactly later.
+					startedAt: sentRecorder.snapshot().startedAt,
 				},
 			);
 
 			if (myToken !== this.turnToken) {
-				if (streamAnimationFrame !== null) {
-					window.cancelAnimationFrame(streamAnimationFrame);
-					streamAnimationFrame = null;
-				}
+				stopTextStream();
 				return;
 			}
 
@@ -2253,10 +2284,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			if (result.cancelled) {
 				thinkingState.settle({ cancelled: true });
 				streamingFinished = true;
-				if (streamAnimationFrame !== null) {
-					window.cancelAnimationFrame(streamAnimationFrame);
-					streamAnimationFrame = null;
-				}
+				stopTextStream();
 				streamRenderLoop.reset();
 
 				const partialAnswer = result.answer || streamedMarkdown.trim();
@@ -2340,10 +2368,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			if (myToken !== this.turnToken) return;
 			thinkingState.settle();
 			streamingFinished = true;
-			if (streamAnimationFrame !== null) {
-				window.cancelAnimationFrame(streamAnimationFrame);
-				streamAnimationFrame = null;
-			}
+			stopTextStream();
 			streamRenderLoop.reset();
 			answerEl.empty();
 			answerEl.createEl('p', {
@@ -2955,16 +2980,15 @@ export class AntidianView extends ItemView implements HoverParent {
 	/**
 	 * The applied changes the given turns made, oldest first: from their tool
 	 * rows, and for turns of a reopened conversation from the change history
-	 * (matched by time and the notes their write calls named).
+	 * (see `historyEntriesForTurns`).
 	 */
 	private appliedChangesOfTurns(turns: RenderedTurn[]): ChangeHistoryEntry[] {
 		const history = this.plugin.applicator.history;
 		const ids = new Set(turns.flatMap((turn) => turn.thinkingState?.appliedChangeSetIds() ?? []));
 		const replayed: ReplayedTurnWrites[] = [];
 		for (const turn of turns) {
-			if (!turn.replayedWrites?.length || turn.startedAt === undefined) continue;
-			const next = this.renderedTurns[this.renderedTurns.indexOf(turn) + 1];
-			replayed.push({ startedAt: turn.startedAt, endsBefore: next?.startedAt, paths: turn.replayedWrites });
+			if (!turn.replayed || turn.startedAt === undefined) continue;
+			replayed.push({ loggedAt: turn.startedAt, ...turn.replayed });
 		}
 		for (const entry of historyEntriesForTurns(history.list(), replayed)) ids.add(entry.changeSetId);
 		return [...ids]
@@ -3076,7 +3100,7 @@ export class AntidianView extends ItemView implements HoverParent {
 			void this.agent.resetSession();
 		}
 		if (target.userText) {
-			this.promptBar.setText(target.userText);
+			this.promptBar.setText(target.userText, target.chips);
 			this.promptBar.focus();
 		}
 		if (revertedCount > 0) {
@@ -3191,16 +3215,4 @@ export class AntidianView extends ItemView implements HoverParent {
 		);
 		this.updateJumpToLatestVisibility();
 	}
-}
-
-/** The conversations a message's `@` chips name, each once. */
-function conversationMentionsOf(text: string, chips: readonly PromptChip[]): Array<{ id: string; title: string }> {
-	const seen = new Set<string>();
-	const out: Array<{ id: string; title: string }> = [];
-	for (const chip of chips) {
-		if (chip.kind !== 'conversation' || !chip.ref || seen.has(chip.ref)) continue;
-		seen.add(chip.ref);
-		out.push({ id: chip.ref, title: text.slice(chip.start, chip.end).replace(/^@/, '') });
-	}
-	return out;
 }

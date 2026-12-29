@@ -5,6 +5,8 @@ import {
 	QUOTE_CHIP_PREFIX,
 	chipAtCaret,
 	formatQuoteChipLabel,
+	mentionsOf,
+	moveChips,
 	parseAutocompleteToken,
 	rebaseChips,
 	segmentPrompt,
@@ -82,4 +84,35 @@ test('parseAutocompleteToken matches Unicode @ mentions and keeps / slash tokens
 	assert.equal(parseAutocompleteToken('check /usr/local/bin'), null);
 	assert.equal(parseAutocompleteToken('run /plan.'), null);
 	assert.equal(parseAutocompleteToken('ratio 1/2'), null);
+});
+
+test('mentionsOf tells notes with the same name apart by their paths', () => {
+	const text = 'compare @Foo with @Foo and @Trip plan, then @Foo';
+	const chips = [
+		{ ...chip(8, 12), ref: 'Work/Foo.md' },
+		{ ...chip(18, 22), ref: 'Home/Foo.md' },
+		{ ...chip(27, 37, 'conversation'), ref: 'c-1' },
+		{ ...chip(44, 48), ref: 'Work/Foo.md' },
+	];
+	assert.deepEqual(mentionsOf(text, chips, 'file'), [
+		{ label: 'Foo', ref: 'Work/Foo.md' },
+		{ label: 'Foo', ref: 'Home/Foo.md' },
+	]);
+	assert.deepEqual(mentionsOf(text, chips, 'conversation'), [{ label: 'Trip plan', ref: 'c-1' }]);
+	// Without a path or an ID there is nothing to add to the label.
+	assert.deepEqual(mentionsOf(text, [chip(8, 12)], 'file'), []);
+});
+
+test('moveChips keeps what chips name when a message goes back to the input', () => {
+	// Sent with a selection block above it; the raw draft has only what was typed.
+	const text = '> a quote\n\n@Foo and @Foo';
+	const sent = [
+		{ ...chip(11, 15), ref: 'Work/Foo.md' },
+		{ ...chip(20, 24), ref: 'Home/Foo.md' },
+	];
+	assert.deepEqual(moveChips(sent, text, '  @Foo and @Foo '), [
+		{ ...chip(2, 6), ref: 'Work/Foo.md' },
+		{ ...chip(11, 15), ref: 'Home/Foo.md' },
+	]);
+	assert.deepEqual(moveChips(sent, text, 'only one @Foo'), [{ ...chip(9, 13), ref: 'Work/Foo.md' }]);
 });

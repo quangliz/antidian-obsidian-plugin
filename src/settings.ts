@@ -49,6 +49,7 @@ export interface AntidianSettings {
 	permissionMode?: PermissionMode;
 	/** Auto mode: still ask before deletes, link-rewriting moves, removed properties, and large removals. */
 	confirmRiskyInAuto?: boolean;
+	/** The user's own `agy` binary. Kept on this device, never in the vault (see `CliPathChoice`). */
 	cliPath?: string;
 	/** Optional PEM-encoded CA certificate path for corporate TLS/VPN proxies. */
 	caCertificates?: string;
@@ -212,7 +213,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 					},
 					{
 						name: 'Agent hooks and plugins',
-						desc: 'No hooks or agent plugins in .agents/. The Antigravity CLI would run their commands when a conversation starts, so Antidian asks first.',
+						desc: 'No hooks or agent plugins in .agents/, in the vault or the Git repository it is in. The Antigravity CLI would run their commands when a conversation starts, so Antidian asks first.',
 						render: (setting) => this.renderWorkspaceCustomizations(setting),
 					},
 				],
@@ -244,7 +245,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 				rows: [
 					{
 						name: 'Custom binary path',
-						desc: `Optional override for the agy binary. Leave blank to auto-manage at ${getManagedAgyBinaryPath()}.`,
+						desc: `Optional override for the agy binary. Leave blank to auto-manage at ${getManagedAgyBinaryPath()}. Applies to this device only.`,
 						render: (setting) => this.renderBinaryPath(setting),
 					},
 					{
@@ -721,8 +722,7 @@ export class AntidianSettingTab extends PluginSettingTab {
 			text.inputEl.addEventListener('blur', () => {
 				const next = text.getValue().trim();
 				if (next !== (this.plugin.settings.cliPath ?? '')) {
-					this.plugin.settings.cliPath = next;
-					void this.plugin.saveSettings().then(() => this.refresh());
+					void this.plugin.setCliPath(next).then(() => this.refresh());
 				}
 			});
 		});

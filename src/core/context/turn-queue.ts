@@ -12,7 +12,7 @@ export interface QueuedPromptChip {
 	start: number;
 	end: number;
 	kind: 'file' | 'source' | 'command' | 'quote' | 'conversation';
-	/** A conversation chip's ID. */
+	/** What the chip names: a note's path or a conversation's ID. */
 	ref?: string;
 }
 

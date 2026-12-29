@@ -261,3 +261,12 @@ test('sumReplayedUsage adds up the token use of a reopened conversation', async 
 	assert.equal(last.promptTokens, 300);
 	assert.deepEqual(sumReplayedUsage([]).total.totalTokens, 0);
 });
+
+test('a saved turn is found when agy logged the message late, but not after the turn ended', () => {
+	const saved = { startedAt: 100_000, endedAt: 190_000, tools: [], waits: [] };
+	// The user had to answer a question before the message could go out.
+	assert.equal(findSavedTurn([saved], 160_000), saved);
+	assert.equal(findSavedTurn([saved], 200_000), undefined);
+	const next = { ...saved, startedAt: 195_000, endedAt: 300_000 };
+	assert.equal(findSavedTurn([saved, next], 196_000), next);
+});
